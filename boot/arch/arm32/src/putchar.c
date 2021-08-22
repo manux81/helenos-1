@@ -167,6 +167,13 @@ static void scons_sendb_raspi(uint8_t byte)
 }
 #endif
 
+#ifdef MACHINE_santoka
+static void scons_sendb_santoka(uint8_t byte)
+{
+	
+}
+#endif
+
 /** Send a byte to the serial console.
  *
  * @param byte		Byte to send.
@@ -187,6 +194,9 @@ static void scons_sendb(uint8_t byte)
 #endif
 #ifdef MACHINE_raspberrypi
 	scons_sendb_raspi(byte);
+#endif
+#ifdef MACHINE_santoka
+	scons_sendb_santoka(byte);
 #endif
 }
 

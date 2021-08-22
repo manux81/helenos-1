@@ -37,7 +37,7 @@ if MACHINE == 'gta02'
 	POST_OUTPUT = 'uImage.bin'
 endif
 
-if MACHINE == 'beagleboardxm' or MACHINE == 'beaglebone'
+if MACHINE == 'beagleboardxm' or MACHINE == 'beaglebone' or MACHINE == 'santoka'
 	LADDR = '0x80000000'
 	SADDR = '0x80000000'
 	POSTBUILD = 'uboot'

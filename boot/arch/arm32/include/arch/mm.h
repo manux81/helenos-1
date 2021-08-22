@@ -70,6 +70,12 @@
 /** End of ram memory on BCM2835 */
 #define BCM2835_RAM_END     0x20000000
 
+/** Start of ram memory on IMX6 */
+#define IMX6_RAM_START   0x8000000
+/** End of ram memory on IMX6 */
+#define IMX6_RAM_END     0xFFFFFFF
+
+
 /** Page table level 0 entry
  *
  * "section" format is used (one-level paging, 1 MB sized pages).

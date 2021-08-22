@@ -71,4 +71,7 @@ elif MACHINE == 'beaglebone'
 elif MACHINE == 'raspberrypi'
 	arch_src += files('src/mach/raspberrypi/raspberrypi.c')
 
+elif MACHINE == 'santoka'
+	arch_src += files('src/mach/santoka/santoka.c')
+
 endif
