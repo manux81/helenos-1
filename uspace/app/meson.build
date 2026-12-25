@@ -94,6 +94,7 @@ apps = [
 	'taskbar',
 	'taskbar-cfg',
 	'taskdump',
+	'taskmgr',
 	'terminal',
 	'tester',
 	'testread',
