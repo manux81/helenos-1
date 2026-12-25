@@ -39,6 +39,7 @@
 
 #include <adt/list.h>
 #include <gfx/coord.h>
+#include <types/gfx/bitmap.h>
 #include <types/gfx/glyph.h>
 #include <riff/chunk.h>
 
@@ -59,6 +60,8 @@ struct gfx_glyph {
 	gfx_rect_t rect;
 	/** Glyph origin within font bitmap (pen start point) */
 	gfx_coord2_t origin;
+	/** Glyph's own bitmap or @c NULL if it is in the font bitmap */
+	gfx_bitmap_t *bitmap;
 };
 
 /** Glyph pattern.

@@ -55,6 +55,7 @@ extern void gfx_font_close(gfx_font_t *);
 extern void gfx_font_get_metrics(gfx_font_t *, gfx_font_metrics_t *);
 extern errno_t gfx_font_set_metrics(gfx_font_t *,
     gfx_font_metrics_t *);
+extern void gfx_font_set_source(gfx_font_t *, gfx_glyph_source_t, void *);
 extern gfx_glyph_t *gfx_font_first_glyph(gfx_font_t *);
 extern gfx_glyph_t *gfx_font_next_glyph(gfx_glyph_t *);
 extern gfx_glyph_t *gfx_font_last_glyph(gfx_font_t *);

@@ -36,7 +36,10 @@
 #ifndef _TYPES_GFX_FONT_H
 #define _TYPES_GFX_FONT_H
 
+#include <errno.h>
+#include <stdint.h>
 #include <types/gfx/coord.h>
+#include <uchar.h>
 
 struct gfx_font;
 typedef struct gfx_font gfx_font_t;
@@ -63,6 +66,19 @@ typedef struct {
 	/** Flags */
 	gfx_font_flags_t flags;
 } gfx_font_props_t;
+
+/** Image of a glyph provided by a glyph source */
+typedef struct {
+	/** Advance to the next glyph */
+	gfx_coord_t advance;
+	/** Rectangle covered by the glyph relative to the pen position */
+	gfx_rect_t rect;
+	/** Coverage (0 - 255), one byte per pixel, no padding */
+	const uint8_t *coverage;
+} gfx_glyph_image_t;
+
+/** Glyph source. Provides image for a character or returns ENOENT. */
+typedef errno_t (*gfx_glyph_source_t)(void *, char32_t, gfx_glyph_image_t *);
 
 #endif
 

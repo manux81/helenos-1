@@ -69,6 +69,10 @@ struct gfx_font {
 	gfx_bitmap_t *bitmap;
 	/** Bitmap rectangle */
 	gfx_rect_t rect;
+	/** Source of glyphs that are not in the font yet or @c NULL */
+	gfx_glyph_source_t source;
+	/** Argument to @c source */
+	void *source_arg;
 };
 
 /** Font info

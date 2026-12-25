@@ -42,6 +42,7 @@
 #include <gfx/glyph.h>
 #include <mem.h>
 #include <stdlib.h>
+#include <str.h>
 #include "../private/font.h"
 #include "../private/glyph.h"
 #include "../private/tpf_file.h"
@@ -333,6 +334,106 @@ gfx_glyph_t *gfx_font_prev_glyph(gfx_glyph_t *cur)
 	return list_get_instance(link, gfx_glyph_t, lglyphs);
 }
 
+/** Set glyph source.
+ *
+ * Glyphs that are not in the font will be obtained from the source
+ * when they are needed. They have smooth edges.
+ *
+ * @param font Font
+ * @param source Glyph source
+ * @param arg Argument to @a source
+ */
+void gfx_font_set_source(gfx_font_t *font, gfx_glyph_source_t source,
+    void *arg)
+{
+	font->source = source;
+	font->source_arg = arg;
+}
+
+/** Create glyph for the first character of a string using glyph source.
+ *
+ * @param font Font
+ * @param str String
+ * @param rglyph Place to store pointer to new glyph
+ * @param rsize Place to store number of bytes to advance in the string
+ * @return EOK on success or an error code
+ */
+static errno_t gfx_font_source_glyph(gfx_font_t *font, const char *str,
+    gfx_glyph_t **rglyph, size_t *rsize)
+{
+	gfx_glyph_image_t image;
+	gfx_glyph_metrics_t metrics;
+	gfx_bitmap_params_t params;
+	gfx_bitmap_alloc_t alloc;
+	gfx_glyph_t *glyph;
+	gfx_coord2_t dims;
+	char pattern[STR_BOUNDS(1) + 1];
+	char32_t c;
+	size_t off;
+	errno_t rc;
+
+	off = 0;
+	c = str_decode(str, &off, STR_NO_LIMIT);
+	if (c == 0 || off >= sizeof(pattern))
+		return ENOENT;
+
+	rc = font->source(font->source_arg, c, &image);
+	if (rc != EOK)
+		return rc;
+
+	gfx_glyph_metrics_init(&metrics);
+	metrics.advance = image.advance;
+
+	rc = gfx_glyph_create(font, &metrics, &glyph);
+	if (rc != EOK)
+		return rc;
+
+	memcpy(pattern, str, off);
+	pattern[off] = '\0';
+	rc = gfx_glyph_set_pattern(glyph, pattern);
+	if (rc != EOK)
+		goto error;
+
+	gfx_rect_dims(&image.rect, &dims);
+
+	/* Every glyph needs a bitmap, even if it is a space */
+	gfx_bitmap_params_init(&params);
+	params.rect.p1.x = dims.x > 0 ? dims.x : 1;
+	params.rect.p1.y = dims.y > 0 ? dims.y : 1;
+	params.flags = bmpf_alpha | bmpf_colorize;
+
+	rc = gfx_bitmap_create(font->typeface->gc, &params, NULL,
+	    &glyph->bitmap);
+	if (rc != EOK) {
+		glyph->bitmap = NULL;
+		goto error;
+	}
+
+	rc = gfx_bitmap_get_alloc(glyph->bitmap, &alloc);
+	if (rc != EOK)
+		goto error;
+
+	for (gfx_coord_t y = 0; y < params.rect.p1.y; y++) {
+		uint32_t *dp = alloc.pixels + y * alloc.pitch;
+
+		for (gfx_coord_t x = 0; x < params.rect.p1.x; x++) {
+			dp[x] = (x < dims.x && y < dims.y) ?
+			    (uint32_t)image.coverage[y * dims.x + x] << 24 : 0;
+		}
+	}
+
+	glyph->rect = params.rect;
+	glyph->origin.x = -image.rect.p0.x;
+	glyph->origin.y = -image.rect.p0.y;
+
+	*rglyph = glyph;
+	*rsize = off;
+	return EOK;
+error:
+	gfx_glyph_destroy(glyph);
+	return rc;
+}
+
 /** Search for glyph that should be set for the beginning of a string.
  *
  * @param font Font
@@ -357,6 +458,9 @@ errno_t gfx_font_search_glyph(gfx_font_t *font, const char *str,
 
 		glyph = gfx_font_next_glyph(glyph);
 	}
+
+	if (font->source != NULL)
+		return gfx_font_source_glyph(font, str, rglyph, rsize);
 
 	return ENOENT;
 }

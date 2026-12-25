@@ -118,6 +118,8 @@ errno_t gfx_glyph_create(gfx_font_t *font, gfx_glyph_metrics_t *metrics,
 void gfx_glyph_destroy(gfx_glyph_t *glyph)
 {
 	list_remove(&glyph->lglyphs);
+	if (glyph->bitmap != NULL)
+		gfx_bitmap_destroy(glyph->bitmap);
 	free(glyph);
 }
 
@@ -282,6 +284,9 @@ errno_t gfx_glyph_render(gfx_glyph_t *glyph, gfx_coord2_t *pos)
 	gfx_coord2_t offs;
 
 	gfx_coord2_subtract(pos, &glyph->origin, &offs);
+
+	if (glyph->bitmap != NULL)
+		return gfx_bitmap_render(glyph->bitmap, &glyph->rect, &offs);
 
 	return gfx_bitmap_render(glyph->font->bitmap, &glyph->rect, &offs);
 }
