@@ -37,6 +37,8 @@ src = files(
 	'generic/cos.c',
 	'generic/fabs.c',
 	'generic/floor.c',
+	'generic/fmax.c',
+	'generic/fmin.c',
 	'generic/fmod.c',
 	'generic/fmodf.c',
 	'generic/nearbyint.c',
