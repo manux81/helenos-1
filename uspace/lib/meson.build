@@ -122,6 +122,7 @@ libs = [
 	'display',
 	'wndmgt',
 
+	'toaru',
 	'ui',
 	'vt',
 ]
