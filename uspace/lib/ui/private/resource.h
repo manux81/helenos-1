@@ -126,7 +126,11 @@ struct ui_resource {
 	ui_expose_cb_t expose_cb;
 	/** Expose callback argument */
 	void *expose_arg;
+	/** Draw window frames using the ToaruOS theme */
+	bool themed;
 };
+
+extern void ui_resource_use_smooth_font(ui_resource_t *);
 
 #endif
 

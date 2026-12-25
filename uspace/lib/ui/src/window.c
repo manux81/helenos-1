@@ -51,6 +51,7 @@
 #include <ui/menuentry.h>
 #include <ui/resource.h>
 #include <ui/ui.h>
+#include <toaru/frame.h>
 #include <ui/wdecor.h>
 #include <ui/window.h>
 #include "../private/control.h"
@@ -345,6 +346,7 @@ errno_t ui_window_create(ui_t *ui, ui_wnd_params_t *params,
 	mem_gc_t *memgc = NULL;
 	xlate_gc_t *xgc = NULL;
 	gfx_coord2_t dpos;
+	bool themed;
 	errno_t rc;
 
 	window = calloc(1, sizeof(ui_window_t));
@@ -378,6 +380,13 @@ errno_t ui_window_create(ui_t *ui, ui_wnd_params_t *params,
 		dparams.flags |= wndf_system;
 	if ((params->flags & ui_wndf_avoid) != 0)
 		dparams.flags |= wndf_avoid;
+
+	/* Windows with a title bar get a frame with shadow */
+	themed = ui->display != NULL && toaru_frame_available() &&
+	    (params->style & (ui_wds_frame | ui_wds_titlebar)) ==
+	    (ui_wds_frame | ui_wds_titlebar);
+	if (themed)
+		dparams.flags |= wndf_alpha_frame;
 
 	if (ui->display != NULL) {
 		if (params->placement != ui_wnd_place_default) {
@@ -496,6 +505,10 @@ errno_t ui_window_create(ui_t *ui, ui_wnd_params_t *params,
 	rc = ui_resource_create(window->gc, ui_is_textmode(ui), &res);
 	if (rc != EOK)
 		goto error;
+
+	res->themed = themed;
+	if (ui->display != NULL)
+		ui_resource_use_smooth_font(res);
 
 	rc = ui_wdecor_create(res, params->caption, params->style, &wdecor);
 	if (rc != EOK)

@@ -37,6 +37,7 @@
 #include <errno.h>
 #include <gfx/color.h>
 #include <gfx/context.h>
+#include <gfx/bitmap.h>
 #include <gfx/render.h>
 #include <gfx/text.h>
 #include <io/pos_event.h>
@@ -47,6 +48,7 @@
 #include <ui/resource.h>
 #include <ui/ui.h>
 #include <ui/wdecor.h>
+#include <toaru/frame.h>
 #include "../private/pbutton.h"
 #include "../private/resource.h"
 #include "../private/wdecor.h"
@@ -65,6 +67,7 @@ static void ui_wdecor_btn_close_clicked(ui_pbutton_t *, void *);
 static errno_t ui_wdecor_btn_close_decor_paint(ui_pbutton_t *, void *,
     gfx_coord2_t *);
 static errno_t ui_wdecor_btn_close_paint_text(ui_pbutton_t *, void *);
+static ui_pbutton_ops_t ui_wdecor_btn_ops_themed;
 
 static ui_pbutton_cb_t ui_wdecor_btn_min_cb = {
 	.clicked = ui_wdecor_btn_min_clicked
@@ -227,6 +230,18 @@ errno_t ui_wdecor_create(ui_resource_t *resource, const char *caption,
 		ui_pbutton_set_ops(wdecor->btn_close, textmode ?
 		    &ui_wdecor_btn_close_ops_text :
 		    &ui_wdecor_btn_close_ops, (void *)wdecor);
+	}
+
+	if (resource != NULL && resource->themed) {
+		ui_pbutton_t *btns[] = {
+			wdecor->btn_min, wdecor->btn_max, wdecor->btn_close
+		};
+
+		for (int i = 0; i < 3; i++) {
+			if (btns[i] != NULL)
+				ui_pbutton_set_ops(btns[i],
+				    &ui_wdecor_btn_ops_themed, (void *)wdecor);
+		}
 	}
 
 	wdecor->res = resource;
@@ -427,6 +442,125 @@ errno_t ui_wdecor_sysmenu_hdl_paint(ui_wdecor_t *wdecor, gfx_rect_t *rect)
 	return rc;
 }
 
+/** Paint window decoration using the ToaruOS theme.
+ *
+ * @param wdecor Window decoration
+ * @return EOK on success or an error code
+ */
+static errno_t ui_wdecor_paint_themed(ui_wdecor_t *wdecor)
+{
+	ui_pbutton_t *btn[3];
+	gfx_rect_t *brect[4];
+	struct toaru_frame frame = { 0 };
+	gfx_bitmap_params_t params;
+	gfx_bitmap_alloc_t alloc;
+	gfx_bitmap_t *bitmap;
+	ui_wdecor_geom_t geom;
+	gfx_coord2_t dims;
+	gfx_rect_t rect;
+	errno_t rc;
+	int i;
+
+	ui_wdecor_get_geom(wdecor, &geom);
+	gfx_rect_dims(&wdecor->rect, &dims);
+
+	gfx_bitmap_params_init(&params);
+	params.rect.p1 = dims;
+	rc = gfx_bitmap_create(wdecor->res->gc, &params, NULL, &bitmap);
+	if (rc != EOK)
+		return rc;
+
+	rc = gfx_bitmap_get_alloc(bitmap, &alloc);
+	if (rc != EOK)
+		goto finish;
+
+	frame.pixels = alloc.pixels;
+	frame.stride = alloc.pitch;
+	frame.width = dims.x;
+	frame.height = dims.y;
+	frame.title = wdecor->caption;
+	frame.active = wdecor->active;
+	frame.maximized = wdecor->maximized;
+	frame.text_x0 = geom.caption_rect.p0.x - wdecor->rect.p0.x;
+	frame.text_x1 = geom.caption_rect.p1.x - wdecor->rect.p0.x;
+
+	btn[toaru_btn_close] = wdecor->btn_close;
+	btn[toaru_btn_maximize] = wdecor->btn_max;
+	btn[toaru_btn_minimize] = wdecor->btn_min;
+	brect[toaru_btn_close] = &geom.btn_close_rect;
+	brect[toaru_btn_maximize] = &geom.btn_max_rect;
+	brect[toaru_btn_minimize] = &geom.btn_min_rect;
+	brect[toaru_btn_menu] = &geom.sysmenu_hdl_rect;
+
+	for (i = 0; i < toaru_btn_count; i++) {
+		frame.buttons[i].x = (brect[i]->p0.x + brect[i]->p1.x) / 2 -
+		    wdecor->rect.p0.x;
+		frame.buttons[i].y = (brect[i]->p0.y + brect[i]->p1.y) / 2 -
+		    wdecor->rect.p0.y;
+
+		if (i == toaru_btn_menu) {
+			frame.buttons[i].present =
+			    (wdecor->style & ui_wds_sysmenu_hdl) != 0;
+			frame.buttons[i].pressed = wdecor->sysmenu_hdl_active;
+		} else if (btn[i] != NULL) {
+			frame.buttons[i].present = true;
+			frame.buttons[i].pressed = btn[i]->held &&
+			    btn[i]->inside;
+		}
+	}
+
+	toaru_frame_draw(&frame);
+
+	/* Copy the frame, but not the area that belongs to the application */
+	rect.p0.x = 0;
+	rect.p0.y = 0;
+	rect.p1.x = dims.x;
+	rect.p1.y = wdecor_frame_w + wdecor_tbar_h;
+	rc = gfx_bitmap_render(bitmap, &rect, &wdecor->rect.p0);
+	if (rc != EOK)
+		goto finish;
+
+	rect.p0.y = rect.p1.y;
+	rect.p1.y = dims.y;
+	rect.p1.x = wdecor_frame_w;
+	rc = gfx_bitmap_render(bitmap, &rect, &wdecor->rect.p0);
+	if (rc != EOK)
+		goto finish;
+
+	rect.p0.x = dims.x - wdecor_frame_w;
+	rect.p1.x = dims.x;
+	rc = gfx_bitmap_render(bitmap, &rect, &wdecor->rect.p0);
+	if (rc != EOK)
+		goto finish;
+
+	rect.p0.x = 0;
+	rect.p0.y = dims.y - wdecor_frame_w;
+	rc = gfx_bitmap_render(bitmap, &rect, &wdecor->rect.p0);
+	if (rc != EOK)
+		goto finish;
+
+	rc = gfx_update(wdecor->res->gc);
+finish:
+	gfx_bitmap_destroy(bitmap);
+	return rc;
+}
+
+/** Paint title bar button using the ToaruOS theme.
+ *
+ * @param pbutton Push button
+ * @param arg Argument (ui_wdecor_t *)
+ * @return EOK on success or an error code
+ */
+static errno_t ui_wdecor_btn_paint_themed(ui_pbutton_t *pbutton, void *arg)
+{
+	(void) pbutton;
+	return ui_wdecor_paint_themed((ui_wdecor_t *)arg);
+}
+
+static ui_pbutton_ops_t ui_wdecor_btn_ops_themed = {
+	.paint = ui_wdecor_btn_paint_themed
+};
+
 /** Set system menu handle active flag.
  *
  * @param wdecor Window decoration
@@ -437,6 +571,11 @@ void ui_wdecor_sysmenu_hdl_set_active(ui_wdecor_t *wdecor, bool active)
 	ui_wdecor_geom_t geom;
 
 	wdecor->sysmenu_hdl_active = active;
+
+	if (wdecor->res->themed) {
+		(void) ui_wdecor_paint_themed(wdecor);
+		return;
+	}
 
 	ui_wdecor_get_geom(wdecor, &geom);
 	(void) ui_wdecor_sysmenu_hdl_paint(wdecor, &geom.sysmenu_hdl_rect);
@@ -457,6 +596,9 @@ errno_t ui_wdecor_paint(ui_wdecor_t *wdecor)
 	gfx_text_fmt_t fmt;
 	gfx_coord2_t pos;
 	ui_wdecor_geom_t geom;
+
+	if (wdecor->res->themed)
+		return ui_wdecor_paint_themed(wdecor);
 
 	rect = wdecor->rect;
 	ui_wdecor_get_geom(wdecor, &geom);
@@ -1186,6 +1328,18 @@ ui_evclaim_t ui_wdecor_pos_event(ui_wdecor_t *wdecor, pos_event_t *event)
 	if ((wdecor->style & ui_wds_titlebar) != 0 && !wdecor->maximized) {
 		if (event->type == POS_PRESS &&
 		    gfx_pix_inside_rect(&pos, &geom.title_bar_rect)) {
+			ui_wdecor_move(wdecor, &pos, pos_id);
+			return ui_claimed;
+		}
+
+		/*
+		 * If the window cannot be resized, it can be moved using its
+		 * frame. Narrow windows may have no other place to grab.
+		 */
+		if (event->type == POS_PRESS && wdecor->res->themed &&
+		    (wdecor->style & ui_wds_resizable) == 0 &&
+		    gfx_pix_inside_rect(&pos, &wdecor->rect) &&
+		    !gfx_pix_inside_rect(&pos, &geom.app_area_rect)) {
 			ui_wdecor_move(wdecor, &pos, pos_id);
 			return ui_claimed;
 		}

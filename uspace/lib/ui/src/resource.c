@@ -42,9 +42,15 @@
 #include <stdlib.h>
 #include <str.h>
 #include <ui/resource.h>
+#include <toaru/frame.h>
 #include "../private/resource.h"
 
 static const char *ui_typeface_path = "/data/font/helena.tpf";
+
+enum {
+	/** Size of the TrueType font. Capitals are as tall as in Helena. */
+	ui_smooth_font_size = 12
+};
 
 /** Create new UI resource in graphics mode.
  *
@@ -157,7 +163,7 @@ static errno_t ui_resource_create_gfx(gfx_context_t *gc,
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x5858, 0x6a6a, 0xc4c4,
+	rc = gfx_color_new_rgb_i16(0x3838, 0x8989, 0xdcdc,
 	    &wnd_sel_text_bg_color);
 	if (rc != EOK)
 		goto error;
@@ -179,21 +185,21 @@ static errno_t ui_resource_create_gfx(gfx_context_t *gc,
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x5858, 0x6a6a, 0xc4c4, &tbar_act_bg_color);
+	rc = gfx_color_new_rgb_i16(0x3c3c, 0x3c3c, 0x3c3c, &tbar_act_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff,
+	rc = gfx_color_new_rgb_i16(0xe2e2, 0xe2e2, 0xe2e2,
 	    &tbar_act_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xdddd, 0xdddd, 0xdddd,
+	rc = gfx_color_new_rgb_i16(0x5050, 0x5050, 0x5050,
 	    &tbar_inact_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x5858, 0x5858, 0x5858,
+	rc = gfx_color_new_rgb_i16(0xa8a8, 0xa8a8, 0xa8a8,
 	    &tbar_inact_text_color);
 	if (rc != EOK)
 		goto error;
@@ -670,6 +676,63 @@ void ui_resource_destroy(ui_resource_t *resource)
 	gfx_font_close(resource->font);
 	gfx_typeface_destroy(resource->tface);
 	free(resource);
+}
+
+/** Glyph source using ToaruOS TrueType rasterizer.
+ *
+ * @param arg Argument (not used)
+ * @param c Character
+ * @param image Place to store glyph image
+ * @return EOK on success, ENOENT if there is no such glyph
+ */
+static errno_t ui_resource_get_glyph(void *arg, char32_t c,
+    gfx_glyph_image_t *image)
+{
+	const struct toaru_glyph *g;
+
+	(void) arg;
+
+	g = toaru_glyph_get(toaru_font_sans, ui_smooth_font_size, c);
+	if (g == NULL)
+		return ENOENT;
+
+	image->advance = g->advance;
+	image->rect.p0.x = g->x;
+	image->rect.p0.y = g->y;
+	image->rect.p1.x = g->x + g->width;
+	image->rect.p1.y = g->y + g->height;
+	image->coverage = g->coverage;
+	return EOK;
+}
+
+/** Replace the bitmap font with a TrueType one, if it is available.
+ *
+ * Line metrics stay the same, so that layout of windows does not change.
+ *
+ * @param resource UI resource
+ */
+void ui_resource_use_smooth_font(ui_resource_t *resource)
+{
+	gfx_font_props_t props;
+	gfx_font_metrics_t metrics;
+	gfx_font_t *font;
+	errno_t rc;
+
+	if (resource->textmode ||
+	    toaru_glyph_get(toaru_font_sans, ui_smooth_font_size, 'x') == NULL)
+		return;
+
+	gfx_font_props_init(&props);
+	props.size = ui_smooth_font_size;
+	gfx_font_get_metrics(resource->font, &metrics);
+
+	rc = gfx_font_create(resource->tface, &props, &metrics, &font);
+	if (rc != EOK)
+		return;
+
+	gfx_font_set_source(font, ui_resource_get_glyph, NULL);
+	gfx_font_close(resource->font);
+	resource->font = font;
 }
 
 /** Set UI resource expose callback.
