@@ -811,15 +811,17 @@ int puts(const char *str)
 
 int fgetc(FILE *stream)
 {
-	char c;
+	unsigned char c;
 
-	/* This could be made faster by only flushing when needed. */
-	if (stdout)
-		fflush(stdout);
-	if (stderr)
-		fflush(stderr);
+	/* Only interactive input needs pending output to be visible. */
+	if (stream == stdin) {
+		if (stdout)
+			fflush(stdout);
+		if (stderr)
+			fflush(stderr);
+	}
 
-	if (fread(&c, sizeof(char), 1, stream) < sizeof(char))
+	if (fread(&c, sizeof(c), 1, stream) < 1)
 		return EOF;
 
 	return (int) c;
