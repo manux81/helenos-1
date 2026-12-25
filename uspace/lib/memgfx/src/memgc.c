@@ -272,7 +272,7 @@ errno_t mem_gc_bitmap_create(void *arg, gfx_bitmap_params_t *params,
 
 	/* Check that we support all requested flags */
 	if ((params->flags & ~(bmpf_color_key | bmpf_colorize |
-	    bmpf_direct_output)) != 0)
+	    bmpf_direct_output | bmpf_alpha | bmpf_alpha_frame)) != 0)
 		return ENOTSUP;
 
 	mbm = calloc(1, sizeof(mem_gc_bitmap_t));
@@ -364,6 +364,51 @@ static errno_t mem_gc_bitmap_destroy(void *bm)
 	return EOK;
 }
 
+/** Blend pixel with premultiplied alpha over another one.
+ *
+ * @param dp Destination pixel
+ * @param s Source pixel
+ */
+static inline void mem_gc_blend_pixel(pixel_t *dp, pixel_t s)
+{
+	uint32_t na = 255 - (s >> 24);
+	uint32_t rb, g;
+
+	if (na == 0) {
+		*dp = s;
+	} else if (na != 255 || s != 0) {
+		rb = (*dp & 0xff00ff) * na + 0x800080;
+		rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+		g = ((*dp >> 8) & 0xff) * na + 0x80;
+		g = (g + (g >> 8)) & 0xff00;
+		*dp = 0xff000000 | ((s & 0xffffff) + rb + g);
+	}
+}
+
+/** Blend color over a pixel according to coverage.
+ *
+ * @param dp Destination pixel
+ * @param c Color
+ * @param cov Coverage (0 - 255)
+ */
+static inline void mem_gc_cover_pixel(pixel_t *dp, pixel_t c, uint32_t cov)
+{
+	uint32_t rb, g;
+
+	if (cov == 0)
+		return;
+	if (cov == 255) {
+		*dp = c;
+		return;
+	}
+
+	rb = (*dp & 0xff00ff) * (255 - cov) + (c & 0xff00ff) * cov + 0x800080;
+	rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+	g = ((*dp >> 8) & 0xff) * (255 - cov) + ((c >> 8) & 0xff) * cov + 0x80;
+	g = (g + (g >> 8)) & 0xff00;
+	*dp = (*dp & 0xff000000) | rb | g;
+}
+
 /** Render bitmap in memory GC.
  *
  * @param bm Bitmap
@@ -417,6 +462,39 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 
 	if ((mbm->flags & bmpf_direct_output) != 0) {
 		/* Nothing to do */
+	} else if ((mbm->flags & bmpf_alpha) != 0 &&
+	    (mbm->flags & bmpf_colorize) != 0) {
+		/* Blend current color, alpha channel is coverage */
+		pixel_t color = mbm->mgc->color;
+
+		for (y = crect.p0.y; y < crect.p1.y; y++) {
+			gfx_coord_t sy = y - mbm->rect.p0.y - offs.y;
+			gfx_coord_t sx = crect.p0.x - mbm->rect.p0.x - offs.x;
+			pixel_t *sp = smap.data + (size_t)sy * smap.width;
+			pixel_t *dp = dmap.data + (size_t)y * dmap.width;
+
+			for (x = crect.p0.x; x < crect.p1.x; x++, sx++)
+				mem_gc_cover_pixel(&dp[x], color, sp[sx] >> 24);
+		}
+	} else if ((mbm->flags & (bmpf_alpha | bmpf_alpha_frame)) != 0) {
+		/* Blend with premultiplied alpha */
+		for (y = crect.p0.y; y < crect.p1.y; y++) {
+			gfx_coord_t sy = y - mbm->rect.p0.y - offs.y;
+			gfx_coord_t sx = crect.p0.x - mbm->rect.p0.x - offs.x;
+			pixel_t *sp = smap.data + (size_t)sy * smap.width;
+			pixel_t *dp = dmap.data + (size_t)y * dmap.width;
+			bool opaque = (mbm->flags & bmpf_alpha) == 0 &&
+			    sy >= bmp_frame_top &&
+			    sy < (gfx_coord_t)smap.height - bmp_frame_side;
+
+			for (x = crect.p0.x; x < crect.p1.x; x++, sx++) {
+				if (opaque && sx >= bmp_frame_side &&
+				    sx < (gfx_coord_t)smap.width - bmp_frame_side)
+					dp[x] = sp[sx];
+				else
+					mem_gc_blend_pixel(&dp[x], sp[sx]);
+			}
+		}
 	} else if ((mbm->flags & bmpf_color_key) == 0) {
 		/* Simple copy */
 		for (y = crect.p0.y; y < crect.p1.y; y++) {

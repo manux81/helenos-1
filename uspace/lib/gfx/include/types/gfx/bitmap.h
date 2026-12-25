@@ -51,8 +51,23 @@ typedef enum {
 	/** Enable color key */
 	bmpf_color_key = 0x2,
 	/** Paint non-background pixels with current drawing color */
-	bmpf_colorize = 0x4
+	bmpf_colorize = 0x4,
+	/** Blend using premultiplied alpha (memory GC only) */
+	bmpf_alpha = 0x8, /* with bmpf_colorize: alpha is coverage */
+	/**
+	 * Blend using premultiplied alpha, but only in the border of the
+	 * bitmap (see bmp_frame_top, bmp_frame_side). The inside is opaque
+	 * regardless of its alpha values (memory GC only).
+	 */
+	bmpf_alpha_frame = 0x10
 } gfx_bitmap_flags_t;
+
+enum {
+	/** Height of top border of a bitmap with bmpf_alpha_frame */
+	bmp_frame_top = 8,
+	/** Thickness of the other borders */
+	bmp_frame_side = 4
+};
 
 /** Bitmap parameters */
 typedef struct {
