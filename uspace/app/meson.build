@@ -42,6 +42,7 @@ apps = [
 	'devctl',
 	'df',
 	'disp',
+	'diskutil',
 	'display-cfg',
 	'dnscfg',
 	'dnsres',
