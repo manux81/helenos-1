@@ -102,6 +102,14 @@ errno_t ds_window_create(ds_client_t *client, display_wnd_params_t *params,
 	gfx_bitmap_params_init(&bparams);
 	bparams.rect = params->rect;
 
+	/* Alpha blending is performed when painting to the back buffer */
+	if ((params->flags & wndf_alpha) != 0 &&
+	    (client->display->flags & df_disp_double_buf) != 0)
+		bparams.flags |= bmpf_alpha;
+	if ((params->flags & wndf_alpha_frame) != 0 &&
+	    (client->display->flags & df_disp_double_buf) != 0)
+		bparams.flags |= bmpf_alpha_frame;
+
 	/* Allocate window bitmap */
 
 	dgc = ds_display_get_gc(wnd->display);
@@ -143,6 +151,17 @@ errno_t ds_window_create(ds_client_t *client, display_wnd_params_t *params,
 		/* Automatic window placement */
 		wnd->dpos.x = ((wnd->id - 1) & 1) * 400;
 		wnd->dpos.y = ((wnd->id - 1) & 2) / 2 * 300;
+
+		/* Do not place windows under a panel or outside of the screen */
+		gfx_rect_t *mrect = &wnd->display->max_rect;
+
+		gfx_rect_dims(&params->rect, &dims);
+		wnd->dpos.x += mrect->p0.x;
+		wnd->dpos.y += mrect->p0.y;
+		if (wnd->dpos.x + dims.x > mrect->p1.x)
+			wnd->dpos.x = max(mrect->p1.x - dims.x, mrect->p0.x);
+		if (wnd->dpos.y + dims.y > mrect->p1.y)
+			wnd->dpos.y = max(mrect->p1.y - dims.y, mrect->p0.y);
 	}
 
 	/* Determine which seat should own the window */
@@ -242,6 +261,24 @@ bool ds_window_is_visible(ds_window_t *wnd)
 	return (wnd->flags & wndf_minimized) == 0;
 }
 
+/** Determine if window is fully transparent at a position.
+ *
+ * @param wnd Window
+ * @param pos Position on the display (inside the window's rectangle)
+ * @return @c true iff pointer events should pass through
+ */
+bool ds_window_is_transparent(ds_window_t *wnd, gfx_coord2_t *pos)
+{
+	gfx_coord_t x = pos->x - wnd->dpos.x - wnd->rect.p0.x;
+	gfx_coord_t y = pos->y - wnd->dpos.y - wnd->rect.p0.y;
+
+	/* With wndf_alpha_frame the shadow is used for resizing the window */
+	if ((wnd->flags & wndf_alpha) == 0 || wnd->bitmap == NULL)
+		return false;
+
+	return (pixelmap_get_pixel(&wnd->pixelmap, x, y) >> 24) == 0;
+}
+
 /** Paint a window using its backing bitmap.
  *
  * @param wnd Window to paint
@@ -294,6 +331,10 @@ static void ds_window_get_preview_rect(ds_window_t *wnd, gfx_rect_t *rect)
 	case dsw_idle:
 		break;
 	case dsw_moving:
+		/* No preview needed if the window itself is being moved */
+		if (wnd->bitmap != NULL &&
+		    (wnd->display->flags & df_disp_double_buf) != 0)
+			break;
 		gfx_rect_translate(&wnd->preview_pos, &wnd->rect, rect);
 		return;
 	case dsw_resizing:
@@ -513,6 +554,23 @@ static void ds_window_update_move(ds_window_t *wnd, gfx_coord2_t *pos)
 	gfx_coord2_subtract(pos, &wnd->orig_pos, &dmove);
 	gfx_coord2_add(&wnd->dpos, &dmove, &nwpos);
 
+	if (wnd->bitmap != NULL &&
+	    (wnd->display->flags & df_disp_double_buf) != 0) {
+		gfx_rect_t new_rect;
+		gfx_rect_t env;
+
+		/* Painting is flicker-free, move the window itself */
+		gfx_rect_translate(&wnd->dpos, &wnd->rect, &old_rect);
+		gfx_rect_translate(&nwpos, &wnd->rect, &new_rect);
+		gfx_rect_envelope(&old_rect, &new_rect, &env);
+
+		wnd->orig_pos = *pos;
+		wnd->dpos = nwpos;
+		wnd->preview_pos = nwpos;
+		(void) ds_display_paint(wnd->display, &env);
+		return;
+	}
+
 	ds_window_get_preview_rect(wnd, &old_rect);
 	wnd->preview_pos = nwpos;
 
@@ -660,7 +718,7 @@ errno_t ds_window_post_pos_event(ds_window_t *wnd, pos_event_t *event)
 	inside = gfx_pix_inside_rect(&pos, &drect);
 
 	if (event->type == POS_PRESS && event->btn_num == 2 && inside &&
-	    (wnd->flags & wndf_maximized) == 0) {
+	    (wnd->flags & (wndf_maximized | wndf_alpha | wndf_bottom)) == 0) {
 		ds_window_start_move(wnd, &pos, pos_id);
 		return EOK;
 	}
@@ -775,10 +833,19 @@ errno_t ds_window_post_unfocus_event(ds_window_t *wnd)
  */
 void ds_window_move_req(ds_window_t *wnd, gfx_coord2_t *pos, sysarg_t pos_id)
 {
+	ds_seat_t *seat;
 	gfx_coord2_t orig_pos;
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "ds_window_move_req (%d, %d)",
 	    (int) pos->x, (int) pos->y);
+
+	/*
+	 * The button may have been released before the request arrived.
+	 * Without this check the window would stick to the pointer.
+	 */
+	seat = ds_display_seat_by_idev(wnd->display, pos_id);
+	if (seat != NULL && seat->btn_released)
+		return;
 
 	gfx_coord2_add(&wnd->dpos, pos, &orig_pos);
 	ds_window_start_move(wnd, &orig_pos, pos_id);
@@ -824,10 +891,19 @@ void ds_window_get_max_rect(ds_window_t *wnd, gfx_rect_t *rect)
 void ds_window_resize_req(ds_window_t *wnd, display_wnd_rsztype_t rsztype,
     gfx_coord2_t *pos, sysarg_t pos_id)
 {
+	ds_seat_t *seat;
 	gfx_coord2_t orig_pos;
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "ds_window_resize_req (%d, %d, %d, %d)",
 	    (int)rsztype, (int)pos->x, (int)pos->y, (int)pos_id);
+
+	/*
+	 * The button may have been released before the request arrived.
+	 * Without this check the window would stick to the pointer.
+	 */
+	seat = ds_display_seat_by_idev(wnd->display, pos_id);
+	if (seat != NULL && seat->btn_released)
+		return;
 
 	gfx_coord2_add(&wnd->dpos, pos, &orig_pos);
 	ds_window_start_resize(wnd, rsztype, &orig_pos, pos_id);
@@ -854,6 +930,12 @@ errno_t ds_window_resize(ds_window_t *wnd, gfx_coord2_t *offs,
 	if (dgc != NULL) {
 		gfx_bitmap_params_init(&bparams);
 		bparams.rect = *nrect;
+		if ((wnd->flags & wndf_alpha) != 0 &&
+		    (wnd->display->flags & df_disp_double_buf) != 0)
+			bparams.flags |= bmpf_alpha;
+		if ((wnd->flags & wndf_alpha_frame) != 0 &&
+		    (wnd->display->flags & df_disp_double_buf) != 0)
+			bparams.flags |= bmpf_alpha_frame;
 
 		rc = gfx_bitmap_create(dgc, &bparams, NULL, &nbitmap);
 		if (rc != EOK)

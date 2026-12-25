@@ -36,6 +36,7 @@
 #ifndef TYPES_DISPLAY_SEAT_H
 #define TYPES_DISPLAY_SEAT_H
 
+#include <stdbool.h>
 #include <adt/list.h>
 #include <gfx/coord.h>
 
@@ -63,6 +64,8 @@ typedef struct ds_seat {
 	struct ds_cursor *wm_cursor;
 	/** Pointer position */
 	gfx_coord2_t pntpos;
+	/** Last button event was a release */
+	bool btn_released;
 } ds_seat_t;
 
 #endif

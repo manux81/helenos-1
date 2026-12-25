@@ -525,7 +525,8 @@ ds_window_t *ds_display_window_by_pos(ds_display_t *display, gfx_coord2_t *pos)
 		gfx_rect_translate(&wnd->dpos, &wnd->rect, &drect);
 
 		if (gfx_pix_inside_rect(pos, &drect) &&
-		    ds_window_is_visible(wnd))
+		    ds_window_is_visible(wnd) &&
+		    !ds_window_is_transparent(wnd, pos))
 			return wnd;
 
 		wnd = ds_display_next_window(wnd);
@@ -549,7 +550,10 @@ void ds_display_enlist_window(ds_display_t *display, ds_window_t *wnd)
 	assert(wnd->display == display);
 	assert(!link_used(&wnd->ldwindows));
 
-	if ((wnd->flags & wndf_topmost) == 0) {
+	if ((wnd->flags & wndf_bottom) != 0) {
+		/* Desktop background goes below everything else */
+		list_append(&wnd->ldwindows, &display->windows);
+	} else if ((wnd->flags & wndf_topmost) == 0) {
 		/* Find the first non-topmost window */
 		w = ds_display_first_window(display);
 		while (w != NULL && (w->flags & wndf_topmost) != 0)

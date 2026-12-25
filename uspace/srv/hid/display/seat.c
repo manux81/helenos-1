@@ -497,6 +497,11 @@ errno_t ds_seat_post_ptd_event(ds_seat_t *seat, ptd_event_t *event)
 		}
 	}
 
+	if (event->type == PTD_PRESS)
+		seat->btn_released = false;
+	else if (event->type == PTD_RELEASE)
+		seat->btn_released = true;
+
 	if (event->type == PTD_PRESS || event->type == PTD_RELEASE ||
 	    event->type == PTD_DCLICK) {
 		pevent.pos_id = event->pos_id;

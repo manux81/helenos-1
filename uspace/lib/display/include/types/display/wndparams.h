@@ -54,7 +54,17 @@ typedef enum {
 	/** Special system window */
 	wndf_system = 0x40,
 	/** Maximized windows should avoid this window */
-	wndf_avoid = 0x80
+	wndf_avoid = 0x80,
+	/** Keep window below all other windows (desktop background) */
+	wndf_bottom = 0x100,
+	/**
+	 * Window pixels have premultiplied alpha. Fully transparent areas
+	 * do not receive pointer events. Only effective if the display is
+	 * double-buffered.
+	 */
+	wndf_alpha = 0x200,
+	/** Like wndf_alpha, but only for the border drawn by libui */
+	wndf_alpha_frame = 0x400
 } display_wnd_flags_t;
 
 /** Parameters for a new window.
