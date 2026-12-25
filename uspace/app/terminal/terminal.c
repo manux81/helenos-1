@@ -39,6 +39,7 @@
 #include <as.h>
 #include <errno.h>
 #include <fbfont/font-8x16.h>
+#include <toaru/frame.h>
 #include <fibril.h>
 #include <gfx/bitmap.h>
 #include <gfx/context.h>
@@ -60,6 +61,11 @@
 #include <ui/window.h>
 
 #include "terminal.h"
+
+/** Size of TrueType font that fits in a cell */
+#define SMOOTH_FONT_SIZE 13
+/** Position of base line in a cell */
+#define SMOOTH_FONT_BASELINE 12
 
 #define NAME       "terminal"
 #define NAMESPACE  "terminal"
@@ -171,10 +177,11 @@ static terminal_t *srv_to_terminal(con_srv_t *srv)
 	return srv->srvs->sarg;
 }
 
-static errno_t getterm(task_wait_t *wait, const char *svc, const char *app)
+static errno_t getterm(task_wait_t *wait, const char *svc, const char *app,
+    const char *arg)
 {
 	return task_spawnl(NULL, wait, APP_GETTERM, APP_GETTERM, svc,
-	    LOCFS_MOUNT_POINT, "--msg", "--wait", "--", app, NULL);
+	    LOCFS_MOUNT_POINT, "--msg", "--wait", "--", app, arg, NULL);
 }
 
 static pixel_t termui_color_to_pixel(termui_color_t c)
@@ -193,7 +200,8 @@ static termui_cell_t charfield_to_termui_cell(terminal_t *term, const charfield_
 {
 	termui_cell_t cell = { };
 
-	cell.glyph_idx = fb_font_glyph(cf->ch, NULL);
+	/* The glyph is looked up when the cell is drawn */
+	cell.glyph_idx = cf->ch;
 
 	switch (cf->attrs.type) {
 	case CHAR_ATTR_STYLE:
@@ -256,6 +264,47 @@ static void term_update_region(terminal_t *term, sysarg_t x, sysarg_t y,
 	term->update = nupdate;
 }
 
+/** Draw character using TrueType font.
+ *
+ * @return @c false if the bitmap font needs to be used
+ */
+static bool term_draw_smooth(pixelmap_t *pixelmap, int bx, int by, char32_t ch,
+    pixel_t fgcolor, pixel_t bgcolor)
+{
+	/* Lines and blocks need to fill the cell exactly */
+	if (ch >= 0x2500 && ch < 0x25a0)
+		return false;
+
+	const struct toaru_glyph *g = toaru_glyph_get(toaru_font_mono,
+	    SMOOTH_FONT_SIZE, ch);
+	if (g == NULL)
+		return false;
+
+	for (int y = 0; y < FONT_SCANLINES; y++) {
+		pixel_t *dst = pixelmap_pixel_at(pixelmap, bx, by + y);
+		if (!dst || !pixelmap_pixel_at(pixelmap, bx + FONT_WIDTH - 1,
+		    by + y))
+			continue;
+
+		int gy = y - SMOOTH_FONT_BASELINE - g->y;
+
+		for (int x = 0; x < FONT_WIDTH; x++) {
+			int gx = x - g->x;
+			unsigned c = 0;
+
+			if (gx >= 0 && gx < g->width && gy >= 0 && gy < g->height)
+				c = g->coverage[gy * g->width + gx];
+
+			dst[x] = PIXEL(255,
+			    (RED(fgcolor) * c + RED(bgcolor) * (255 - c)) / 255,
+			    (GREEN(fgcolor) * c + GREEN(bgcolor) * (255 - c)) / 255,
+			    (BLUE(fgcolor) * c + BLUE(bgcolor) * (255 - c)) / 255);
+		}
+	}
+
+	return true;
+}
+
 static void term_draw_cell(terminal_t *term, pixelmap_t *pixelmap, int col, int row, const termui_cell_t *cell)
 {
 	termui_color_t bg = cell->bgcolor;
@@ -280,11 +329,15 @@ static void term_draw_cell(terminal_t *term, pixelmap_t *pixelmap, int col, int 
 		fgcolor = tmp;
 	}
 
-	uint32_t glyph = cell->glyph_idx;
-	assert(glyph < FONT_GLYPHS);
+	char32_t ch = cell->glyph_idx != 0 ? cell->glyph_idx : U' ';
 
-	if (glyph == 0)
-		glyph = fb_font_glyph(U' ', NULL);
+	if (term_draw_smooth(pixelmap, bx, by, ch, fgcolor, bgcolor)) {
+		term_update_region(term, bx, by, FONT_WIDTH, FONT_SCANLINES);
+		return;
+	}
+
+	uint32_t glyph = fb_font_glyph(ch, NULL);
+	assert(glyph < FONT_GLYPHS);
 
 	for (unsigned int y = 0; y < FONT_SCANLINES; y++) {
 		pixel_t *dst = pixelmap_pixel_at(pixelmap, bx, by + y);
@@ -445,7 +498,7 @@ static void term_write_char(terminal_t *term, wchar_t ch)
 		// TODO: For some languages, we might need support for combining
 		//       characters. Currently, we assume every unicode code point is
 		//       an individual printed character, which is not always the case.
-		termui_put_glyph(term->termui, fb_font_glyph(ch, NULL), 1);
+		termui_put_glyph(term->termui, ch, 1);
 		break;
 	}
 }
@@ -1071,6 +1124,7 @@ static errno_t term_init_window(terminal_t *term, const char *display_spec,
 
 errno_t terminal_create(const char *display_spec, sysarg_t width,
     sysarg_t height, terminal_flags_t flags, const char *command,
+    const char *arg,
     terminal_t **rterm)
 {
 	errno_t rc;
@@ -1140,7 +1194,7 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	}
 
 	list_append(&term->link, &terms);
-	rc = getterm(&term->wait, vc, command);
+	rc = getterm(&term->wait, vc, command, arg);
 	if (rc != EOK)
 		goto error;
 

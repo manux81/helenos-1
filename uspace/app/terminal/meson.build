@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'fbfont', 'display', 'ui', 'termui' ]
+deps = [ 'fbfont', 'display', 'ui', 'termui', 'toaru' ]
 src = files(
 	'main.c',
 	'terminal.c',

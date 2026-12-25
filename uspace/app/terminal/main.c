@@ -43,7 +43,7 @@ static void print_syntax(void)
 {
 	printf("Syntax: %s [<options>]\n", NAME);
 	printf("\t-d <display-spec> Use the specified display\n");
-	printf("\t-c <command>      Run command instead of shell\n");
+	printf("\t-c <command> [<arg>] Run command instead of shell\n");
 	printf("\t-topleft]         Place window to the top-left corner of "
 	    "the screen\n");
 }
@@ -55,6 +55,7 @@ int main(int argc, char *argv[])
 	terminal_t *terminal = NULL;
 	terminal_flags_t flags = 0;
 	errno_t rc;
+	const char *arg = NULL;
 	int i;
 
 	i = 1;
@@ -77,6 +78,8 @@ int main(int argc, char *argv[])
 			}
 
 			command = argv[i++];
+			if (i < argc && argv[i][0] != '-')
+				arg = argv[i++];
 		} else if (str_cmp(argv[i], "-topleft") == 0) {
 			++i;
 			flags |= tf_topleft;
@@ -92,7 +95,8 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	rc = terminal_create(display_spec, 640, 480, flags, command, &terminal);
+	rc = terminal_create(display_spec, 640, 480, flags, command, arg,
+	    &terminal);
 	if (rc != EOK)
 		return 1;
 
