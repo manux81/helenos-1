@@ -42,9 +42,11 @@ subdir('drv')
 dirs = []
 
 foreach app : apps
+	_dirname = run_command(dirname, app, check: true).stdout().strip()
+
 	dirs += {
 		'subdir': join_paths('app', app),
-		'installdir': 'app',
+		'installdir': _dirname == '.' ? 'app' : ('app' / _dirname),
 	}
 endforeach
 
@@ -118,7 +120,7 @@ foreach appdirs : dirs
 		# Install data files, if any.
 		foreach _f : installed_data
 			_dstdir = _f.get('dir')
-			_src = meson.current_source_dir() / dir / _f.get('name')
+			_src = meson.current_source_dir() / dir / _f.get('src', _f.get('name'))
 			install_files += [[ _dstdir, _src, _f.get('name') ]]
 			install_deps += files(_src)
 		endforeach
