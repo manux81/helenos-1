@@ -500,8 +500,7 @@ static errno_t system_startup(void)
 	if (!config_key_exists("console")) {
 		rc = display_server();
 		if (rc == EOK) {
-			app_start("/app/taskbar", NULL);
-			app_start("/app/terminal", "-topleft");
+			app_start("/app/toarudesk", NULL);
 		}
 	}
 #endif

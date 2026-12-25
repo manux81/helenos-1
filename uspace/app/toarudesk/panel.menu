@@ -1,0 +1,33 @@
+:_
+&accessories,folder,Accessories
+&graphics,applications-painting,Graphics
+&games,mines,Games
+&system,utilities-terminal,System
+-
+terminal /app/bdsh,utilities-terminal,Terminal
+/app/toaru/file-browser /,folder,File Browser
+-
+/app/aboutos,star,About HelenOS
+about-toaru,star,About ToaruOS
+/app/shutdown-dlg,exit,Shut Down...
+:accessories
+terminal /app/edit,file,Text Editor
+/app/calculator,calculator,Calculator
+terminal /app/nav,folder,Navigator
+/app/toaru/font-preview /usr/share/fonts/default/sans-serif,font,Font Preview
+:graphics
+/app/toaru/imgviewer /usr/share/wallpaper.jpg,image,Image Viewer
+/app/toaru/julia,julia,Julia Fractals
+/app/toaru/polygons,polygons,Polygons
+/app/toaru/drawlines,drawlines,Lines
+/app/toaru/plasma,plasma,Plasma
+/app/gfxdemo,applications-painting,GFX Demo
+:games
+terminal /app/tetris,mines,Tetris
+/app/barber,applications-generic,Barber Pole
+:system
+/app/taskmgr,system-monitor,Task Manager
+/app/diskutil,drive-harddisk,Disk Utility
+terminal /app/top,utilities-terminal,Top
+/app/display-cfg,config,Display Configuration
+/app/uidemo,applications-generic,UI Demo

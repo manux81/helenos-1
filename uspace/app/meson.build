@@ -109,6 +109,7 @@ apps = [
 	'toaru/julia',
 	'toaru/plasma',
 	'toaru/polygons',
+	'toarudesk',
 	'top',
 	'trace',
 	'uidemo',
