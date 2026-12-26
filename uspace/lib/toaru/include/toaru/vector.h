@@ -21,5 +21,9 @@ extern void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, 
 extern void toaru_vec_button(gfx_context_t * ctx, int kind, float x, float y, int active, int pressed, int maximized);
 /** Draw background of a menu with an arrow at the top */
 extern void toaru_vec_bubble(gfx_context_t * ctx, float tail);
+/** Draw line icon, color 0 is the usual color of the icon. Returns 0 if there is no such icon. */
+extern int toaru_vec_icon(gfx_context_t * ctx, const char * name, float x, float y, float size, uint32_t color);
+/** Create sprite with line icon, NULL if there is no such icon */
+extern sprite_t * toaru_icon_sprite(const char * name, int size);
 
 _End_C_Header

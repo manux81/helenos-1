@@ -30,6 +30,7 @@ src = files(
 	'src/helenos.c',
 	'src/hw.c',
 	'src/icon_cache.c',
+	'src/icons.c',
 	'src/inflate.c',
 	'src/jpeg.c',
 	'src/list.c',

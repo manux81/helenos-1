@@ -1,0 +1,198 @@
+/**
+ * @file lib/icons.c
+ * @brief Line icons drawn by libvgfx (HelenOS only).
+ *
+ * An icon is a list of paths in a square of 24x24 units. Letters stand for
+ * M x y, L x y, C x1 y1 x2 y2 x y (curve), Z (close), O x y r (circle) and
+ * R x y w h r (rounded rectangle). Paths before | are filled lightly when
+ * the icon is large.
+ *
+ * Copyright (c) 2026 Manuele Conti
+ * This file is released under the same terms as the rest of the library,
+ * see LICENSE.toaru.
+ */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <toaru/theme.h>
+#include <toaru/vector.h>
+#include <vgfx/bitmap.h>
+#include <vgfx/context.h>
+#include <vgfx/path.h>
+#include <vgfx/stroke.h>
+
+#define FX(v) ((vgfx_fix_t)((v) * 65536.0f))
+
+#define FILE_SHAPE "M6 3 L13.5 3 L18.5 8 L18.5 21 L6 21 Z | M13.5 3 L13.5 8 L18.5 8"
+#define BOX_SHAPE "M12 3 L20 7.4 L20 16.6 L12 21 L4 16.6 L4 7.4 Z | M4 7.4 L12 12 L20 7.4 M12 12 L12 21"
+
+static const struct {
+	const char * name;
+	const char * shape;
+	uint32_t color; /* Color of a large icon, 0 if the same as of text */
+} icons[] = {
+	{ "logo", "M12 2.5 L20.2 7.2 L20.2 16.8 L12 21.5 L3.8 16.8 L3.8 7.2 Z | M12 7.5 L15.9 9.7 L15.9 14.3 L12 16.5 L8.1 14.3 L8.1 9.7 Z", THEME_ACCENT },
+	{ "folder", "M3 7 C3 5.9 3.6 5.3 4.7 5.3 L9 5.3 L11.3 7.8 L19.3 7.8 C20.4 7.8 21 8.4 21 9.5 L21 17.3 C21 18.4 20.4 19 19.3 19 L4.7 19 C3.6 19 3 18.4 3 17.3 Z |", THEME_ACCENT },
+	{ "file", FILE_SHAPE " M9 12.5 L15.5 12.5 M9 16.5 L13.5 16.5", 0 },
+	{ "code", "| M8 6.5 L2.5 12 L8 17.5 M16 6.5 L21.5 12 L16 17.5 M13.6 5 L10.4 19", 0 },
+	{ "c", FILE_SHAPE " M10.5 12 L8.5 14.5 L10.5 17 M14 12 L16 14.5 L14 17", 0x7fb4f5 },
+	{ "h", FILE_SHAPE " M10.5 12 L8.5 14.5 L10.5 17 M14 12 L16 14.5 L14 17", 0xc9a0f0 },
+	{ "py", FILE_SHAPE " M10.5 12 L8.5 14.5 L10.5 17 M14 12 L16 14.5 L14 17", 0x7fb4f5 },
+	{ "krk", FILE_SHAPE " M10.5 12 L8.5 14.5 L10.5 17 M14 12 L16 14.5 L14 17", 0x7fb4f5 },
+	{ "sh", FILE_SHAPE " M9 11.5 L11.5 14 L9 16.5 M12.7 17 L15.7 17", 0x6fe08a },
+	{ "so", FILE_SHAPE " O12.2 14.5 2.4 M12.2 11 L12.2 12 M12.2 17 L12.2 18 M8.7 14.5 L9.7 14.5 M14.7 14.5 L15.7 14.5", 0 },
+	{ "pdf", FILE_SHAPE " M9 12.5 L15.5 12.5 M9 16.5 L13.5 16.5", 0xff8f8f },
+	{ "utilities-terminal", "R3 4.5 18 15 2.5 | M7 9.3 L10 12 L7 14.7 M12.3 15 L16.8 15", 0 },
+	{ "config", "| G12 12 O12 12 3.1", 0 },
+	{ "gears", "| G12 12 O12 12 3.1", 0 },
+	{ "calculator", "R5 3 14 18 2.2 | M8.5 7.5 L15.5 7.5 O8.8 12 .5 O12 12 .5 O15.2 12 .5 O8.8 16.5 .5 O12 16.5 .5 O15.2 16.5 .5", 0 },
+	{ "system-monitor", "R3 4 18 13 2.2 | M6 11.5 L8.7 11.5 L10.7 7.5 L13.3 14 L15 10.5 L18 10.5 M9 20.5 L15 20.5", 0 },
+	{ "drive-harddisk", "R3 6 18 12.5 2.4 | M3 13.5 L21 13.5 M16.3 16 L17.7 16 M6.3 16 L10 16", 0 },
+	{ "image", "R3 4.5 18 15 2.4 | O8.3 9.3 1.6 M3.4 17.2 L9 12.6 L12.4 15.4 L15.6 12 L20.6 16.6", 0 },
+	{ "wallpaper-picker", "R3 4.5 18 15 2.4 | O8.3 9.3 1.6 M3.4 17.2 L9 12.6 L12.4 15.4 L15.6 12 L20.6 16.6", 0 },
+	{ "exit", "| M12 3 L12 11.5 M7.3 6 C1.7 9.6 2 17 7.3 19.4 C10.3 21 13.7 21 16.7 19.4 C22 17 22.3 9.6 16.7 6", 0 },
+	{ "star", "M12 2.8 C12.8 8.5 15.5 11.2 21.2 12 C15.5 12.8 12.8 15.5 12 21.2 C11.2 15.5 8.5 12.8 2.8 12 C8.5 11.2 11.2 8.5 12 2.8 Z |", THEME_ACCENT },
+	{ "font", "| M4.5 19 L11.5 4.5 L12.5 4.5 L19.5 19 M7.3 13.8 L16.7 13.8", 0 },
+	{ "applications-painting", "O8.2 8.2 4.7 R11.5 11.5 9 9 1.8 | M3.5 20.5 L8.2 15.5", 0 },
+	{ "applications-generic", "R3.5 4 17 16 2.4 | M3.5 9 L20.5 9 M6.7 6.5 L7.4 6.5 M9.6 6.5 L10.3 6.5", 0 },
+	{ "mines", "M7 7 L17 7 C22.5 7 23.5 18 19.8 18 C17.8 18 17 15 15.2 15 L8.8 15 C7 15 6.2 18 4.2 18 C.5 18 1.5 7 7 7 Z | M6.2 11 L9.6 11 M7.9 9.3 L7.9 12.7 O15 12 .4 O17.3 10 .4", 0 },
+	{ "julia", "O12 12 9 | M12 3 C17.5 4.5 17.5 11 12 12 C6.5 13 6.5 19.5 12 21 O12 7.7 .7 O12 16.3 .7", 0 },
+	{ "mandelbrot", "O12 12 9 | M12 3 C17.5 4.5 17.5 11 12 12 C6.5 13 6.5 19.5 12 21 O12 7.7 .7 O12 16.3 .7", 0 },
+	{ "polygons", "M12 3.2 L20.7 9.6 L17.4 19.8 L6.6 19.8 L3.3 9.6 Z |", 0 },
+	{ "drawlines", "| M3.5 18 L20.5 6 M4 6 L14.5 20 M10 4 L20.5 17", 0 },
+	{ "plasma", "| M3 7 C6 3.5 9 3.5 12 7 C15 10.5 18 10.5 21 7 M3 12 C6 8.5 9 8.5 12 12 C15 15.5 18 15.5 21 12 M3 17 C6 13.5 9 13.5 12 17 C15 20.5 18 20.5 21 17", 0 },
+	{ "clock", "O12 12 9 | M12 6.8 L12 12 L15.7 14.2", 0 },
+	{ "cd", "O12 12 9 | O12 12 2.4", 0 },
+	{ "home", "M5.5 10 L12 4 L18.5 10 L18.5 20 L5.5 20 Z | M3.2 12 L12 4 L20.8 12 M10 20 L10 14.5 L14 14.5 L14 20", THEME_ACCENT },
+	{ "help", "O12 12 9 | M9.3 9.5 C9.3 6 14.7 6 14.7 9.5 C14.7 11.7 12 11.6 12 14 M12 16.9 L12 17.1", 0 },
+	{ "lock", "R5 10.5 14 10 2 | M8 10.5 L8 7.5 C8 2.5 16 2.5 16 7.5 L16 10.5", 0 },
+	{ "package", BOX_SHAPE, 0 }, { "package_a", BOX_SHAPE, 0 },
+	{ "package_tar", BOX_SHAPE, 0 }, { "package_targz", BOX_SHAPE, 0 },
+	{ "package_zip", BOX_SHAPE, 0 }, { "package-uninstalled", BOX_SHAPE, 0 },
+	{ "back", "| M14.8 5.5 L8.3 12 L14.8 18.5", 0 },
+	{ "forward", "| M9.2 5.5 L15.7 12 L9.2 18.5", 0 },
+	{ "up", "| M5.5 14.8 L12 8.3 L18.5 14.8", 0 },
+	{ "down", "| M5.5 9.2 L12 15.7 L18.5 9.2", 0 },
+	{ "menu-tick", "| M9.5 6.5 L15 12 L9.5 17.5", 0 },
+	{ "check", "| M4.5 12.5 L9.5 17.5 L19.5 6.5", 0 },
+	{ "close", "| M6 6 L18 18 M18 6 L6 18", 0 },
+	{ "new", FILE_SHAPE " M12.2 11.5 L12.2 17.5 M9.2 14.5 L15.2 14.5", 0 },
+	{ "open", "M3 7 C3 5.9 3.6 5.3 4.7 5.3 L9 5.3 L11.3 7.8 L19.3 7.8 C20.4 7.8 21 8.4 21 9.5 L21 17.3 C21 18.4 20.4 19 19.3 19 L4.7 19 C3.6 19 3 18.4 3 17.3 Z |", THEME_ACCENT },
+	{ "save", "M4 4 L16.5 4 L20 7.5 L20 20 L4 20 Z | M8 4 L8 9 L15 9 L15 4 M7.5 20 L7.5 14 L16.5 14 L16.5 20", 0 },
+	{ "refresh", "| M20 5 L20 10 L15 10 M19.6 9.6 C17 3.5 8 3 5 8.5 C2 14.5 6.5 20.5 12 20.5 C16 20.5 19 18 20 14.5", 0 },
+	{ "bookmark", "M6.5 3.5 L17.5 3.5 L17.5 20.5 L12 16 L6.5 20.5 Z |", 0 },
+};
+
+/** Read a decimal number (always with a dot, whatever the locale is). */
+static float number(const char ** s) {
+	float v = 0, unit = 0;
+	while (**s == ' ') ++*s;
+	for (; (**s >= '0' && **s <= '9') || **s == '.'; ++*s) {
+		if (**s == '.') {
+			unit = 1;
+		} else if (unit > 0) {
+			unit /= 10;
+			v += (**s - '0') * unit;
+		} else {
+			v = v * 10 + (**s - '0');
+		}
+	}
+	return v;
+}
+
+/** Outline of a gear with eight teeth around given point. */
+static void gear(vgfx_path_t * p, float x, float y) {
+	/* One eighth of the outline, other parts are its rotations */
+	static const float part[4][2] = { { -2.1f, -7.2f }, { -1.4f, -9.6f }, { 1.4f, -9.6f }, { 2.1f, -7.2f } };
+	float c = 1, s = 0;
+	for (int i = 0; i < 8; ++i) {
+		for (int j = 0; j < 4; ++j) {
+			vgfx_fix_t px = FX(x + part[j][0] * c - part[j][1] * s);
+			vgfx_fix_t py = FX(y + part[j][0] * s + part[j][1] * c);
+			if (i == 0 && j == 0) (void) vgfx_path_move_to(p, px, py);
+			else (void) vgfx_path_line_to(p, px, py);
+		}
+		const float h = 0.70710678f, n = (c - s) * h;
+		s = (c + s) * h;
+		c = n;
+	}
+	(void) vgfx_path_close(p);
+}
+
+/** Add shape to path until its end or until the next part. */
+static const char * add_shape(vgfx_path_t * p, const char * s) {
+	float v[6];
+	while (*s && *s != '|') {
+		const char op = *s++;
+		const int count = op == 'M' || op == 'L' || op == 'G' ? 2 : op == 'O' ? 3 : op == 'R' ? 5 : op == 'C' ? 6 : 0;
+		for (int i = 0; i < count; ++i) v[i] = number(&s);
+		switch (op) {
+			case 'M': (void) vgfx_path_move_to(p, FX(v[0]), FX(v[1])); break;
+			case 'L': (void) vgfx_path_line_to(p, FX(v[0]), FX(v[1])); break;
+			case 'C': (void) vgfx_path_curve_to(p, FX(v[0]), FX(v[1]), FX(v[2]), FX(v[3]), FX(v[4]), FX(v[5])); break;
+			case 'O': (void) vgfx_path_round_rect(p, FX(v[0] - v[2]), FX(v[1] - v[2]), FX(2 * v[2]), FX(2 * v[2]), FX(v[2])); break;
+			case 'R': (void) vgfx_path_round_rect(p, FX(v[0]), FX(v[1]), FX(v[2]), FX(v[3]), FX(v[4])); break;
+			case 'G': gear(p, v[0], v[1]); break;
+			case 'Z': (void) vgfx_path_close(p); break;
+		}
+	}
+	return *s ? s + 1 : s;
+}
+
+int toaru_vec_icon(gfx_context_t * ctx, const char * name, float x, float y, float size, uint32_t color) {
+	vgfx_surface_t surface = { (uint32_t *)ctx->backbuffer, ctx->width, ctx->height, ctx->stride / 4 };
+	vgfx_context_t * vg;
+	vgfx_path_t * path;
+	size_t i;
+
+	for (i = 0; i < sizeof(icons) / sizeof(icons[0]); ++i) {
+		if (!strcmp(icons[i].name, name)) break;
+	}
+	if (i == sizeof(icons) / sizeof(icons[0])) return 0;
+	if (color == 0) color = THEME_OPAQUE(size > 20 && icons[i].color ? icons[i].color : THEME_TEXT);
+
+	if (vgfx_bitmap_context_create(&surface, NULL, &vg) != EOK) return 0;
+	if (vgfx_path_create(&path) != EOK) {
+		vgfx_context_destroy(vg);
+		return 0;
+	}
+
+	(void) vgfx_translate(vg, FX(x), FX(y));
+	(void) vgfx_scale(vg, FX(size / 24), FX(size / 24));
+
+	const char * rest = add_shape(path, icons[i].shape);
+	if (size > 30) {
+		vgfx_set_fill_color(vg, (color & 0xffffff) | 0x26000000);
+		(void) vgfx_fill(vg, path, vgfx_fill_nonzero);
+	}
+	(void) add_shape(path, rest);
+
+	/* Lines of small icons are not thinner than a pixel and a bit */
+	vgfx_stroke_style_t style;
+	vgfx_stroke_style_init(&style);
+	style.width = FX(size > 30 ? 1.1f : size > 20 ? 1.45f : 1.9f);
+	style.cap = vgfx_cap_round;
+	style.join = vgfx_join_round;
+	(void) vgfx_set_stroke_style(vg, &style);
+	vgfx_set_stroke_color(vg, color);
+	(void) vgfx_stroke(vg, path);
+
+	vgfx_path_destroy(path);
+	vgfx_context_destroy(vg);
+	return 1;
+}
+
+sprite_t * toaru_icon_sprite(const char * name, int size) {
+	sprite_t * sprite = create_sprite(size, size, ALPHA_EMBEDDED);
+	gfx_context_t * ctx = init_graphics_sprite(sprite);
+	int found;
+
+	draw_fill(ctx, rgba(0,0,0,0));
+	found = toaru_vec_icon(ctx, name, 0, 0, size, 0);
+	free(ctx);
+	if (!found) {
+		sprite_free(sprite);
+		return NULL;
+	}
+	return sprite;
+}

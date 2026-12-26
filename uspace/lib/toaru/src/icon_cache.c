@@ -22,6 +22,7 @@
 #include <toaru/hashmap.h>
 
 #ifdef TOARU_HELENOS
+#include <toaru/vector.h>
 #define TOARU_READABLE(p) toaru_file_exists(p)
 #else
 #define TOARU_READABLE(p) (access((p), R_OK) == 0)
@@ -87,6 +88,14 @@ static sprite_t * icon_get_int(const char * name, hashmap_t * icon_cache, char *
 
 	/* Check the icon cache */
 	sprite_t * icon = hashmap_get(icon_cache, (void*)name);
+
+#ifdef TOARU_HELENOS
+	/* Most icons are drawn, images are used only for the others */
+	if (!icon) {
+		icon = toaru_icon_sprite(name, icon_cache == icon_cache_16 ? 16 : 48);
+		if (icon) hashmap_set(icon_cache, (void*)name, icon);
+	}
+#endif
 
 	if (!icon) {
 		/* We don't have an icon cached for this identifier, try search */
