@@ -44,6 +44,7 @@
 #include <io/pixel.h>
 #include <io/pixelmap.h>
 #include <macros.h>
+#include <mem.h>
 #include <memgfx/memgc.h>
 #include <stdlib.h>
 #include "../private/memgc.h"
@@ -116,6 +117,21 @@ static errno_t mem_gc_set_color(void *arg, gfx_color_t *color)
 	return EOK;
 }
 
+/** Determine if all pixels of a rectangle exist.
+ *
+ * It is not the case if the GC or bitmap was created with invalid dimensions.
+ *
+ * @param rect Rectangle, which is not empty
+ * @param bounds Bounding rectangle of pixels
+ * @return @c true if it is possible to access all pixels
+ */
+static bool mem_gc_is_inside(gfx_rect_t *rect, gfx_rect_t *bounds)
+{
+	return rect->p0.x < rect->p1.x && rect->p0.y < rect->p1.y &&
+	    rect->p0.x >= bounds->p0.x && rect->p0.y >= bounds->p0.y &&
+	    rect->p1.x <= bounds->p1.x && rect->p1.y <= bounds->p1.y;
+}
+
 /** Fill rectangle on memory GC.
  *
  * @param arg Memory GC
@@ -140,10 +156,14 @@ static errno_t mem_gc_fill_rect(void *arg, gfx_rect_t *rect)
 	pixelmap.height = mgc->rect.p1.y;
 	pixelmap.data = mgc->alloc.pixels;
 
+	if (!mem_gc_is_inside(&crect, &mgc->rect))
+		return EOK;
+
 	for (y = crect.p0.y; y < crect.p1.y; y++) {
-		for (x = crect.p0.x; x < crect.p1.x; x++) {
-			pixelmap_put_pixel(&pixelmap, x, y, mgc->color);
-		}
+		pixel_t *dp = pixelmap.data + (size_t)y * pixelmap.width;
+
+		for (x = crect.p0.x; x < crect.p1.x; x++)
+			dp[x] = mgc->color;
 	}
 
 	mem_gc_invalidate_rect(mgc, &crect);
@@ -485,6 +505,13 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 	dmap.height = mbm->mgc->rect.p1.y;
 	dmap.data = mbm->mgc->alloc.pixels;
 
+	/* Bounds are not checked for each pixel */
+	gfx_rect_rtranslate(&offs, &crect, &srect);
+	if ((mbm->flags & bmpf_direct_output) == 0 &&
+	    (!mem_gc_is_inside(&crect, &mbm->mgc->rect) ||
+	    !mem_gc_is_inside(&srect, &mbm->rect)))
+		return EOK;
+
 	if ((mbm->flags & bmpf_direct_output) != 0) {
 		/* Nothing to do */
 	} else if ((mbm->flags & bmpf_alpha) != 0 &&
@@ -521,6 +548,22 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 			    sy < (gfx_coord_t)smap.height - bmp_frame_side;
 
 			for (x = crect.p0.x; x < crect.p1.x; x++, sx++) {
+				/* Inside without corners */
+				if (opaque && sx >= bmp_frame_side &&
+				    sx < (gfx_coord_t)smap.width - bmp_frame_side &&
+				    (!round || sy < (gfx_coord_t)smap.height -
+				    corner)) {
+					gfx_coord_t n = min(crect.p1.x - x,
+					    (gfx_coord_t)smap.width -
+					    bmp_frame_side - sx);
+
+					memcpy(&dp[x], &sp[sx],
+					    n * sizeof(pixel_t));
+					x += n - 1;
+					sx += n - 1;
+					continue;
+				}
+
 				if (opaque && sx >= bmp_frame_side &&
 				    sx < (gfx_coord_t)smap.width - bmp_frame_side) {
 					gfx_coord_t dy = smap.height - 1 - sy;
@@ -539,14 +582,15 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 			}
 		}
 	} else if ((mbm->flags & bmpf_color_key) == 0) {
-		/* Simple copy */
-		for (y = crect.p0.y; y < crect.p1.y; y++) {
-			for (x = crect.p0.x; x < crect.p1.x; x++) {
-				pixel = pixelmap_get_pixel(&smap,
-				    x - mbm->rect.p0.x - offs.x,
-				    y - mbm->rect.p0.y - offs.y);
-				pixelmap_put_pixel(&dmap, x, y, pixel);
-			}
+		/* Simple copy, source and destination can be the same */
+		for (y = crect.p0.y; y < crect.p1.y && crect.p0.x <
+		    crect.p1.x; y++) {
+			gfx_coord_t sy = y - mbm->rect.p0.y - offs.y;
+			gfx_coord_t sx = crect.p0.x - mbm->rect.p0.x - offs.x;
+
+			memmove(dmap.data + (size_t)y * dmap.width + crect.p0.x,
+			    smap.data + (size_t)sy * smap.width + sx,
+			    (crect.p1.x - crect.p0.x) * sizeof(pixel_t));
 		}
 	} else if ((mbm->flags & bmpf_colorize) == 0) {
 		/* Color key */

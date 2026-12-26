@@ -74,6 +74,8 @@ typedef struct {
 	visual_t visual;
 
 	pixel2visual_t pixel2visual;
+	/** Pixels are stored in the framebuffer the same way as in memory */
+	bool native;
 	visual2pixel_t visual2pixel;
 	visual_mask_t visual_mask;
 	size_t pixel_bytes;
@@ -326,7 +328,23 @@ static errno_t kfb_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 	 */
 	gfx_rect_clip(&srect, &skfbrect, &crect);
 
-	if ((kfbbm->flags & bmpf_color_key) != 0) {
+	if (kfb->native && (kfbbm->flags & (bmpf_color_key |
+	    bmpf_colorize)) == 0) {
+		/*
+		 * Copy without conversion. It makes the time when a part of
+		 * the old and of the new picture is visible much shorter.
+		 */
+		for (pos.y = crect.p0.y; pos.y < crect.p1.y; pos.y++) {
+			const pixel_t *srow = pbm.data + (size_t) (pos.y -
+			    kfbbm->rect.p0.y) * pbm.width +
+			    (crect.p0.x - kfbbm->rect.p0.x);
+			uint32_t *drow = (uint32_t *) (kfb->addr +
+			    FB_POS(kfb, crect.p0.x + offs.x, pos.y + offs.y));
+
+			for (gfx_coord_t i = 0; i < crect.p1.x - crect.p0.x; i++)
+				drow[i] = srow[i] & 0xffffff;
+		}
+	} else if ((kfbbm->flags & bmpf_color_key) != 0) {
 		/* Simple copy */
 		for (pos.y = crect.p0.y; pos.y < crect.p1.y; pos.y++) {
 			for (pos.x = crect.p0.x; pos.x < crect.p1.x; pos.x++) {
@@ -595,6 +613,15 @@ errno_t port_init(ddf_dev_t *dev)
 	}
 
 	kfb->size = scanline * height;
+
+	/* Does the conversion do anything? */
+	if (kfb->pixel_bytes == sizeof(uint32_t)) {
+		uint32_t test = 0;
+
+		kfb->pixel2visual(&test, PIXEL(0, 0x12, 0x34, 0x56));
+		kfb->native = test == PIXEL(0, 0x12, 0x34, 0x56);
+	}
+
 	kfb->addr = AS_AREA_ANY;
 
 	rc = ddf_fun_bind(fun);

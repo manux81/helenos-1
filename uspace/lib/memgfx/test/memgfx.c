@@ -182,6 +182,55 @@ PCUT_TEST(fill_rect)
 	free(alloc.pixels);
 }
 
+/** Nothing outside of the pixels is accessed if dimensions are not valid */
+PCUT_TEST(invalid_rect)
+{
+	pixel_t pixels[30];
+	gfx_rect_t rect = { { 0, 0 }, { -2, -2 } };
+	gfx_rect_t frect = { { -5, -5 }, { 5, 5 } };
+	gfx_bitmap_alloc_t alloc;
+	gfx_bitmap_params_t params;
+	gfx_bitmap_t *bitmap;
+	test_resp_t resp;
+	mem_gc_t *mgc;
+	gfx_context_t *gc;
+	gfx_color_t *color;
+	errno_t rc;
+
+	for (int i = 0; i < 30; i++)
+		pixels[i] = 1;
+
+	/* The middle of the array */
+	alloc.pitch = -2 * (int)sizeof(uint32_t);
+	alloc.off0 = 0;
+	alloc.pixels = &pixels[15];
+	rc = mem_gc_create(&rect, &alloc, &test_mem_gc_cb, &resp, &mgc);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	gc = mem_gc_get_ctx(mgc);
+
+	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff, &color);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	PCUT_ASSERT_ERRNO_VAL(EOK, gfx_set_color(gc, color));
+	PCUT_ASSERT_ERRNO_VAL(EOK, gfx_fill_rect(gc, &frect));
+	PCUT_ASSERT_ERRNO_VAL(EOK, gfx_fill_rect(gc, &rect));
+
+	gfx_bitmap_params_init(&params);
+	params.rect.p1.x = 4;
+	params.rect.p1.y = 4;
+	PCUT_ASSERT_ERRNO_VAL(EOK, gfx_bitmap_create(gc, &params, NULL,
+	    &bitmap));
+	PCUT_ASSERT_ERRNO_VAL(EOK, gfx_bitmap_render(bitmap, NULL, NULL));
+	PCUT_ASSERT_ERRNO_VAL(EOK, gfx_bitmap_render(bitmap, NULL,
+	    &frect.p0));
+	gfx_bitmap_destroy(bitmap);
+
+	for (int i = 0; i < 30; i++)
+		PCUT_ASSERT_INT_EQUALS(1, pixels[i]);
+
+	gfx_color_delete(color);
+	mem_gc_delete(mgc);
+}
+
 /** Test rendering a bitmap in memory GC */
 PCUT_TEST(bitmap_render)
 {
