@@ -362,6 +362,8 @@ int yserver_send(yutani_msg_t * msg) {
 			if (!w) break;
 			if (ws->z == YUTANI_ZORDER_BOTTOM) {
 				w->zflags = hwf_bottom | hwf_system | hwf_opaque;
+			} else if (ws->z == YUTANI_ZORDER_DESKTOP) {
+				w->zflags = hwf_bottom | hwf_system;
 			} else if (ws->z == YUTANI_ZORDER_TOP) {
 				w->zflags = hwf_topmost | hwf_system | hwf_nofocus | hwf_avoid;
 			} else {

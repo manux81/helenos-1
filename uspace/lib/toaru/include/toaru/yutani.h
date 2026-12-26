@@ -365,6 +365,7 @@ struct yutani_msg_window_set_blur {
 #define YUTANI_ZORDER_TOP     0xFFFF
 #define YUTANI_ZORDER_MENU    0xFFFE
 #define YUTANI_ZORDER_OVERLAY 0xFFED
+#define YUTANI_ZORDER_DESKTOP 0x0001 /* Lies on the background (HelenOS only) */
 #define YUTANI_ZORDER_BOTTOM  0x0000
 
 /*
