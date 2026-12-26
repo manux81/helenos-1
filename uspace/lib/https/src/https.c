@@ -70,6 +70,10 @@ struct https {
 	https_params_t params;
 	tcp_t *tcp;
 	tcp_conn_t *conn;
+	/** Received data which nobody has asked for yet */
+	unsigned char received[4096];
+	size_t received_pos;
+	size_t received_len;
 	mbedtls_ssl_context ssl;
 	mbedtls_ssl_config config;
 	mbedtls_x509_crt ca;
@@ -163,7 +167,11 @@ static int net_send(void *arg, const unsigned char *data, size_t size)
 	return https->net_rc == EOK ? (int) size : MBEDTLS_ERR_SSL_CONN_EOF;
 }
 
-/** Receive data, but do not wait forever and let the user stop it. */
+/** Receive data, but do not wait forever and let the user stop it.
+ *
+ * TLS asks for a few bytes at a time and every question to the TCP service is
+ * slow, so get as much as there is and keep the rest.
+ */
 static int net_recv(void *arg, unsigned char *data, size_t size)
 {
 	https_t *https = arg;
@@ -171,7 +179,7 @@ static int net_recv(void *arg, unsigned char *data, size_t size)
 	size_t n;
 	errno_t rc;
 
-	while (true) {
+	while (https->received_pos == https->received_len) {
 		if (https->params.cancel != NULL && *https->params.cancel) {
 			https->net_rc = EINTR;
 			return MBEDTLS_ERR_SSL_TIMEOUT;
@@ -179,9 +187,15 @@ static int net_recv(void *arg, unsigned char *data, size_t size)
 
 		/* Do not bother the service until it says that there is something */
 		rc = https->conn->data_avail ?
-		    tcp_conn_recv(https->conn, data, size, &n) : EAGAIN;
-		if (rc == EOK)
-			return n;
+		    tcp_conn_recv(https->conn, https->received,
+		    sizeof(https->received), &n) : EAGAIN;
+		if (rc == EOK) {
+			https->received_pos = 0;
+			https->received_len = n;
+			if (n == 0)
+				return 0;
+			break;
+		}
 		if (rc != EAGAIN || https->conn->conn_reset) {
 			https->net_rc = rc != EAGAIN ? rc : ECONNRESET;
 			return MBEDTLS_ERR_SSL_CONN_EOF;
@@ -195,6 +209,13 @@ static int net_recv(void *arg, unsigned char *data, size_t size)
 
 		fibril_usleep(poll_usec);
 	}
+
+	n = https->received_len - https->received_pos;
+	if (n > size)
+		n = size;
+	memcpy(data, https->received + https->received_pos, n);
+	https->received_pos += n;
+	return n;
 }
 
 /** Initialize parameters of a connection. */
