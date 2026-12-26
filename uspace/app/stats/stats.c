@@ -60,6 +60,7 @@ typedef enum {
 	LIST_TASKS,
 	LIST_THREADS,
 	LIST_IPCCS,
+	LIST_LATENCY,
 	LIST_CPUS,
 	PRINT_LOAD,
 	PRINT_UPTIME,
@@ -142,7 +143,18 @@ static void list_threads(task_id_t task_id, bool all)
 	free(stats_threads);
 }
 
-static void list_ipccs(task_id_t task_id, bool all)
+static void print_latency_bucket(const char *label, const stats_latency_bucket_t *b)
+{
+	if (b->count == 0) {
+		printf("  %s: no samples\n", label);
+		return;
+	}
+	printf("  %s: n=%" PRIu64 " min=%" PRIu64 " avg=%" PRIu64
+	    " max=%" PRIu64 " last=%" PRIu64 "\n", label, b->count,
+	    b->min, b->sum / b->count, b->max, b->last);
+}
+
+static void list_ipccs(task_id_t task_id, bool all, bool latency)
 {
 	size_t count;
 	stats_ipcc_t *stats_ipccs = stats_get_ipccs(&count);
@@ -158,6 +170,16 @@ static void list_ipccs(task_id_t task_id, bool all)
 		if ((all) || (stats_ipccs[i].caller == task_id)) {
 			printf("%-8" PRIu64 " %-8" PRIu64 "\n",
 			    stats_ipccs[i].caller, stats_ipccs[i].callee);
+			if (latency) {
+				const stats_ipc_latency_t *l = &stats_ipccs[i].latency;
+				if (!l->tick_us) {
+					printf("  RTT instrumentation disabled\n");
+				} else {
+					print_latency_bucket("TSC estimate (ns)", &l->tsc_ns);
+					printf("  Clock tick period: %" PRIu64 " us\n", l->tick_us);
+					print_latency_bucket("Coarse RTT (ticks)", &l->ticks);
+				}
+			}
 		}
 	}
 
@@ -369,7 +391,7 @@ static void print_arch(void)
 static void usage(const char *name)
 {
 	printf(
-	    "Usage: %s [-t task_id] [-i task_id] [-at] [-ai] [-c] [-l] [-u] [-d]\n"
+	    "Usage: %s [-t task_id] [-i task_id] [-at] [-ai] [--ipc-latency] [-c] [-l] [-u] [-d]\n"
 	    "\n"
 	    "Options:\n"
 	    "\t-t task_id | --task=task_id\n"
@@ -383,6 +405,9 @@ static void usage(const char *name)
 	    "\n"
 	    "\t-ai | --all-ipccs\n"
 	    "\t\tList all IPC connections\n"
+	    "\n"
+	    "\t--ipc-latency\n"
+	    "\t\tList connected phones with cumulative RTT measurements\n"
 	    "\n"
 	    "\t-c | --cpus\n"
 	    "\t\tList CPUs\n"
@@ -416,6 +441,11 @@ int main(int argc, char *argv[])
 		if ((off = arg_parse_short_long(argv[i], "-h", "--help")) != -1) {
 			usage(argv[0]);
 			return 0;
+		}
+
+		if (str_cmp(argv[i], "--ipc-latency") == 0) {
+			output_toggle = LIST_LATENCY;
+			continue;
 		}
 
 		/* All IPC connections */
@@ -497,7 +527,10 @@ int main(int argc, char *argv[])
 		list_threads(task_id, toggle_all);
 		break;
 	case LIST_IPCCS:
-		list_ipccs(task_id, toggle_all);
+		list_ipccs(task_id, toggle_all, false);
+		break;
+	case LIST_LATENCY:
+		list_ipccs(0, true, true);
 		break;
 	case LIST_CPUS:
 		list_cpus();

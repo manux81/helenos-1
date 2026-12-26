@@ -50,7 +50,7 @@
 #include <ui/window.h>
 
 enum {
-	W = 880, H = 546, list_x = 8, list_w = 260,
+	W = 880, H = 582, list_x = 8, list_w = 260,
 	list_y = 84, row_h = 25, list_rows = 16,
 	graph_x = 278, graph_w = 594, graph_y = 60,
 	graph_rows = 7, graph_row_h = 32, graph_first = 101,
@@ -64,6 +64,8 @@ typedef struct {
 	node_t node;
 	relation_kind_t kind;
 	size_t count;
+	stats_latency_bucket_t tsc_ns, ticks;
+	uint64_t tick_us;
 } relation_t;
 
 typedef enum {
@@ -205,7 +207,7 @@ static void page_label(inspector_t *a, int x, int y, int w, size_t page,
 static void paint_list(inspector_t *a)
 {
 	char buf[64];
-	fill(a, panel, list_x, graph_y, list_w, H - graph_y - 40);
+	fill(a, panel, list_x, graph_y, list_w, 450);
 	fill(a, soft, list_x, graph_y, list_w, 22);
 	text(a, ink, list_x + 7, graph_y + 11, 177,
 	    a->tab == node_task ? "Task name" : "Registered service");
@@ -263,17 +265,34 @@ static void paint_list(inspector_t *a)
 
 /* Aggregate parallel connected phones, but never turn a supplier
  * registration into an IPC connection. Keep their relation types distinct. */
-static void add_relation(relation_t *r, size_t *n, node_t node,
-    relation_kind_t kind)
+static void merge_bucket(stats_latency_bucket_t *out,
+    const stats_latency_bucket_t *in)
 {
-	for (size_t i = 0; i < *n; ++i) {
-		if (r[i].kind == kind && equal(r[i].node, node)) {
-			++r[i].count;
-			return;
-		}
+	if (out->count <= UINT64_MAX - in->count &&
+	    out->sum <= UINT64_MAX - in->sum) {
+		out->count += in->count;
+		out->sum += in->sum;
 	}
-	r[*n] = (relation_t) { node, kind, 1 };
-	++*n;
+}
+
+static void add_relation(relation_t *r, size_t *n, node_t node,
+    relation_kind_t kind, const stats_ipc_latency_t *latency)
+{
+	size_t i;
+	for (i = 0; i < *n; ++i) {
+		if (r[i].kind == kind && equal(r[i].node, node))
+			break;
+	}
+	if (i == *n) {
+		r[i] = (relation_t) { .node = node, .kind = kind };
+		++*n;
+	}
+	++r[i].count;
+	if (latency != NULL) {
+		merge_bucket(&r[i].tsc_ns, &latency->tsc_ns);
+		merge_bucket(&r[i].ticks, &latency->ticks);
+		r[i].tick_us = latency->tick_us;
+	}
 }
 
 static relation_t *relations(inspector_t *a, size_t *n)
@@ -290,19 +309,19 @@ static relation_t *relations(inspector_t *a, size_t *n)
 		for (size_t i = 0; i < s->nedges; ++i) {
 			const stats_ipcc_t *e = &s->edges[i];
 			if (e->caller == a->selected.id)
-				add_relation(r, n, (node_t) { node_task, e->callee }, rel_out);
+				add_relation(r, n, (node_t) { node_task, e->callee }, rel_out, &e->latency);
 			if (e->callee == a->selected.id && e->caller != e->callee)
-				add_relation(r, n, (node_t) { node_task, e->caller }, rel_in);
+				add_relation(r, n, (node_t) { node_task, e->caller }, rel_in, &e->latency);
 		}
 		for (size_t i = 0; i < s->nservices; ++i) {
 			const service_t *v = &s->services[i];
 			if (v->owner_known && v->owner == a->selected.id)
-				add_relation(r, n, (node_t) { node_service, v->id }, rel_service);
+				add_relation(r, n, (node_t) { node_service, v->id }, rel_service, NULL);
 		}
 	} else {
 		const service_t *v = snapshot_service(s, a->selected.id);
 		if (v != NULL && v->owner_known)
-			add_relation(r, n, (node_t) { node_task, v->owner }, rel_owner);
+			add_relation(r, n, (node_t) { node_task, v->owner }, rel_owner, NULL);
 	}
 	return r;
 }
@@ -362,8 +381,25 @@ static void paint_graph(inspector_t *a)
 		fill(a, panel, right + 3, y + 1, graph_w - (right - x) - 14, 26);
 		snprintf(buf, sizeof(buf), "%s %zu", label, v->count);
 		text(a, c, right + 7, cy, 60, buf);
-		text(a, ink, right + 69, cy, graph_w - (right - x) - 82,
-		    node_name(a, v->node));
+		if (v->kind == rel_in || v->kind == rel_out) {
+			text(a, ink, right + 69, cy - 6, graph_w - (right - x) - 82,
+			    node_name(a, v->node));
+			if (v->tsc_ns.count != 0) {
+				uint64_t ns = v->tsc_ns.sum / v->tsc_ns.count;
+				snprintf(buf, sizeof(buf), "Avg ~%" PRIu64 ".%03" PRIu64
+				    " us (TSC)", ns / 1000, ns % 1000);
+			} else if (v->ticks.count != 0) {
+				snprintf(buf, sizeof(buf), "Avg %" PRIu64 " ticks (%" PRIu64
+				    " us/tick)", v->ticks.sum / v->ticks.count, v->tick_us);
+			} else {
+				snprintf(buf, sizeof(buf), "%s", v->tick_us ?
+				    "RTT: no samples" : "RTT: disabled");
+			}
+			text(a, muted, right + 69, cy + 7, graph_w - (right - x) - 82, buf);
+		} else {
+			text(a, ink, right + 69, cy, graph_w - (right - x) - 82,
+			    node_name(a, v->node));
+		}
 		a->graph_hits[j] = v->node;
 	}
 
@@ -389,7 +425,7 @@ static void paint_details(inspector_t *a)
 	const int x = graph_x + 10;
 	const int col2 = graph_x + 305;
 	char b[256];
-	fill(a, panel, graph_x, details_y, graph_w, 154);
+	fill(a, panel, graph_x, details_y, graph_w, 192);
 	fill(a, soft, graph_x, details_y, graph_w, 24);
 	text(a, ink, x, details_y + 12, graph_w - 20, "Selected node details");
 	if (a->s == NULL || a->selected.kind == node_none) {
@@ -427,8 +463,31 @@ static void paint_details(inspector_t *a)
 		text(a, ink, col2, details_y + 78, 282, b);
 		snprintf(b, sizeof(b), "Forwarded messages: %" PRIu64, p->forwarded);
 		text(a, ink, col2, details_y + 97, 282, b);
-		text(a, muted, col2, details_y + 116, 282, "Per-connection counters: unavailable");
-		text(a, muted, col2, details_y + 135, 282, "IPC latency: unavailable");
+		const stats_ipc_latency_t *l = &p->latency;
+		const stats_latency_bucket_t *h = &l->tsc_ns;
+		const stats_latency_bucket_t *k = &l->ticks;
+		if (h->count) {
+			snprintf(b, sizeof(b), "RTT TSC estimate: %" PRIu64 " samples", h->count);
+			text(a, ink, col2, details_y + 116, 282, b);
+			snprintf(b, sizeof(b), "Min/avg/max: %" PRIu64 "/%" PRIu64 "/%" PRIu64
+			    " ns", h->min, h->sum / h->count, h->max);
+			text(a, ink, col2, details_y + 135, 282, b);
+		} else {
+			text(a, muted, col2, details_y + 116, 282, l->tick_us ?
+			    "RTT TSC: no samples" : "IPC latency: disabled");
+		}
+		if (k->count) {
+			snprintf(b, sizeof(b), "RTT coarse: %" PRIu64 " samples (%" PRIu64
+			    " us/tick)", k->count, l->tick_us);
+			text(a, ink, col2, details_y + 154, 282, b);
+			snprintf(b, sizeof(b), "Min/avg/max: %" PRIu64 "/%" PRIu64 "/%" PRIu64
+			    " ticks", k->min, k->sum / k->count, k->max);
+			text(a, ink, col2, details_y + 173, 282, b);
+		} else if (l->tick_us) {
+			text(a, muted, col2, details_y + 154, 282, "RTT coarse: no samples");
+		}
+		text(a, muted, x, details_y + 154, 285, "RTT: enqueue to answer dequeue");
+		text(a, muted, x, details_y + 173, 285, "Phone message counters: unavailable");
 	} else {
 		const service_t *s = snapshot_service(a->s, a->selected.id);
 		if (s == NULL) {
@@ -476,7 +535,7 @@ static void paint_content(inspector_t *a)
 	paint_list(a);
 	paint_graph(a);
 	paint_details(a);
-	text(a, muted, 8, 530, W - 16, a->status[0] ? a->status :
+	text(a, muted, 8, H - 16, W - 16, a->status[0] ? a->status :
 	    "Auto-refresh every 2 s after sampling. Counters are cumulative; snapshots may race task exits.");
 }
 

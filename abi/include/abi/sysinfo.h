@@ -83,6 +83,25 @@ typedef struct {
 	uint64_t free;     /**< Free physical memory (bytes) */
 } stats_physmem_t;
 
+/** Completed round-trip latency samples, in units defined by the containing
+ * bucket. Values are cumulative; when count is zero no measurement exists. */
+typedef struct {
+	uint64_t count;
+	uint64_t sum;
+	uint64_t min;
+	uint64_t max;
+	uint64_t last;
+} stats_latency_bucket_t;
+
+typedef struct {
+	/** Estimated ns from boot-calibrated, same-CPU amd64 TSC. */
+	stats_latency_bucket_t tsc_ns;
+	/** Quantized monotonic clock tick differences (fallback). */
+	stats_latency_bucket_t ticks;
+	/** Tick duration in us; zero means instrumentation disabled. */
+	uint64_t tick_us;
+} stats_ipc_latency_t;
+
 /** IPC statistics
  *
  * Associated with a task.
@@ -95,6 +114,7 @@ typedef struct {
 	uint64_t answer_received;     /**< IPC answers received */
 	uint64_t irq_notif_received;  /**< IPC IRQ notifications */
 	uint64_t forwarded;           /**< IPC messages forwarded */
+	stats_ipc_latency_t latency;  /**< Caller-side round trips */
 } stats_ipc_t;
 
 /** Statistics about a single task
@@ -131,6 +151,7 @@ typedef struct {
 typedef struct {
 	task_id_t caller;  /**< Source task ID */
 	task_id_t callee;  /**< Target task ID */
+	stats_ipc_latency_t latency; /**< Round trips on this original phone */
 } stats_ipcc_t;
 
 /** Statistics about a single exception

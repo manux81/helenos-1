@@ -39,6 +39,7 @@
 #include <assert.h>
 #include <proc/thread.h>
 #include <proc/task.h>
+#include <time/clock.h>
 #include <mm/as.h>
 #include <mm/slab.h>
 #include <atomic.h>
@@ -221,6 +222,10 @@ task_t *task_create(as_t *as, const char *name)
 	task->ipc_info.answer_received = 0;
 	task->ipc_info.irq_notif_received = 0;
 	task->ipc_info.forwarded = 0;
+	task->ipc_info.latency = (stats_ipc_latency_t) { 0 };
+#ifdef CONFIG_IPC_LATENCY
+	task->ipc_info.latency.tick_us = 1000000 / HZ;
+#endif
 
 	event_task_init(task);
 

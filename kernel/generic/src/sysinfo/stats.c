@@ -414,6 +414,9 @@ static bool produce_stats_ipcc_cb(cap_t *cap, void *arg)
 	if (phone->state == IPC_PHONE_CONNECTED) {
 		state->data[state->i].caller = phone->caller->taskid;
 		state->data[state->i].callee = phone->callee->task->taskid;
+		irq_spinlock_lock(&phone->caller->lock, true);
+		state->data[state->i].latency = phone->latency;
+		irq_spinlock_unlock(&phone->caller->lock, true);
 		state->i++;
 	}
 

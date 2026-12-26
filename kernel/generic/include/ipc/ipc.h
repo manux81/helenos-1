@@ -40,6 +40,7 @@
 #include <synch/waitq.h>
 #include <abi/ipc/ipc.h>
 #include <abi/proc/task.h>
+#include <abi/sysinfo.h>
 #include <typedefs.h>
 #include <mm/slab.h>
 #include <cap/cap.h>
@@ -71,6 +72,8 @@ typedef struct phone {
 	struct call *hangup_call;
 	ipc_phone_state_t state;
 	atomic_size_t active_calls;
+	/** Protected by caller->lock, not the phone mutex. */
+	stats_ipc_latency_t latency;
 	/** User-defined label */
 	sysarg_t label;
 	kobject_t *kobject;
@@ -153,6 +156,17 @@ typedef struct call {
 
 	/** Phone which was used to send the call. */
 	phone_t *caller_phone;
+
+#ifdef CONFIG_IPC_LATENCY
+	/** Timestamp of original enqueue, never overwritten by forwarding. */
+	bool latency_started;
+	uint64_t latency_tick;
+#ifdef KARCH_amd64
+	uint64_t latency_tsc;
+	unsigned int latency_cpu;
+	uint16_t latency_mhz;
+#endif
+#endif
 
 	/** Private data to internal IPC. */
 	sysarg_t priv;

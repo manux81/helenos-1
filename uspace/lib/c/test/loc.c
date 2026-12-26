@@ -80,6 +80,8 @@ PCUT_TEST(server_register)
 	PCUT_ASSERT_STR_EQUALS("test-b", snb);
 
 	/* Both services must resolve to the actual registering task. */
+	stats_task_t *before = stats_get_task(task_get_id());
+	PCUT_ASSERT_NOT_NULL(before);
 	rc = loc_service_get_server_task(svca, &owner);
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
 	PCUT_ASSERT_TRUE(owner == task_get_id());
@@ -88,19 +90,47 @@ PCUT_TEST(server_register)
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
 	PCUT_ASSERT_TRUE(owner == task_get_id());
 
+	stats_task_t *after = stats_get_task(task_get_id());
+	PCUT_ASSERT_NOT_NULL(after);
+	const stats_ipc_latency_t *a = &after->ipc_info.latency;
+	const stats_ipc_latency_t *b = &before->ipc_info.latency;
+	bool measuring = a->tick_us != 0;
+	uint64_t old_count = b->tsc_ns.count + b->ticks.count;
+	uint64_t new_count = a->tsc_ns.count + a->ticks.count;
+	if (measuring)
+		PCUT_ASSERT_TRUE(new_count >= old_count + 2);
+	else
+		PCUT_ASSERT_TRUE(new_count == 0);
+	const stats_latency_bucket_t *buckets[] = { &a->tsc_ns, &a->ticks };
+	for (size_t i = 0; i < 2; ++i) {
+		const stats_latency_bucket_t *v = buckets[i];
+		if (v->count) {
+			PCUT_ASSERT_TRUE(v->min <= v->last && v->last <= v->max);
+			PCUT_ASSERT_TRUE(v->min <= v->sum / v->count);
+			PCUT_ASSERT_TRUE(v->sum / v->count <= v->max);
+		}
+	}
+	free(before);
+	free(after);
+
 	/* In particular, IPC enumeration may not return uninitialized
 	 * phone slots. All connected phones have nonzero task IDs. */
 	size_t count;
 	stats_ipcc_t *edges = stats_get_ipccs(&count);
 	PCUT_ASSERT_NOT_NULL(edges);
 	bool self_seen = false;
+	bool measured_phone = false;
 	for (size_t i = 0; i < count; ++i) {
 		PCUT_ASSERT_TRUE(edges[i].caller != 0 && edges[i].callee != 0);
 		if (edges[i].caller == owner || edges[i].callee == owner)
 			self_seen = true;
+		if (edges[i].caller == owner &&
+		    (edges[i].latency.tsc_ns.count || edges[i].latency.ticks.count))
+			measured_phone = true;
 	}
 	free(edges);
 	PCUT_ASSERT_TRUE(self_seen);
+	PCUT_ASSERT_TRUE(measured_phone == measuring);
 
 	rc = loc_service_unregister(sa, svca);
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);

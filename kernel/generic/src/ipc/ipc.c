@@ -61,8 +61,105 @@
 #include <ipc/irq.h>
 #include <cap/cap.h>
 #include <stdlib.h>
+#include <time/clock.h>
+#include <barrier.h>
 
 static void ipc_forget_call(call_t *);
+
+#ifdef CONFIG_IPC_LATENCY
+/* Read the same CPU0-updated clock page as libc getuptime(). A concurrent
+ * second rollover is resolved in the same way, without taking a new lock.
+ * Resolution is one system tick, not one microsecond. */
+static uint64_t ipc_clock_tick(void)
+{
+	sysarg_t s2 = uptime->seconds2;
+	read_barrier();
+	sysarg_t us = uptime->useconds;
+	read_barrier();
+	sysarg_t s1 = uptime->seconds1;
+	if (s1 != s2) {
+		us = 0;
+		s1 = s1 > s2 ? s1 : s2;
+	}
+	return (uint64_t) s1 * HZ + us / (1000000 / HZ);
+}
+
+#ifdef KARCH_amd64
+/* amd64 has SSE2/LFENCE. Serialize the timestamp relative to the measured
+ * enqueue/dequeue boundary, without relying on synchronized remote TSCs. */
+static uint64_t ipc_read_tsc(void)
+{
+	uint32_t lo, hi;
+	asm volatile ("lfence; rdtsc; lfence" : "=a" (lo), "=d" (hi) ::
+	    "memory");
+	return ((uint64_t) hi << 32) | lo;
+}
+#endif
+
+static void ipc_latency_start(call_t *call)
+{
+	if (uptime == NULL)
+		return;
+	call->latency_tick = ipc_clock_tick();
+#ifdef KARCH_amd64
+	call->latency_cpu = CPU->id;
+	call->latency_mhz = CPU->frequency_mhz;
+	call->latency_tsc = ipc_read_tsc();
+#endif
+	call->latency_started = true;
+}
+
+/* Return high-resolution estimate when both endpoints ran on the same
+ * calibrated CPU, and it agrees with the coarse clock to within two ticks.
+ * Otherwise record only measured tick differences. Never compare TSCs
+ * from different CPUs. */
+static bool ipc_latency_end(const call_t *call, bool *high, uint64_t *value)
+{
+	uint64_t tick = ipc_clock_tick();
+	if (tick < call->latency_tick)
+		return false;
+	uint64_t elapsed = tick - call->latency_tick;
+	*high = false;
+#ifdef KARCH_amd64
+	if (CPU->id == call->latency_cpu && call->latency_mhz != 0 &&
+	    CPU->frequency_mhz == call->latency_mhz) {
+		uint64_t now = ipc_read_tsc();
+		if (now > call->latency_tsc) {
+			uint64_t cycles = now - call->latency_tsc;
+			uint64_t us = cycles / call->latency_mhz;
+			uint64_t tscticks = us / (1000000 / HZ);
+			uint64_t deviation = tscticks > elapsed ?
+			    tscticks - elapsed : elapsed - tscticks;
+			if (deviation <= 2 && us < UINT64_MAX / 1000) {
+				*high = true;
+				*value = us * 1000 +
+				    (cycles % call->latency_mhz) * 1000 /
+				    call->latency_mhz;
+				return true;
+			}
+		}
+	}
+#endif
+	*value = elapsed;
+	return true;
+}
+
+static void ipc_latency_add(stats_ipc_latency_t *latency, bool high,
+    uint64_t value)
+{
+	stats_latency_bucket_t *b = high ? &latency->tsc_ns : &latency->ticks;
+	/* Preserve a valid mean even if a long-running counter saturates. */
+	if (b->count == UINT64_MAX || b->sum > UINT64_MAX - value)
+		return;
+	if (b->count == 0 || value < b->min)
+		b->min = value;
+	if (b->count == 0 || value > b->max)
+		b->max = value;
+	b->last = value;
+	b->sum += value;
+	++b->count;
+}
+#endif
 
 /** Answerbox that new tasks are automatically connected to */
 answerbox_t *ipc_box_0 = NULL;
@@ -201,6 +298,10 @@ void ipc_phone_init(phone_t *phone, task_t *caller)
 	atomic_store(&phone->active_calls, 0);
 	phone->label = 0;
 	phone->kobject = NULL;
+	phone->latency = (stats_ipc_latency_t) { 0 };
+#ifdef CONFIG_IPC_LATENCY
+	phone->latency.tick_us = 1000000 / HZ;
+#endif
 }
 
 /** Helper function to facilitate synchronous calls.
@@ -412,6 +513,11 @@ static void _ipc_call(phone_t *phone, answerbox_t *box, call_t *call,
 		_ipc_call_actions_internal(phone, call, preforget);
 
 	irq_spinlock_lock(&box->lock, true);
+#ifdef CONFIG_IPC_LATENCY
+	if (!preforget && !(call->flags &
+	    (IPC_CALL_FORWARDED | IPC_CALL_DISCARD_ANSWER)))
+		ipc_latency_start(call);
+#endif
 	list_append(&call->ab_link, &box->calls);
 	irq_spinlock_unlock(&box->lock, true);
 
@@ -552,6 +658,11 @@ errno_t ipc_wait_for_call(answerbox_t *box, uint32_t usec, unsigned int flags,
 	uint64_t irq_cnt = 0;
 	uint64_t answer_cnt = 0;
 	uint64_t call_cnt = 0;
+#ifdef CONFIG_IPC_LATENCY
+	bool latency_ready = false;
+	bool latency_high = false;
+	uint64_t latency_value = 0;
+#endif
 	errno_t rc;
 
 	rc = _waitq_sleep_timeout(&box->wq, usec, flags);
@@ -578,6 +689,13 @@ errno_t ipc_wait_for_call(answerbox_t *box, uint32_t usec, unsigned int flags,
 		request = list_get_instance(list_first(&box->answers),
 		    call_t, ab_link);
 		list_remove(&request->ab_link);
+#ifdef CONFIG_IPC_LATENCY
+		if (request->latency_started && request->sender == TASK &&
+		    !(request->flags & IPC_CALL_DISCARD_ANSWER)) {
+			latency_ready = ipc_latency_end(request, &latency_high,
+			    &latency_value);
+		}
+#endif
 		atomic_dec(&request->caller_phone->active_calls);
 		atomic_dec(&box->active_calls);
 		kobject_put(request->caller_phone->kobject);
@@ -606,6 +724,16 @@ errno_t ipc_wait_for_call(answerbox_t *box, uint32_t usec, unsigned int flags,
 	TASK->ipc_info.irq_notif_received += irq_cnt;
 	TASK->ipc_info.answer_received += answer_cnt;
 	TASK->ipc_info.call_received += call_cnt;
+#ifdef CONFIG_IPC_LATENCY
+	if (latency_ready) {
+		/* The original call still holds a reference to its phone.
+		 * TASK->lock also protects the phone's aggregate. */
+		ipc_latency_add(&TASK->ipc_info.latency, latency_high,
+		    latency_value);
+		ipc_latency_add(&request->caller_phone->latency, latency_high,
+		    latency_value);
+	}
+#endif
 
 	irq_spinlock_unlock(&TASK->lock, true);
 

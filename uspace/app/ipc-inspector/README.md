@@ -19,9 +19,12 @@ service's registration relationship, *not an observed IPC call*.
 The diagnostic panel shows cumulative task IPC counters, thread count,
 resident and virtual memory, and user/kernel CPU cycles. Selecting a
 service exposes its supplier; select that task to see its task-wide
-counters. The kernel exposes neither message counts per phone/service
-nor per-call or per-connection latency; these remain unavailable, not zero
-or inferred measurements.
+counters. The graph displays average completed round-trip latency for
+each task-to-task relation, weighted by the number of measured calls
+on its connected phones. The detail panel shows separate task-wide
+sample counts, minimum, average and maximum. Counters are cumulative.
+Message counters per phone/service and service-specific latency are
+still unavailable.
 
 Export JSON saves the entire snapshot, including individual thread
 records, not only the filtered page. By default the path is
@@ -30,7 +33,9 @@ files at that path are overwritten. Export is queued on the sampling
 fibril, so it may take a few seconds. Errors appear in the status bar.
 The export records IDs as strings for lossless 64-bit handling and
 unavailable collections/statistics as JSON null (service discovery
-is best-effort, with an explicit completeness indicator).
+is best-effort, with an explicit completeness indicator). Schema version 2
+adds per-task and per-phone `round_trip_latency`, including sample count,
+sum, min, mean_floor, max and last in separate clock units.
 
 ## Data collection
 
@@ -50,7 +55,7 @@ is best-effort, with an explicit completeness indicator).
   entries of the connected-phone snapshot. The counting pass reserves
   space for all phone capabilities whereas the gathering pass includes
   only connected phones; without the fix unused tail entries could appear
-  as spurious connections. The ABI is unchanged; no tracing added.
+  as spurious connections.
 - The collection/export fibril does all slow queries outside the UI lock;
   it swaps a complete snapshot while holding the lock, then releases the
   previous snapshot. Sampling happens every two seconds after collection.
@@ -61,6 +66,50 @@ is best-effort, with an explicit completeness indicator).
   labeled and no service connection is inferred. Namespace enumeration
   returns zero for some errors, so completeness is necessarily best-effort.
   The inspector itself creates normal IPC connections while it observes.
+
+## IPC round-trip latency
+
+Enable or disable `CONFIG_IPC_LATENCY` in the kernel configuration.
+The amd64 profile enables it by default; other profiles opt in.
+It adds no tracing daemon or message-content capture. Rebuild the kernel
+and all userspace together: `stats_task_t` and `stats_ipcc_t` have changed
+size, so old binaries using the previous sysinfo stats ABI are not compatible.
+
+- Start: initial enqueue of a non-discarded request on a connected phone.
+- Finish: removal of its answer from the original caller's answerbox.
+  Includes time queued at the receiver, server processing, forwarding,
+  scheduling and waiting for the caller to dequeue the answer. This is
+  round-trip time, **not** one-way kernel IPC overhead.
+- Forwarding preserves the initial timestamp and attribution to the
+  original phone. Forgotten calls, notifications, pre-forgotten calls,
+  synthetic send failures before enqueue and discarded hangup answers
+  are excluded. Replies returning an application/kernel error after a
+  real enqueue are still completed requests, not necessarily successes.
+- On amd64, same-CPU samples use serialized TSC reads and the existing
+  boot-calibrated CPU frequency. The conversion to ns is an **estimate**,
+  not calibrated nanosecond accuracy; TSC frequency can differ from boot
+  calibration. Samples with mismatched CPU, unavailable frequency,
+  backwards TSC or disagreement with the coarse clock (over two ticks)
+  fall back to the portable clock. Cross-CPU TSCs are never subtracted.
+- The portable bucket records actual differences in the system's
+  CPU0-updated uptime clock ticks: 10 ms/tick at HZ=100. Zero ticks
+  means the timestamps fell in the same tick, not zero elapsed time.
+  The two buckets are kept separate; integer means are rounded down.
+- Task aggregates cover all measured outgoing calls over its lifetime.
+  Phone aggregates cover each phone's lifetime and disappear from the
+  topology when the phone disconnects. The graph aggregates only
+  currently connected phones. It preferentially displays the TSC
+  bucket's mean if present, otherwise the coarse bucket's mean; the
+  export preserves both. A bucket with no samples is null, never a fake
+  zero measurement. The registration edges do not receive latency values.
+- Counters are updated under the existing caller-task lock and no
+  allocation occurs on the instrumentation hot path.
+
+For the same connection-level measurements from a shell:
+
+    stats --ipc-latency
+
+Existing `stats -ai` output remains unchanged.
 
 ## Essential validation
 
@@ -83,16 +132,22 @@ ISO path, do not use a previous image).
    service and click OWNER. Verify filtering and both page controls.
 3. Export JSON and inspect `/tmp/ipc-inspector.json` with `cat`. Verify
    IDs, names, thread records, and counters match actual snapshots.
-   Latency and per-connection counters must be null.
+   Verify sampled RTT buckets contain measured values and the empty
+   buckets are null. Per-connection message counters remain null.
+   Run `stats --ipc-latency` and compare the connected phones with the
+   graph; exercise a Terminal to generate more outgoing IPC.
 4. Run the existing libc PCUT loc suite. Its server_register test now
    also checks both supplier-task IDs, checks connected-phone endpoints
    are nonzero and include the testing task, and checks querying a
-   removed service returns ENOENT.
+   removed service returns ENOENT. It also checks that real locsrv
+   requests increase the task's completed-RTT sample count, that
+   observed min/mean/max/last are consistent, that the phone has measured
+   samples, and that disabled instrumentation keeps the sample counts zero.
 
 ## Scope of first version
 
 The graph is a navigable one-hop view rather than a full-system force
 layout. Individual thread records are in JSON; the task detail panel
 shows thread count. Per-service routing, method-level traces, latency
-histograms and per-connection counters are future instrumentation work.
+histograms and per-connection message counters are future instrumentation work.
 The fixed window is sized for the branch's default 1024x768 display.

@@ -139,16 +139,44 @@ static void json_string(FILE *f, const char *str)
 	fputc('"', f);
 }
 
+static void json_bucket(FILE *f, const stats_latency_bucket_t *b)
+{
+	if (!b->count) {
+		fputs("null", f);
+		return;
+	}
+	fprintf(f, "{\"samples\": %" PRIu64 ", \"sum\": %" PRIu64
+	    ", \"min\": %" PRIu64 ", \"mean_floor\": %" PRIu64
+	    ", \"max\": %" PRIu64 ", \"last\": %" PRIu64 "}",
+	    b->count, b->sum, b->min, b->sum / b->count, b->max, b->last);
+}
+
+static void json_latency(FILE *f, const stats_ipc_latency_t *l)
+{
+	fprintf(f, "{\"enabled\": %s, \"tick_period_us\": ",
+	    l->tick_us ? "true" : "false");
+	if (l->tick_us)
+		fprintf(f, "%" PRIu64, l->tick_us);
+	else
+		fputs("null", f);
+	fputs(", \"same_cpu_tsc_estimate_ns\": ", f);
+	json_bucket(f, &l->tsc_ns);
+	fputs(", \"clock_ticks\": ", f);
+	json_bucket(f, &l->ticks);
+	fputc('}', f);
+}
+
 errno_t snapshot_export(const snapshot_t *s, const char *path)
 {
 	FILE *f = fopen(path, "w");
 	if (f == NULL)
 		return EIO;
 
-	fprintf(f, "{\n  \"schema_version\": 1,\n"
+	fprintf(f, "{\n  \"schema_version\": 2,\n"
 	    "  \"uptime_seconds\": %lld,\n"
 	    "  \"services_complete_best_effort\": %s,\n"
-	    "  \"latency_us\": null,\n  \"per_connection_counters\": null,\n",
+	    "  \"latency_definition\": \"original enqueue to caller answer dequeue\",\n"
+	    "  \"per_connection_message_counters\": null,\n",
 	    (long long) s->uptime.tv_sec,
 	    s->services_complete ? "true" : "false");
 
@@ -167,11 +195,13 @@ errno_t snapshot_export(const snapshot_t *s, const char *path)
 			    ", \"kernel_cycles\": %" PRIu64 ", \"ipc\": {"
 			    "\"call_sent\": %" PRIu64 ", \"call_received\": %" PRIu64
 			    ", \"answer_sent\": %" PRIu64 ", \"answer_received\": %" PRIu64
-			    ", \"irq_notif_received\": %" PRIu64 ", \"forwarded\": %" PRIu64 "}}",
+			    ", \"irq_notif_received\": %" PRIu64 ", \"forwarded\": %" PRIu64 ", \"round_trip_latency\": ",
 			    t->threads, t->resmem, t->virtmem, t->ucycles, t->kcycles,
 			    t->ipc_info.call_sent, t->ipc_info.call_received,
 			    t->ipc_info.answer_sent, t->ipc_info.answer_received,
 			    t->ipc_info.irq_notif_received, t->ipc_info.forwarded);
+			json_latency(f, &t->ipc_info.latency);
+			fputs("}}", f);
 		}
 		fputs("\n  ]", f);
 	}
@@ -203,8 +233,10 @@ errno_t snapshot_export(const snapshot_t *s, const char *path)
 	else {
 		fputs("[", f);
 		for (size_t i = 0; i < s->nedges; ++i) {
-			fprintf(f, "%s\n    {\"caller\": \"%" PRIu64 "\", \"callee\": \"%" PRIu64 "\"}",
+			fprintf(f, "%s\n    {\"caller\": \"%" PRIu64 "\", \"callee\": \"%" PRIu64 "\", \"round_trip_latency\": ",
 			    i ? "," : "", s->edges[i].caller, s->edges[i].callee);
+			json_latency(f, &s->edges[i].latency);
+			fputc('}', f);
 		}
 		fputs("\n  ]", f);
 	}
