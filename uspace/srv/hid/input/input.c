@@ -65,14 +65,15 @@
 #include "mouse_proto.h"
 #include "serial.h"
 
-#define NUM_LAYOUTS 5
+#define NUM_LAYOUTS 6
 
 static layout_ops_t *layout[NUM_LAYOUTS] = {
 	&us_qwerty_ops,
 	&us_dvorak_ops,
 	&cz_ops,
 	&ar_ops,
-	&fr_azerty_ops
+	&fr_azerty_ops,
+	&it_ops
 };
 
 typedef struct {
@@ -229,6 +230,10 @@ void kbd_push_event(kbd_dev_t *kdev, int type, unsigned int key)
 		case KC_F5:
 			layout_destroy(kdev->active_layout);
 			kdev->active_layout = layout_create(layout[4]);
+			break;
+		case KC_F6:
+			layout_destroy(kdev->active_layout);
+			kdev->active_layout = layout_create(layout[5]);
 			break;
 		default: // default: is here to avoid compiler warning about unhandled cases
 			break;
