@@ -99,6 +99,10 @@ errno_t set_default_logging_level(log_level_t);
 void logger_connection_handler_control(ipc_call_t *);
 void logger_connection_handler_writer(ipc_call_t *);
 
+errno_t wanted_level_init(void);
+void wanted_level_update(void);
+void *wanted_level_area(void);
+
 void parse_initial_settings(void);
 void parse_level_settings(char *);
 

@@ -34,6 +34,7 @@
 /** @file
  */
 
+#include <as.h>
 #include <ipc/services.h>
 #include <ipc/logger.h>
 #include <io/log.h>
@@ -91,6 +92,25 @@ leave:
 	return rc;
 }
 
+static errno_t handle_share_level(void)
+{
+	void *area = wanted_level_area();
+	ipc_call_t call;
+	size_t size;
+
+	if (!async_share_in_receive(&call, &size)) {
+		async_answer_0(&call, EINVAL);
+		return EINVAL;
+	}
+	if (area == NULL || size != PAGE_SIZE) {
+		async_answer_0(&call, area == NULL ? ENOENT : EINVAL);
+		return area == NULL ? ENOENT : EINVAL;
+	}
+
+	return async_share_in_finalize(&call, area,
+	    AS_AREA_READ | AS_AREA_CACHEABLE);
+}
+
 void logger_connection_handler_writer(ipc_call_t *icall)
 {
 	logger_log_t *log;
@@ -131,6 +151,10 @@ void logger_connection_handler_writer(ipc_call_t *icall)
 		case LOGGER_WRITER_MESSAGE:
 			rc = handle_receive_message(ipc_get_arg1(&call),
 			    ipc_get_arg2(&call));
+			async_answer_0(&call, rc);
+			break;
+		case LOGGER_WRITER_SHARE_LEVEL:
+			rc = handle_share_level();
 			async_answer_0(&call, rc);
 			break;
 		default:

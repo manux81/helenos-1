@@ -31,6 +31,7 @@
  * @{
  */
 
+#include <as.h>
 #include <assert.h>
 #include <errno.h>
 #include <fibril_synch.h>
@@ -62,6 +63,9 @@ static const char *log_level_names[] = {
 
 /** IPC session with the logger service. */
 static async_sess_t *logger_session;
+
+/** The most verbose level wanted by the logger or @c NULL if not known. */
+static const volatile log_level_t *wanted_level;
 
 /** Maximum length of a single log message (in bytes). */
 #define MESSAGE_BUFFER_SIZE 4096
@@ -156,6 +160,30 @@ errno_t log_level_from_str(const char *name, log_level_t *level_out)
 	return EOK;
 }
 
+/** Share the most verbose wanted level with the logger.
+ *
+ * Without it all messages are sent and the logger drops those which nobody
+ * wants. That is correct, only slower.
+ */
+static void share_wanted_level(void)
+{
+	void *area;
+
+	async_exch_t *exchange = async_exchange_begin(logger_session);
+	if (exchange == NULL)
+		return;
+
+	aid_t req = async_send_0(exchange, LOGGER_WRITER_SHARE_LEVEL, NULL);
+	errno_t rc = async_share_in_start_0_0(exchange, PAGE_SIZE, &area);
+	errno_t req_rc;
+	async_wait_for(req, &req_rc);
+
+	async_exchange_end(exchange);
+
+	if (rc == EOK && req_rc == EOK)
+		wanted_level = area;
+}
+
 /** Initialize the logging system.
  *
  * @param prog_name Program name, will be printed as part of message
@@ -173,6 +201,8 @@ errno_t log_init(const char *prog_name)
 		return rc;
 
 	default_log_id = log_create(prog_name, LOG_NO_PARENT);
+	if (wanted_level == NULL)
+		share_wanted_level();
 
 	return EOK;
 }
@@ -238,6 +268,10 @@ void log_msg(log_t ctx, log_level_t level, const char *fmt, ...)
 void log_msgv(log_t ctx, log_level_t level, const char *fmt, va_list args)
 {
 	assert(level < LVL_LIMIT);
+
+	/* Do not bother the logger with something it would only drop */
+	if (wanted_level != NULL && level > *wanted_level)
+		return;
 
 	char *message_buffer = malloc(MESSAGE_BUFFER_SIZE);
 	if (message_buffer == NULL)

@@ -30,6 +30,7 @@
 /** @addtogroup logger
  * @{
  */
+#include <as.h>
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -39,6 +40,46 @@
 
 static FIBRIL_MUTEX_INITIALIZE(log_list_guard);
 static LIST_INITIALIZE(log_list);
+
+/** The most verbose level wanted from any log, shared with clients. */
+static volatile log_level_t *wanted_level;
+
+/** Create the page with the most verbose wanted level. */
+errno_t wanted_level_init(void)
+{
+	void *area = as_area_create(AS_AREA_ANY, PAGE_SIZE,
+	    AS_AREA_READ | AS_AREA_WRITE | AS_AREA_CACHEABLE,
+	    AS_AREA_UNPAGED);
+	if (area == AS_MAP_FAILED)
+		return ENOMEM;
+
+	wanted_level = area;
+	wanted_level_update();
+	return EOK;
+}
+
+/** Compute the most verbose wanted level after a change of levels. */
+void wanted_level_update(void)
+{
+	if (wanted_level == NULL)
+		return;
+
+	fibril_mutex_lock(&log_list_guard);
+	log_level_t level = get_default_logging_level();
+	list_foreach(log_list, link, logger_log_t, log) {
+		if (log->logged_level != LOG_LEVEL_USE_DEFAULT &&
+		    log->logged_level > level)
+			level = log->logged_level;
+	}
+	*wanted_level = level;
+	fibril_mutex_unlock(&log_list_guard);
+}
+
+/** Get the page to be shared with clients or @c NULL. */
+void *wanted_level_area(void)
+{
+	return (void *) wanted_level;
+}
 
 static logger_log_t *find_log_by_name_and_parent_no_list_lock(const char *name, logger_log_t *parent)
 {

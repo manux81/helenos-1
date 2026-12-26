@@ -71,7 +71,15 @@ typedef enum {
 	 * Returns: error code
 	 * Followed by: string with the message.
 	 */
-	LOGGER_WRITER_MESSAGE
+	LOGGER_WRITER_MESSAGE,
+	/** Get the most verbose level which is wanted from any log.
+	 *
+	 * Returns: error code
+	 * Followed by: request to share in a read-only page, which starts with
+	 * the level (log_level_t). Its value may change at any time. Messages
+	 * with a higher level do not have to be sent.
+	 */
+	LOGGER_WRITER_SHARE_LEVEL
 } logger_writer_request_t;
 
 #endif

@@ -65,7 +65,14 @@ int main(int argc, char *argv[])
 		parse_level_settings(argv[i]);
 	}
 
-	errno_t rc = service_register(SERVICE_LOGGER, INTERFACE_LOGGER_CONTROL,
+	errno_t rc = wanted_level_init();
+	if (rc != EOK) {
+		/* Clients will send everything */
+		printf("%s: Cannot share the wanted level: %s.\n", NAME,
+		    str_error(rc));
+	}
+
+	rc = service_register(SERVICE_LOGGER, INTERFACE_LOGGER_CONTROL,
 	    connection_handler_control, NULL);
 	if (rc != EOK) {
 		printf("%s: Failed to register control port: %s.\n", NAME,
