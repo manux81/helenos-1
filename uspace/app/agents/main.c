@@ -171,8 +171,8 @@ static void button(surface_t *s, int x, int y, int w, const char *label,
 	    COLOR(BUTTON_BOTTOM));
 	toaru_vec_outline(s->ctx, x + 0.5f, y + 0.5f, w - 1, 29, 6, 1,
 	    main ? COLOR(ACCENT) : COLOR(BUTTON_BORDER));
-	(void) text_draw(s->ctx, toaru_font_sans, 13, x + (w -
-	    text_width(toaru_font_sans, 13, label, -1)) / 2, y + 20, label, -1,
+	(void) toaru_text_draw(s->ctx, toaru_font_sans, 13, x + (w -
+	    toaru_text_width(toaru_font_sans, 13, label, -1)) / 2, y + 20, label, -1,
 	    COLOR(TEXT));
 	add_hit(s, x, y, w, 30, action, arg);
 }
@@ -218,12 +218,12 @@ static void prompt_draw(void)
 
 	/* Account in use, opens the list of accounts */
 	if (ready) {
-		w = text_width(toaru_font_sans, 12, label, -1) + 20;
+		w = toaru_text_width(toaru_font_sans, 12, label, -1) + 20;
 		right -= w;
 		toaru_vec_box(ctx, right, 12, w, 24, 6, hovered(&prompt) ?
 		    COLOR(SELECT) : COLOR(RAISED), hovered(&prompt) ?
 		    COLOR(SELECT) : COLOR(RAISED));
-		(void) text_draw(ctx, toaru_font_sans, 12, right + 10, 28,
+		(void) toaru_text_draw(ctx, toaru_font_sans, 12, right + 10, 28,
 		    label, -1, COLOR(TEXT_DIM));
 		add_hit(&prompt, right, 12, w, 24, act_accounts, NULL);
 	}
@@ -295,7 +295,7 @@ static void draw_progress(const chat_t *chat, int x, int y, int w)
 		toaru_vec_box(panel.ctx, x, y, w * percent / 100, 5, 2.5f,
 		    COLOR_GOOD, COLOR_GOOD);
 	}
-	(void) text_draw(panel.ctx, toaru_font_sans, 12, x + w + 12, y + 7,
+	(void) toaru_text_draw(panel.ctx, toaru_font_sans, 12, x + w + 12, y + 7,
 	    text, -1, COLOR(TEXT));
 }
 
@@ -334,7 +334,7 @@ static void draw_list(area_t *a)
 
 			title_text(panel.ctx, 13, x, y + 25, w - 24,
 			    chat->title, COLOR(TEXT));
-			text_draw_fit(panel.ctx, toaru_font_sans, 12, x,
+			toaru_text_draw_fit(panel.ctx, toaru_font_sans, 12, x,
 			    y + 43, w - 8, chat->status, COLOR(TEXT_DIM));
 			toaru_vec_box(panel.ctx, a->x + a->w - pad - 9, y + 16,
 			    9, 9, 4.5f, state_color(chat), state_color(chat));
@@ -351,7 +351,7 @@ static void draw_list(area_t *a)
 		height += h;
 	}
 	if (chat_list() == NULL) {
-		(void) text_draw(panel.ctx, toaru_font_sans, 13, a->x + pad,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, a->x + pad,
 		    y + 34, account_any() ? "Write what you need to the prompt."
 		    : "Connect an account to start.", -1, COLOR(TEXT_DIM));
 	}
@@ -399,7 +399,7 @@ static void draw_lines(const char *text, const lines_t *lines, int font,
 			c = diff_color(text + l->start, color);
 		if (y + step < 0 || y - step > panel.ctx->height)
 			continue;
-		(void) text_draw(panel.ctx, font, size, x, y,
+		(void) toaru_text_draw(panel.ctx, font, size, x, y,
 		    text + l->start, l->len, c);
 	}
 }
@@ -515,7 +515,7 @@ static void draw_chat(area_t *a)
 	if (asking && shown->detail != NULL)
 		(void) draw_detail(a, shown->detail, y, true);
 	if (busy) {
-		text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
+		toaru_text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
 		    y + 17, a->w - 2 * pad, shown->status, 0xff72aefc);
 	}
 	gfx_no_clip(panel.ctx);
@@ -534,13 +534,13 @@ static void draw_chat(area_t *a)
 		int w = (a->w - 2 * pad - 16) / 3;
 
 		/* The whole path must be visible */
-		if (text_width(toaru_font_sans, 13, shown->question, -1) >
+		if (toaru_text_width(toaru_font_sans, 13, shown->question, -1) >
 		    a->w - 2 * pad) {
-			text_draw_fit(panel.ctx, toaru_font_mono, 10,
+			toaru_text_draw_fit(panel.ctx, toaru_font_mono, 10,
 			    a->x + pad, bottom + 24, a->w - 2 * pad,
 			    shown->question, COLOR(ACCENT));
 		} else {
-			(void) text_draw(panel.ctx, toaru_font_sans, 13,
+			(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13,
 			    a->x + pad, bottom + 24, shown->question, -1,
 			    COLOR(ACCENT));
 		}
@@ -575,16 +575,16 @@ static int draw_login(int x, int y, int w)
 	int start = y;
 
 	if (login.active) {
-		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 28,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 28,
 		    "HelenOS has no browser yet, so open this", -1,
 		    COLOR(TEXT));
-		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 46,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 46,
 		    "address on the computer which runs it:", -1, COLOR(TEXT));
 		toaru_vec_box(panel.ctx, x, y + 60, w, 36, 6, COLOR(PAPER),
 		    COLOR(PAPER));
 		toaru_vec_outline(panel.ctx, x + 0.5f, y + 60.5f, w - 1, 35, 6,
 		    1, COLOR(ACCENT));
-		(void) text_draw(panel.ctx, toaru_font_mono, 14, x + 12,
+		(void) toaru_text_draw(panel.ctx, toaru_font_mono, 14, x + 12,
 		    y + 83, login.url, -1, COLOR(ACCENT));
 		y += 104;
 	}
@@ -639,12 +639,12 @@ static void draw_accounts(area_t *a)
 
 		title_text(panel.ctx, 13, x, y + 26, w - 110, acct->label,
 		    COLOR(TEXT));
-		text_draw_fit(panel.ctx, toaru_font_sans, 12, x, y + 45,
+		toaru_text_draw_fit(panel.ctx, toaru_font_sans, 12, x, y + 45,
 		    ready ? w : w - 110, text, wrong ? COLOR_BAD :
 		    COLOR(TEXT_DIM));
 		if (current) {
-			(void) text_draw(panel.ctx, toaru_font_sans, 12,
-			    x + w - text_width(toaru_font_sans, 12, "In use",
+			(void) toaru_text_draw(panel.ctx, toaru_font_sans, 12,
+			    x + w - toaru_text_width(toaru_font_sans, 12, "In use",
 			    -1), y + 26, "In use", -1, COLOR(ACCENT));
 		}
 		if (ready) {
@@ -671,9 +671,9 @@ static void draw_accounts(area_t *a)
 	}
 
 	if (!accounts_persistent()) {
-		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 24,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 12, x, y + 24,
 		    "No disk is mounted: accounts will be", -1, COLOR(TEXT_DIM));
-		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 40,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 12, x, y + 40,
 		    "forgotten when the system restarts.", -1, COLOR(TEXT_DIM));
 		y += 52;
 	}
@@ -719,9 +719,9 @@ static void draw_key(area_t *a)
 	} else {
 		snprintf(text, sizeof(text), "Get a key at %s", where[key_of]);
 	}
-	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 30, first, -1,
+	(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 30, first, -1,
 	    COLOR(TEXT));
-	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 50, second, -1,
+	(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 50, second, -1,
 	    COLOR(TEXT_DIM));
 
 	toaru_vec_box(panel.ctx, x, y + 66, w, 38, 8, COLOR(PAPER),
@@ -736,10 +736,11 @@ static void draw_key(area_t *a)
 		hidden.text[hidden.len] = '\0';
 	}
 	field_draw(panel.ctx, visible ? &panel.field : &hidden, x + 12,
-	    y + 90, w - 24, key_server ? "http://10.0.2.2:11434/v1" : "Key", panel.window->focused);
+	    y + 90, w - 24, key_server ? "http://10.0.2.2:11434/v1" : "Key",
+	    panel.window->focused);
 
 	if (key_server) {
-		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124,
 		    key_wrong ? "The address is not valid" :
 		    "http works only in the local network", -1, key_wrong ?
 		    COLOR_BAD : COLOR(TEXT_DIM));
@@ -748,17 +749,17 @@ static void draw_key(area_t *a)
 		return;
 	}
 	snprintf(text, sizeof(text), "%d characters", panel.field.len);
-	(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124, text, -1,
+	(void) toaru_text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124, text, -1,
 	    COLOR(TEXT_DIM));
 	button(&panel, x, y + 142, (w - 8) / 2, key_visible ? "Hide" : "Show",
 	    false, act_show, NULL);
 	button(&panel, x + (w + 8) / 2, y + 142, (w - 8) / 2, "Save", true,
 	    act_save, NULL);
 	if (key_of != acct_other) {
-		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 214,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 214,
 		    "Keys are long. To paste it, use the browser of", -1,
 		    COLOR(TEXT_DIM));
-		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 232,
+		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 232,
 		    "the computer which runs QEMU.", -1, COLOR(TEXT_DIM));
 		button(&panel, x, y + 246, w, "Paste it in a browser", false,
 		    act_connect, NULL);
@@ -809,7 +810,7 @@ static void draw_models(area_t *a)
 			draw_rectangle(panel.ctx, a->x, y - row_h, a->w, row_h,
 			    COLOR(RAISED));
 		}
-		text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
+		toaru_text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
 		    y - 13, a->w - 2 * pad - 24, list[i].name, COLOR(TEXT));
 		if (current) {
 			(void) toaru_vec_icon(panel.ctx, "check", a->x + a->w -
@@ -819,7 +820,7 @@ static void draw_models(area_t *a)
 		    (void *) (long) i);
 	}
 	if (count == 0) {
-		text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
+		toaru_text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
 		    top + 24, a->w - 2 * pad, list != NULL ?
 		    "No model has this in its name" :
 		    models_error(models_of)[0] != '\0' ?

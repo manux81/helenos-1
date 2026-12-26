@@ -40,6 +40,7 @@
 #include <stdint.h>
 #include <toaru/frame.h>
 #include <toaru/graphics.h>
+#include <toaru/label.h>
 #include <toaru/theme.h>
 #include <toaru/vector.h>
 
@@ -69,11 +70,6 @@ typedef struct {
 	line_t lines[];
 } lines_t;
 
-extern int text_width(int, float, const char *, int);
-extern int text_draw(gfx_context_t *, int, float, int, int, const char *, int,
-    uint32_t);
-extern void text_draw_fit(gfx_context_t *, int, float, int, int, int,
-    const char *, uint32_t);
 extern lines_t *text_wrap(int, float, const char *, int);
 
 extern void field_draw(gfx_context_t *, const field_t *, int, int, int,

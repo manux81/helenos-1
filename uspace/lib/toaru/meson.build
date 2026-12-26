@@ -33,6 +33,7 @@ src = files(
 	'src/icons.c',
 	'src/inflate.c',
 	'src/jpeg.c',
+	'src/label.c',
 	'src/list.c',
 	'src/markup.c',
 	'src/markup_text.c',
