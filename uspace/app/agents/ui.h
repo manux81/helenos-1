@@ -78,6 +78,7 @@ extern lines_t *text_wrap(int, float, const char *, int);
 
 extern void field_draw(gfx_context_t *, const field_t *, int, int, int,
     const char *, bool);
+extern void field_insert(field_t *, const char *);
 extern bool field_key(field_t *, unsigned, unsigned, unsigned);
 extern void field_clear(field_t *);
 

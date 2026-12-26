@@ -72,6 +72,7 @@ static const struct {
 	bool terminal;
 } apps[] = {
 	{ "task_manager", "/app/taskmgr", false, false },
+	{ "ipc_inspector", "/app/ipc-inspector", false, false },
 	{ "disk_utility", "/app/diskutil", false, false },
 	{ "calculator", "/app/calculator", false, false },
 	{ "files", "/app/toaru/file-browser", true, false },

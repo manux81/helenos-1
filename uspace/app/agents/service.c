@@ -34,6 +34,7 @@
  */
 
 #include <async.h>
+#include <clipboard.h>
 #include <errno.h>
 #include <loc.h>
 #include <stdio.h>
@@ -57,6 +58,13 @@ static void service_conn(ipc_call_t *icall, void *arg)
 	while (async_get_call(&call) && ipc_get_imethod(&call))
 		async_answer_0(&call, ENOTSUP);
 	async_answer_0(&call, EOK);
+}
+
+char *clipboard_text(void)
+{
+	char *text;
+
+	return clipboard_get_str(&text) == EOK ? text : NULL;
 }
 
 /** Ask the running instance to show its window.

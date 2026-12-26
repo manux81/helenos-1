@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <toaru/kbd.h>
+#include "agent.h"
 #include "ui.h"
 
 /** Decode a character, invalid bytes are characters of their own. */
@@ -298,6 +299,21 @@ static void erase(field_t *f, int from, int to)
 	f->cursor = from;
 }
 
+/** Insert a text, line ends and other control characters are left out. */
+void field_insert(field_t *f, const char *text)
+{
+	for (; *text != '\0'; text++) {
+		if ((unsigned char) *text < 0x20 || *text == 0x7f)
+			continue;
+		if (f->len + 1 >= (int) sizeof(f->text))
+			return;
+		memmove(f->text + f->cursor + 1, f->text + f->cursor,
+		    f->len - f->cursor + 1);
+		f->text[f->cursor++] = *text;
+		f->len++;
+	}
+}
+
 /** Process a pressed key.
  *
  * @param keycode Code of the key
@@ -338,6 +354,17 @@ bool field_key(field_t *f, unsigned keycode, unsigned c, unsigned mods)
 		return true;
 	default:
 		break;
+	}
+
+	/* Paste, the character is a letter or a control character */
+	if ((mods & (KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL)) &&
+	    (keycode == 'v' || keycode == 'V' || keycode == KEY_CTRL_V)) {
+		char *text = clipboard_text();
+
+		if (text != NULL)
+			field_insert(f, text);
+		free(text);
+		return text != NULL;
 	}
 
 	if (c < 0x20 || c == 0x7f || c > 0xff ||

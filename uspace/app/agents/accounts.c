@@ -366,6 +366,16 @@ void account_select(acct_id_t id)
 	(void) accounts_save();
 }
 
+/** Set key of an API and use the account. */
+void account_set_key(acct_id_t id, const char *key)
+{
+	set_str(&accounts[id].key, key);
+	set_str(&accounts[id].model, NULL);
+	account_current = id;
+	models_request(id);
+	(void) accounts_save();
+}
+
 /** Forget keys of the account. */
 void account_forget(acct_id_t id)
 {

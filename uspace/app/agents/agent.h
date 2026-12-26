@@ -153,6 +153,8 @@ extern bool account_ready(acct_id_t);
 extern void account_select(acct_id_t);
 extern void account_forget(acct_id_t);
 extern bool account_any(void);
+/** Set key of an API and check it */
+extern void account_set_key(acct_id_t, const char *);
 
 extern chat_t *chat_list(void);
 extern chat_t *chat_start(acct_id_t, const char *);
@@ -166,6 +168,9 @@ extern void models_request(acct_id_t);
 extern char **models_get(acct_id_t);
 extern const char *models_error(void);
 extern void model_select(acct_id_t, const char *);
+
+/** Get text from the clipboard, freed by free(), NULL if there is none */
+extern char *clipboard_text(void);
 
 extern login_t login;
 extern bool login_start(void);

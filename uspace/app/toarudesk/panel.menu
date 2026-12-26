@@ -23,6 +23,6 @@ terminal /app/tetris,mines,Tetris
 /app/barber,applications-generic,Barber Pole
 :system
 /app/taskmgr,system-monitor,Task Manager
-/app/ipc-inspector,system-monitor,IPC Inspector
+/app/ipc-inspector,ipc,IPC Inspector
 /app/diskutil,drive-harddisk,Disk Utility
 /app/display-cfg,config,Display Configuration

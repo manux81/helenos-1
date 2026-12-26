@@ -1,4 +1,4 @@
-deps = [ 'https', 'inet', 'math', 'toaru' ]
+deps = [ 'clipboard', 'https', 'inet', 'math', 'toaru' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
 	'accounts.c',

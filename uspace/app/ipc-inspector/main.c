@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
+#include <toaru/theme.h>
 #include <ui/control.h>
 #include <ui/entry.h>
 #include <ui/fixed.h>
@@ -74,10 +75,10 @@ typedef enum {
 } color_t;
 
 static const uint32_t colors[] = {
-	[bg] = 0xe9edf2, [panel] = 0xffffff, [ink] = 0x182637,
-	[muted] = 0x596a7b, [line] = 0xc6d0dc, [accent] = 0x23599b,
-	[white] = 0xffffff, [soft] = 0xeaf2fc, [incoming] = 0x296da3,
-	[outgoing] = 0x13796c, [registration] = 0x8c5c28
+	[bg] = THEME_FACE, [panel] = THEME_PAPER, [ink] = THEME_TEXT,
+	[muted] = THEME_TEXT_DIM, [line] = THEME_LINE, [accent] = THEME_SELECT,
+	[white] = THEME_SELECT_TEXT, [soft] = THEME_RAISED,
+	[incoming] = 0x72aefc, [outgoing] = 0x62d2b0, [registration] = 0xf0b95a
 };
 
 typedef struct {

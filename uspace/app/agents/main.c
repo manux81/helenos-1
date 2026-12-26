@@ -69,7 +69,8 @@ typedef enum {
 	view_list,
 	view_chat,
 	view_accounts,
-	view_models
+	view_models,
+	view_key
 } view_t;
 
 /** What happens when something is clicked */
@@ -89,6 +90,9 @@ typedef enum {
 	act_use,
 	act_models,
 	act_model,
+	act_key,
+	act_show,
+	act_save,
 	act_new
 } action_t;
 
@@ -120,6 +124,9 @@ static surface_t panel;
 static view_t view = view_list;
 static chat_t *shown;
 static acct_id_t models_of;
+/** Account whose key is being entered */
+static acct_id_t key_of;
+static bool key_visible;
 /** Distance from the end of the conversation or from the start of a list */
 static int scroll;
 static int scroll_max;
@@ -594,6 +601,11 @@ static void draw_accounts(area_t *a)
 			    act_models, (void *) (long) i);
 			button(&panel, bx + 88, y + 56, 90, "Disconnect",
 			    false, act_forget, (void *) (long) i);
+		} else {
+			button(&panel, x + w - 100, y + 16, 100, i ==
+			    acct_chatgpt ? "Sign in" : "Enter key", false,
+			    i == acct_chatgpt ? act_connect : act_key,
+			    (void *) (long) i);
 		}
 		y += ready ? 100 : 60;
 		draw_rectangle(panel.ctx, x, y - 1, w, 1, COLOR(LINE));
@@ -601,9 +613,10 @@ static void draw_accounts(area_t *a)
 
 	if (login.active) {
 		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 28,
-		    "Open this address in a browser on the", -1, COLOR(TEXT));
+		    "HelenOS has no browser yet, so open this", -1,
+		    COLOR(TEXT));
 		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 46,
-		    "computer which runs HelenOS:", -1, COLOR(TEXT));
+		    "address on the computer which runs it:", -1, COLOR(TEXT));
 		toaru_vec_box(panel.ctx, x, y + 60, w, 36, 6, COLOR(PAPER),
 		    COLOR(PAPER));
 		toaru_vec_outline(panel.ctx, x + 0.5f, y + 60.5f, w - 1, 35, 6,
@@ -632,9 +645,54 @@ static void draw_accounts(area_t *a)
 	}
 
 	draw_header(a, "Accounts", true);
-	button(&panel, x, a->y + a->h - footer_h + 12, w, login.active ?
-	    "Cancel" : "Connect an account", !login.active, login.active ?
-	    act_cancel : act_connect, NULL);
+	if (login.active) {
+		button(&panel, x, a->y + a->h - footer_h + 12, w, "Cancel",
+		    false, act_cancel, NULL);
+	}
+}
+
+/** Entering of a key without any other computer. */
+static void draw_key(area_t *a)
+{
+	static const char *const where[acct_count] = {
+		[acct_openai] = "platform.openai.com",
+		[acct_claude] = "platform.claude.com"
+	};
+	static field_t hidden;
+	int x = a->x + pad;
+	int w = a->w - 2 * pad;
+	int y = a->y + header_h;
+	char text[96];
+
+	scroll_max = 0;
+	snprintf(text, sizeof(text), "Get a key at %s", where[key_of]);
+	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 30, text, -1,
+	    COLOR(TEXT));
+	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 50,
+	    "and type it here. Ctrl+V pastes a text.", -1, COLOR(TEXT_DIM));
+
+	toaru_vec_box(panel.ctx, x, y + 66, w, 38, 8, COLOR(PAPER),
+	    COLOR(PAPER));
+	toaru_vec_outline(panel.ctx, x + 0.5f, y + 66.5f, w - 1, 37, 8, 1,
+	    panel.window->focused ? COLOR(ACCENT) : COLOR(BUTTON_BORDER));
+	if (!key_visible) {
+		hidden.len = panel.field.len < 1200 ? panel.field.len : 1200;
+		hidden.cursor = panel.field.cursor < hidden.len ?
+		    panel.field.cursor : hidden.len;
+		memset(hidden.text, '*', hidden.len);
+		hidden.text[hidden.len] = '\0';
+	}
+	field_draw(panel.ctx, key_visible ? &panel.field : &hidden, x + 12,
+	    y + 90, w - 24, "Key", panel.window->focused);
+
+	snprintf(text, sizeof(text), "%d characters", panel.field.len);
+	(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124, text, -1,
+	    COLOR(TEXT_DIM));
+	button(&panel, x, y + 142, (w - 8) / 2, key_visible ? "Hide" : "Show",
+	    false, act_show, NULL);
+	button(&panel, x + (w + 8) / 2, y + 142, (w - 8) / 2, "Save", true,
+	    act_save, NULL);
+	draw_header(a, accounts[key_of].label, true);
 }
 
 static void draw_models(area_t *a)
@@ -715,6 +773,9 @@ static void panel_draw(void)
 	case view_models:
 		draw_models(&a);
 		break;
+	case view_key:
+		draw_key(&a);
+		break;
 	}
 	if (scroll_max < 0)
 		scroll_max = 0;
@@ -758,6 +819,9 @@ static void show(view_t next)
 {
 	if (next != view)
 		scroll = 0;
+	/* Do not leave a key in the field for replies */
+	if (view == view_key && next != view)
+		field_clear(&panel.field);
 	view = next;
 	if (next != view_accounts && login.active)
 		login_stop();
@@ -795,6 +859,28 @@ static void send_prompt(void)
 	scroll = 0;
 }
 
+/** Previous view for the arrow and the Escape key. */
+static view_t view_back(void)
+{
+	return view == view_models || view == view_key ? view_accounts :
+	    view_list;
+}
+
+static void save_key(void)
+{
+	char *key = panel.field.text;
+
+	while (*key == ' ')
+		key++;
+	while (panel.field.len > 0 &&
+	    panel.field.text[panel.field.len - 1] == ' ')
+		panel.field.text[--panel.field.len] = '\0';
+	if (*key == '\0')
+		return;
+	account_set_key(key_of, key);
+	show(view_accounts);
+}
+
 static void send_reply(void)
 {
 	if (view == view_chat && panel.field.len > 0 &&
@@ -824,7 +910,7 @@ static void do_action(surface_t *s, const hit_t *hit)
 
 	switch (hit->action) {
 	case act_back:
-		show(view == view_models ? view_accounts : view_list);
+		show(view_back());
 		break;
 	case act_accounts:
 		panel_open();
@@ -852,6 +938,19 @@ static void do_action(surface_t *s, const hit_t *hit)
 		break;
 	case act_deny:
 		answer(answer_deny);
+		break;
+	case act_key:
+		login.message[0] = '\0';
+		show(view_key);
+		key_of = id;
+		key_visible = false;
+		field_clear(&panel.field);
+		break;
+	case act_show:
+		key_visible = !key_visible;
+		break;
+	case act_save:
+		save_key();
 		break;
 	case act_connect:
 		(void) login_start();
@@ -939,6 +1038,8 @@ static bool on_key(surface_t *s, key_event_t *ke)
 	if (ke->keycode == '\n') {
 		if (s == &prompt)
 			send_prompt();
+		else if (view == view_key)
+			save_key();
 		else
 			send_reply();
 		return true;
@@ -959,13 +1060,13 @@ static bool on_key(surface_t *s, key_event_t *ke)
 			return true;
 		case KEY_ESCAPE:
 			if (view != view_list)
-				show(view == view_models ? view_accounts :
-				    view_list);
+				show(view_back());
 			return true;
 		default:
 			break;
 		}
-		if (view != view_chat || shown->state == chat_asking)
+		if (view != view_key && (view != view_chat ||
+		    shown->state == chat_asking))
 			return false;
 	}
 	return field_key(&s->field, ke->keycode, ke->key, ke->modifiers);

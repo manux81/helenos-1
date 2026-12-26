@@ -406,6 +406,7 @@ const char * toaru_icon_for_title(const char * title) {
 		{ "File Browser", "folder" },
 		{ "Calculator", "calculator" },
 		{ "Task Manager", "system-monitor" },
+		{ "IPC Inspector", "ipc" },
 		{ "Disk Utility", "drive-harddisk" },
 		{ "Image Viewer", "image" },
 		{ "Viewer", "image" },

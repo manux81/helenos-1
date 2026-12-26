@@ -397,10 +397,7 @@ static void save_keys(tcp_conn_t *conn, const char *form)
 		while (end > p && end[-1] == ' ')
 			*--end = '\0';
 		if (*p != '\0') {
-			set_str(&accounts[fields[i].id].key, p);
-			set_str(&accounts[fields[i].id].model, NULL);
-			account_current = fields[i].id;
-			models_request(fields[i].id);
+			account_set_key(fields[i].id, p);
 			any = true;
 		}
 		memset(key, 0, str_size(key));
@@ -411,7 +408,6 @@ static void save_keys(tcp_conn_t *conn, const char *form)
 		show_page(conn);
 		return;
 	}
-	(void) accounts_save();
 	set_message(false, "The key was saved");
 	respond_text(conn, "200 OK", "The key was saved",
 	    "You can close this page and return to HelenOS, which will check "

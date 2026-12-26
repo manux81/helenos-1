@@ -4,6 +4,7 @@ terminal /app/edit,code,Text Editor
 terminal /app/nav,folder,Navigator
 -
 /app/taskmgr,system-monitor,Task Manager
+/app/ipc-inspector,ipc,IPC Inspector
 terminal /app/top,utilities-terminal,Top
 -
 /app/vgfxdemo,applications-painting,Vector Graphics
