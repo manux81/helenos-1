@@ -153,6 +153,7 @@ static con_ops_t con_ops = {
 static void terminal_close_event(ui_window_t *, void *);
 static void terminal_focus_event(ui_window_t *, void *, unsigned);
 static void terminal_resize_event(ui_window_t *, void *);
+static errno_t terminal_paint_event(ui_window_t *, void *);
 static void terminal_kbd_event(ui_window_t *, void *, kbd_event_t *);
 static void terminal_pos_event(ui_window_t *, void *, pos_event_t *);
 static void terminal_unfocus_event(ui_window_t *, void *, unsigned);
@@ -162,6 +163,7 @@ static void terminal_unmaximize_event(ui_window_t *, void *);
 static ui_window_cb_t terminal_window_cb = {
 	.close = terminal_close_event,
 	.focus = terminal_focus_event,
+	.paint = terminal_paint_event,
 	.resize = terminal_resize_event,
 	.kbd = terminal_kbd_event,
 	.pos = terminal_pos_event,
@@ -860,6 +862,7 @@ static errno_t terminal_window_resize(terminal_t *term)
 	term->h = height;
 
 	term_clear_bitmap(term, termui_color_to_pixel(term->default_bgcolor));
+	term_update_region(term, 0, 0, width, height);
 
 	return EOK;
 }
@@ -950,6 +953,25 @@ static void terminal_resize_handler(ui_window_t *window, void *arg)
 	}
 
 	fibril_mutex_unlock(&term->mtx);
+}
+
+/** Paint entire window. */
+static errno_t terminal_paint_event(ui_window_t *window, void *arg)
+{
+	terminal_t *term = (terminal_t *) arg;
+	errno_t rc;
+
+	/* Text might not cover the entire window */
+	rc = ui_window_def_paint(window);
+	if (rc != EOK)
+		return rc;
+
+	if (term->bmp != NULL) {
+		term_update_region(term, 0, 0, term->w, term->h);
+		term_render(term);
+	}
+
+	return gfx_update(term->gc);
 }
 
 static void terminal_resize_event(ui_window_t *window, void *arg)
@@ -1119,7 +1141,12 @@ static errno_t term_init_window(terminal_t *term, const char *display_spec,
 		return rc;
 
 	ui_window_set_cb(term->window, &terminal_window_cb, (void *) term);
-	return terminal_window_resize(term);
+	rc = terminal_window_resize(term);
+	if (rc != EOK)
+		return rc;
+
+	/* Show the window before the first text arrives */
+	return ui_window_paint(term->window);
 }
 
 errno_t terminal_create(const char *display_spec, sysarg_t width,
@@ -1150,6 +1177,12 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 
 	term->selection_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_RED | COLOR_BRIGHT]);
 	term->selection_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_WHITE | COLOR_BRIGHT]);
+
+	/*
+	 * Load the font now. Otherwise text that arrives meanwhile would be
+	 * drawn using the bitmap font.
+	 */
+	(void) toaru_glyph_get(toaru_font_mono, SMOOTH_FONT_SIZE, ' ');
 
 	rc = term_init_window(term, display_spec, width, height,
 	    MIN_WINDOW_COLS * FONT_WIDTH, MIN_WINDOW_ROWS * FONT_SCANLINES, flags);

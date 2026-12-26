@@ -797,7 +797,7 @@ static void paint_icon(diskutil_t *du, icon_t icon, color_id_t bg,
 		else
 			draw_folder(&d);
 
-		(void) vgfx_canvas_present(canvas, NULL);
+		(void) vgfx_canvas_render(canvas, NULL);
 		vgfx_path_destroy(d.path);
 	}
 
@@ -957,8 +957,13 @@ static void paint_details(diskutil_t *du)
 	fill(du, clr_face, side_w + 1, btn_y + btn_h + 4, app_width - side_w -
 	    1, app_height - btn_y - btn_h - 4);
 
-	if (node == NULL)
+	if (node == NULL) {
+		if (du->busy) {
+			text(du, clr_dim, pane_x + pane_w / 2, btn_y / 2,
+			    pane_w, gfx_halign_center, "Reading disks...");
+		}
 		return;
+	}
 
 	if (node->ltype != lt_none && label_type_format(node->ltype,
 	    &ltype) == EOK)
@@ -1099,12 +1104,16 @@ static void paint_buttons(diskutil_t *du)
 static errno_t du_paint(void *arg)
 {
 	diskutil_t *du = (diskutil_t *) arg;
+	errno_t rc;
 
+	ui_window_begin_paint(du->window);
 	paint_side(du);
 	fill(du, clr_face, side_w + 1, 0, app_width - side_w - 1, app_height);
 	paint_details(du);
 	paint_buttons(du);
-	return gfx_update(du->gc);
+	rc = gfx_update(du->gc);
+	ui_window_end_paint(du->window);
+	return rc;
 }
 
 static void set_message(diskutil_t *du, const char *msg)
@@ -1647,6 +1656,31 @@ static void wnd_kbd(ui_window_t *window, void *arg, kbd_event_t *event)
 static errno_t refresh_fibril(void *arg)
 {
 	diskutil_t *du = (diskutil_t *) arg;
+	diskutil_t *tmp;
+
+	/*
+	 * Reading disks for the first time can take seconds. The window is
+	 * already shown, so make the list aside without blocking it.
+	 */
+	tmp = malloc(sizeof(diskutil_t));
+	ui_lock(du->ui);
+	if (tmp != NULL) {
+		*tmp = *du;
+		ui_unlock(du->ui);
+		scan(tmp);
+		ui_lock(du->ui);
+		du->nodes = tmp->nodes;
+		du->nnodes = tmp->nnodes;
+		du->sel = tmp->sel;
+		du->top = tmp->top;
+		free(tmp);
+	} else {
+		scan(du);
+	}
+
+	du->busy = false;
+	(void) du_paint(du);
+	ui_unlock(du->ui);
 
 	while (true) {
 		fibril_usleep(refresh_period);
@@ -1826,7 +1860,8 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	scan(&du);
+	/* Disks are going to be read by refresh_fibril */
+	du.busy = true;
 
 	rc = ui_window_paint(du.window);
 	if (rc != EOK) {

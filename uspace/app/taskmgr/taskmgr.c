@@ -976,9 +976,11 @@ static errno_t tm_paint(void *arg)
 
 static void repaint(taskmgr_t *tm)
 {
+	ui_window_begin_paint(tm->window);
 	paint_contents(tm);
 	(void) ui_scrollbar_paint(tm->sbar);
 	(void) gfx_update(tm->gc);
+	ui_window_end_paint(tm->window);
 }
 
 static void scroll_to(taskmgr_t *tm, int64_t top)
