@@ -66,7 +66,12 @@ enum {
 	/** Height of top border of a bitmap with bmpf_alpha_frame */
 	bmp_frame_top = 8,
 	/** Thickness of the other borders */
-	bmp_frame_side = 4
+	bmp_frame_side = 4,
+	/**
+	 * Radius of the bottom corners, which are cut out of the inside too.
+	 * They are square if the corner of the bitmap is opaque.
+	 */
+	bmp_frame_radius = 9
 };
 
 /** Bitmap parameters */

@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'clipboard', 'toaru' ]
+deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'clipboard', 'toaru', 'vgfx' ]
 src = files(
 	'src/accel.c',
 	'src/checkbox.c',
@@ -60,6 +60,7 @@ src = files(
 	'src/testctl.c',
 	'src/ui.c',
 	'src/wdecor.c',
+	'src/vector.c',
 	'src/window.c',
 )
 

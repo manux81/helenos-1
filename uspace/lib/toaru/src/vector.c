@@ -92,25 +92,30 @@ void toaru_vec_outline(gfx_context_t * ctx, float x, float y, float w, float h, 
 	vec_end(&v);
 }
 
-/** Shape with round corners at the top and square ones at the bottom. */
-static void vec_window(struct vec * v, float x, float y, float w, float h, float r) {
-	const float k = r * 0.4477f;
-	(void) vgfx_path_move_to(v->path, FX(x), FX(y + h));
-	(void) vgfx_path_line_to(v->path, FX(x), FX(y + r));
-	(void) vgfx_path_curve_to(v->path, FX(x), FX(y + k), FX(x + k), FX(y), FX(x + r), FX(y));
-	(void) vgfx_path_line_to(v->path, FX(x + w - r), FX(y));
-	(void) vgfx_path_curve_to(v->path, FX(x + w - k), FX(y), FX(x + w), FX(y + k), FX(x + w), FX(y + r));
-	(void) vgfx_path_line_to(v->path, FX(x + w), FX(y + h));
-	(void) vgfx_path_close(v->path);
+/** Shape of a window with round corners. */
+static void vec_window(struct vec * v, float x, float y, float w, float h, float r, float b) {
+	const float k = r * 0.4477f, l = b * 0.4477f;
+	vgfx_path_t * p = v->path;
+	(void) vgfx_path_move_to(p, FX(x), FX(y + r));
+	(void) vgfx_path_curve_to(p, FX(x), FX(y + k), FX(x + k), FX(y), FX(x + r), FX(y));
+	(void) vgfx_path_line_to(p, FX(x + w - r), FX(y));
+	(void) vgfx_path_curve_to(p, FX(x + w - k), FX(y), FX(x + w), FX(y + k), FX(x + w), FX(y + r));
+	(void) vgfx_path_line_to(p, FX(x + w), FX(y + h - b));
+	(void) vgfx_path_curve_to(p, FX(x + w), FX(y + h - l), FX(x + w - l), FX(y + h), FX(x + w - b), FX(y + h));
+	(void) vgfx_path_line_to(p, FX(x + b), FX(y + h));
+	(void) vgfx_path_curve_to(p, FX(x + l), FX(y + h), FX(x), FX(y + h - l), FX(x), FX(y + h - b));
+	(void) vgfx_path_close(p);
 }
 
 void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int maximized) {
 	const float w = ctx->width, h = ctx->height;
-	const uint32_t light = active ? 0xff66788f : 0xff484c53;
-	const uint32_t dark = active ? 0xff2f3947 : 0xff303338;
+	const uint32_t light = active ? 0xff3c4a63 : 0xff454a54;
+	const uint32_t dark = active ? 0xff1c2536 : 0xff2b2f37;
 	/* Distance of the edge of the window from the edge of the bitmap */
 	const float e = maximized ? 0 : side - 1;
-	const float r = maximized ? 0 : 10;
+	const float r = maximized ? 0 : 9;
+	/* The display server cuts bottom corners only of windows from libui */
+	const float b = maximized ? 0 : side == 4 ? 9 : 4;
 	struct vec v;
 
 	for (int y = 0; y < ctx->height; ++y) {
@@ -128,13 +133,13 @@ void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int max
 	/* Shadow gets lighter with distance */
 	for (int i = 0; !maximized && i < side - 1; ++i) {
 		const float d = e - i - 0.5f;
-		vec_window(&v, d, d < 0 ? 0 : d, w - 2 * d, h - 2 * d, r + i);
+		vec_window(&v, d, d < 0 ? 0 : d, w - 2 * d, h - 2 * d, r + i, b + i);
 		vec_stroke(&v, 1, (uint32_t)((active ? 110 : 60) >> i) << 24);
 	}
 
 	/* Everything but the inside, which belongs to the application */
 	const float in = side;
-	vec_window(&v, e, e, w - 2 * e, h - 2 * e, r);
+	vec_window(&v, e, e, w - 2 * e, h - 2 * e, r, b);
 	(void) vgfx_path_rect(v.path, FX(in), FX((float)top), FX(w - 2 * in), FX(h - top - in));
 	vec_fill(&v, e, top, light, dark);
 
@@ -143,45 +148,36 @@ void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int max
 	(void) vgfx_path_curve_to(v.path, FX(e + 0.7f), FX(e + r * 0.45f), FX(e + r * 0.45f), FX(e + 0.7f), FX(e + r), FX(e + 0.7f));
 	(void) vgfx_path_line_to(v.path, FX(w - e - r), FX(e + 0.7f));
 	(void) vgfx_path_curve_to(v.path, FX(w - e - r * 0.45f), FX(e + 0.7f), FX(w - e - 0.7f), FX(e + r * 0.45f), FX(w - e - 0.7f), FX(e + r));
-	vec_stroke(&v, 1, active ? 0x70ffffff : 0x28ffffff);
+	vec_stroke(&v, 1, active ? 0x50ffffff : 0x24ffffff);
 	vec_end(&v);
 }
 
 void toaru_vec_button(gfx_context_t * ctx, int kind, float x, float y, int active, int pressed, int maximized) {
-	const uint32_t glyph = active ? 0xffffffff : 0xff9a9ea6;
-	uint32_t top = active ? 0x48ffffff : 0x18ffffff;
-	uint32_t bottom = active ? 0x20ffffff : 0x18ffffff;
+	const uint32_t glyph = active ? 0xffffffff : 0xffa0a5ae;
 	struct vec v;
 
 	if (!vec_begin(&v, ctx)) return;
-	if (kind == toaru_btn_close && active) {
-		top = 0xfff4736b;
-		bottom = 0xffc93a34;
+	if (pressed) {
+		/* Darker when pressed, lighter when the mouse is over it */
+		uint32_t color = pressed == 1 ? 0x70000000 : 0x40ffffff;
+		if (kind == toaru_btn_close && pressed == 2) color = 0xffd8443c;
+		vec_round(&v, x - 9, y - 9, 18, 18, 4);
+		vec_fill(&v, 0, 0, color, color);
 	}
-	if (pressed == 1) {
-		top = bottom = 0xa0000000;
-	} else if (pressed == 2) {
-		/* Mouse is over the button */
-		top = (kind == toaru_btn_close) ? 0xffff8f88 : 0x90ffffff;
-		bottom = (kind == toaru_btn_close) ? 0xffe5554e : 0x60ffffff;
-	}
-
-	(void) vgfx_path_ellipse(v.path, FX(x), FX(y), FX(7.5f), FX(7.5f));
-	vec_fill(&v, y - 7.5f, y + 7.5f, top, bottom);
 
 	if (kind == toaru_btn_close) {
-		vec_line(&v, x - 2.6f, y - 2.6f, x + 2.6f, y + 2.6f);
-		vec_line(&v, x + 2.6f, y - 2.6f, x - 2.6f, y + 2.6f);
+		vec_line(&v, x - 4, y - 4, x + 4, y + 4);
+		vec_line(&v, x + 4, y - 4, x - 4, y + 4);
 	} else if (kind == toaru_btn_minimize) {
-		vec_line(&v, x - 3, y, x + 3, y);
+		vec_line(&v, x - 4.5f, y, x + 4.5f, y);
 	} else if (maximized) {
-		vec_round(&v, x - 3.2f, y - 1.6f, 4.8f, 4.8f, 1);
-		vec_line(&v, x - 0.8f, y - 3.4f, x + 3.4f, y - 3.4f);
-		(void) vgfx_path_line_to(v.path, FX(x + 3.4f), FX(y + 0.8f));
+		vec_round(&v, x - 4.5f, y - 2.5f, 7, 7, 1);
+		vec_line(&v, x - 1.5f, y - 4.7f, x + 4.7f, y - 4.7f);
+		(void) vgfx_path_line_to(v.path, FX(x + 4.7f), FX(y + 1.5f));
 	} else {
-		vec_round(&v, x - 3, y - 3, 6, 6, 1.4f);
+		vec_round(&v, x - 4.2f, y - 4.2f, 8.4f, 8.4f, 1.5f);
 	}
-	vec_stroke(&v, 1.5f, glyph);
+	vec_stroke(&v, kind == toaru_btn_maximize ? 1.6f : 2, glyph);
 	vec_end(&v);
 }
 

@@ -70,6 +70,7 @@
 #include <ui/pbutton.h>
 #include <ui/scrollbar.h>
 #include <ui/ui.h>
+#include <ui/vector.h>
 #include <ui/window.h>
 #include "../private/pbutton.h"
 #include "../private/resource.h"
@@ -90,6 +91,8 @@ enum {
 	ui_scrollbar_def_thumb_len_text = 1,
 	/** Scrollbar minimum thumb length */
 	ui_scrollbar_min_thumb_len = 10,
+	/** Scrollbar minimum thumb length with ToaruOS theme */
+	ui_scrollbar_min_thumb_len_themed = 28,
 	/** Scrollbar minimum thumb length in text mode */
 	ui_scrollbar_min_thumb_len_text = 1,
 };
@@ -381,7 +384,7 @@ gfx_coord_t ui_scrollbar_trough_length(ui_scrollbar_t *scrollbar)
 	    dims.x : dims.y;
 
 	len = resource->textmode ? ui_scrollbar_btn_len_text :
-	    ui_scrollbar_btn_len;
+	    resource->themed ? 0 : ui_scrollbar_btn_len;
 
 	return sblen - 2 * len;
 }
@@ -414,6 +417,7 @@ void ui_scrollbar_set_thumb_length(ui_scrollbar_t *scrollbar, gfx_coord_t len)
 
 	min_len = resource->textmode ?
 	    ui_scrollbar_min_thumb_len_text :
+	    resource->themed ? ui_scrollbar_min_thumb_len_themed :
 	    ui_scrollbar_min_thumb_len;
 
 	max_len = ui_scrollbar_trough_length(scrollbar);
@@ -479,6 +483,11 @@ errno_t ui_scrollbar_paint_gfx(ui_scrollbar_t *scrollbar)
 	resource = ui_window_get_res(scrollbar->window);
 
 	ui_scrollbar_get_geom(scrollbar, &geom);
+
+	if (resource->themed) {
+		return ui_paint_thin_sbar(resource->gc, &scrollbar->rect,
+		    &geom.thumb_rect, scrollbar->thumb_held);
+	}
 
 	/* Paint scrollbar frame */
 
@@ -625,6 +634,8 @@ void ui_scrollbar_get_geom(ui_scrollbar_t *scrollbar, ui_scrollbar_geom_t *geom)
 
 	if (resource->textmode) {
 		btn_len = ui_scrollbar_btn_len_text;
+	} else if (resource->themed) {
+		btn_len = 0;
 	} else {
 		btn_len = ui_scrollbar_btn_len;
 	}
@@ -775,6 +786,7 @@ void ui_scrollbar_release(ui_scrollbar_t *scrollbar, gfx_coord2_t *pos)
 	if (scrollbar->thumb_held) {
 		ui_scrollbar_update(scrollbar, pos);
 		scrollbar->thumb_held = false;
+		(void) ui_scrollbar_paint(scrollbar);
 	}
 
 	if (scrollbar->upper_trough_held || scrollbar->lower_trough_held) {

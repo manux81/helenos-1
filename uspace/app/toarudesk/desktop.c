@@ -141,9 +141,9 @@ static void panel_draw(void)
 
 		if (tasks[i].focused) {
 			toaru_vec_box(sub, 1, 2, sub->width - 2, PANEL_HEIGHT - 5,
-			    7, 0xff6db1f7, 0xff2a76cf);
+			    4, 0xff3585f5, 0xff1b62d6);
 			toaru_vec_outline(sub, 1.5f, 2.5f, sub->width - 3,
-			    PANEL_HEIGHT - 6, 6.5f, 1, 0x50ffffff);
+			    PANEL_HEIGHT - 6, 3.5f, 1, 0x28ffffff);
 		} else if (i == task_hover) {
 			toaru_vec_box(sub, 1, 2, sub->width - 2, PANEL_HEIGHT - 5,
 			    7, 0x40ffffff, 0x1cffffff);
@@ -325,8 +325,8 @@ static int background_load(void)
 	gfx_context_t *pctx = init_graphics_sprite(panel_bg);
 	blur_context_box(pctx, 20);
 	blur_context_box(pctx, 20);
-	toaru_vec_box(pctx, 0, 0, pctx->width, PANEL_HEIGHT, 0, 0x50000000,
-	    0x90000000);
+	toaru_vec_box(pctx, 0, 0, pctx->width, PANEL_HEIGHT, 0, 0x60081020,
+	    0xb0040a18);
 	toaru_vec_box(pctx, 0, PANEL_HEIGHT - 1, pctx->width, 1, 0, 0x30ffffff,
 	    0x30ffffff);
 	free(pctx);

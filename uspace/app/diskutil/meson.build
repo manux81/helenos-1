@@ -26,5 +26,5 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'ui', 'fdisk', 'device', 'gfxfont', 'toaru' ]
+deps = [ 'ui', 'fdisk', 'device', 'gfxfont', 'toaru', 'vgfx' ]
 src = files('diskutil.c')

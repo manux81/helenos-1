@@ -117,7 +117,7 @@ static errno_t ui_resource_create_gfx(gfx_context_t *gc,
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xc8c8, 0xc8c8, 0xc8c8, &btn_face_color);
+	rc = gfx_color_new_rgb_i16(0xe5e5, 0xe5e5, 0xeaea, &btn_face_color);
 	if (rc != EOK)
 		goto error;
 
@@ -138,7 +138,7 @@ static errno_t ui_resource_create_gfx(gfx_context_t *gc,
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xc8c8, 0xc8c8, 0xc8c8, &wnd_face_color);
+	rc = gfx_color_new_rgb_i16(0xe5e5, 0xe5e5, 0xeaea, &wnd_face_color);
 	if (rc != EOK)
 		goto error;
 

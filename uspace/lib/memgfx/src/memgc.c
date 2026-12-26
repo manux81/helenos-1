@@ -43,6 +43,7 @@
 #include <gfx/render.h>
 #include <io/pixel.h>
 #include <io/pixelmap.h>
+#include <macros.h>
 #include <memgfx/memgc.h>
 #include <stdlib.h>
 #include "../private/memgc.h"
@@ -409,6 +410,30 @@ static inline void mem_gc_cover_pixel(pixel_t *dp, pixel_t c, uint32_t cov)
 	*dp = (*dp & 0xff000000) | rb | g;
 }
 
+/** Get coverage of a pixel near a bottom corner of a bitmap with a frame.
+ *
+ * @param dx Distance from the left or right edge of the bitmap
+ * @param dy Distance from the bottom edge
+ * @return Coverage (0 - 255)
+ */
+static uint32_t mem_gc_corner_coverage(gfx_coord_t dx, gfx_coord_t dy)
+{
+	const int r = bmp_frame_radius;
+	/* The curve starts one pixel before the inside */
+	const int c = bmp_frame_side - 1 + r;
+	/* Doubled distance of the center of the pixel from the center */
+	int x = 2 * (c - dx) - 1;
+	int y = 2 * (c - dy) - 1;
+	int cov;
+
+	if (x <= 0 || y <= 0)
+		return 255;
+
+	/* The difference of squares is almost linear near the curve */
+	cov = 255 * (4 * r * r - x * x - y * y) / (8 * r) + 128;
+	return cov < 0 ? 0 : cov > 255 ? 255 : cov;
+}
+
 /** Render bitmap in memory GC.
  *
  * @param bm Bitmap
@@ -478,6 +503,14 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 		}
 	} else if ((mbm->flags & (bmpf_alpha | bmpf_alpha_frame)) != 0) {
 		/* Blend with premultiplied alpha */
+		const gfx_coord_t corner = bmp_frame_side - 1 +
+		    bmp_frame_radius;
+		bool round = (mbm->flags & bmpf_alpha) == 0 &&
+		    (gfx_coord_t)smap.width > 2 * corner &&
+		    (gfx_coord_t)smap.height > 2 * corner &&
+		    (smap.data[(size_t)(smap.height - 1) * smap.width] >>
+		    24) != 255;
+
 		for (y = crect.p0.y; y < crect.p1.y; y++) {
 			gfx_coord_t sy = y - mbm->rect.p0.y - offs.y;
 			gfx_coord_t sx = crect.p0.x - mbm->rect.p0.x - offs.x;
@@ -489,10 +522,20 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 
 			for (x = crect.p0.x; x < crect.p1.x; x++, sx++) {
 				if (opaque && sx >= bmp_frame_side &&
-				    sx < (gfx_coord_t)smap.width - bmp_frame_side)
-					dp[x] = sp[sx];
-				else
+				    sx < (gfx_coord_t)smap.width - bmp_frame_side) {
+					gfx_coord_t dy = smap.height - 1 - sy;
+					gfx_coord_t dx = min(sx,
+					    (gfx_coord_t)smap.width - 1 - sx);
+
+					if (round && dy < corner && dx < corner) {
+						mem_gc_cover_pixel(&dp[x], sp[sx],
+						    mem_gc_corner_coverage(dx, dy));
+					} else {
+						dp[x] = sp[sx];
+					}
+				} else {
 					mem_gc_blend_pixel(&dp[x], sp[sx]);
+				}
 			}
 		}
 	} else if ((mbm->flags & bmpf_color_key) == 0) {

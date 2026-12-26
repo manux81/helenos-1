@@ -68,8 +68,14 @@
 #include <ui/selectdialog.h>
 #include <ui/ui.h>
 #include <ui/wdecor.h>
+#include <ui/vector.h>
 #include <ui/window.h>
 #include <vbd.h>
+#include <vgfx/canvas.h>
+#include <vgfx/context.h>
+#include <vgfx/fix.h>
+#include <vgfx/path.h>
+#include <vgfx/stroke.h>
 #include <vfs/vfs.h>
 #include <vfs/vfs_mtab.h>
 #include <vol.h>
@@ -115,29 +121,23 @@ typedef enum {
 	clr_part1,
 	clr_part2,
 	clr_part3,
-	clr_drive,
-	clr_drive_hi,
-	clr_led,
 	clr_count
 } color_id_t;
 
 static const uint32_t color_rgb[clr_count] = {
-	[clr_face] = 0xc8c8c8,
-	[clr_text] = 0x000000,
-	[clr_dim] = 0x606060,
-	[clr_side] = 0xf4f5f7,
-	[clr_sel] = 0x3b7dd8,
+	[clr_face] = 0xe5e5ea,
+	[clr_text] = 0x16181c,
+	[clr_dim] = 0x4b4f58,
+	[clr_side] = 0xf5f6f8,
+	[clr_sel] = 0x2270e8,
 	[clr_sel_text] = 0xffffff,
-	[clr_line] = 0x909090,
-	[clr_box] = 0xe4e4e4,
+	[clr_line] = 0xa6a9b1,
+	[clr_box] = 0xf2f2f5,
 	[clr_free] = 0xffffff,
-	[clr_used] = 0x3b7dd8,
-	[clr_part1] = 0x3b7dd8,
-	[clr_part2] = 0x4fae5f,
-	[clr_part3] = 0xe08a3c,
-	[clr_drive] = 0x7b8492,
-	[clr_drive_hi] = 0xaeb6c2,
-	[clr_led] = 0x62d26f
+	[clr_used] = 0x1c70f2,
+	[clr_part1] = 0x1c70f2,
+	[clr_part2] = 0x2fb344,
+	[clr_part3] = 0xf08a24
 };
 
 enum {
@@ -638,17 +638,170 @@ static void format_size(uint64_t size, char *buf, size_t bsize)
 	capa_blocks_format_buf(size, 1, buf, bsize);
 }
 
-/** Draw picture of a drive.
- *
- * @param s Scale, the picture is 14 x 10 times the scale
- */
-static void paint_drive(diskutil_t *du, gfx_coord_t x, gfx_coord_t y, int s)
+/** Draw box with round corners. */
+static void box(diskutil_t *du, color_id_t bg, color_id_t color,
+    color_id_t border, int radius, gfx_coord_t x, gfx_coord_t y,
+    gfx_coord_t w, gfx_coord_t h)
 {
-	fill(du, clr_drive_hi, x + 2 * s, y, 10 * s, s);
-	fill(du, clr_drive_hi, x + s, y + s, 12 * s, 4 * s);
-	fill(du, clr_drive, x, y + 5 * s, 14 * s, 5 * s);
-	fill(du, clr_drive_hi, x + 2 * s, y + 7 * s, 5 * s, s);
-	fill(du, clr_led, x + 11 * s, y + 7 * s, s, s);
+	const ui_round_box_t look = {
+		.radius = radius,
+		.background = color_rgb[bg],
+		.top = color_rgb[color],
+		.bottom = color_rgb[color],
+		.border = color_rgb[border]
+	};
+	gfx_rect_t rect;
+
+	rect.p0.x = du->rect.p0.x + x;
+	rect.p0.y = du->rect.p0.y + y;
+	rect.p1.x = rect.p0.x + w;
+	rect.p1.y = rect.p0.y + h;
+	(void) ui_paint_round_box(du->gc, &rect, &look);
+}
+
+/** Draw part of the bar that shows how the space is used.
+ *
+ * @param x0 Start relative to the inside of the bar
+ * @param x1 End
+ */
+static void paint_bar_part(diskutil_t *du, color_id_t color, gfx_coord_t x0,
+    gfx_coord_t x1)
+{
+	const gfx_coord_t radius = 4;
+	gfx_coord_t w = x1 - x0;
+
+	/* Only the ends of the bar are round */
+	if (x0 < radius && w > 2 * radius) {
+		box(du, clr_face, color, color, radius, pane_x, bar_y,
+		    2 * radius + 2, bar_h);
+		fill(du, color, pane_x + radius + 1, bar_y, w - radius, bar_h);
+	} else {
+		fill(du, color, pane_x + 1 + x0, bar_y, w, bar_h);
+	}
+
+	if (x1 > pane_w - 2 - radius && w > 2 * radius) {
+		box(du, clr_face, color, color, radius, pane_x + pane_w -
+		    2 * radius - 2, bar_y, 2 * radius + 2, bar_h);
+		fill(du, color, pane_x + pane_w - 2 * radius - 2, bar_y,
+		    radius, bar_h);
+	}
+}
+
+/** Icons are drawn in a space of 46 x 40 units */
+typedef enum {
+	icon_drive,
+	icon_disc,
+	icon_folder
+} icon_t;
+
+typedef struct {
+	vgfx_context_t *ctx;
+	vgfx_path_t *path;
+} drawing_t;
+
+/** Fill the path with colors from top to bottom and start a new one. */
+static void draw_fill(drawing_t *d, int y0, int y1, vgfx_color_t top,
+    vgfx_color_t bottom)
+{
+	vgfx_paint_t paint;
+
+	vgfx_paint_linear_init(&paint, 0, VGFX_FIX(y0), 0, VGFX_FIX(y1));
+	(void) vgfx_paint_add_stop(&paint, 0, top);
+	(void) vgfx_paint_add_stop(&paint, vgfx_fix_one, bottom);
+	(void) vgfx_set_fill_paint(d->ctx, &paint);
+	(void) vgfx_fill(d->ctx, d->path, vgfx_fill_even_odd);
+}
+
+static void draw_line(drawing_t *d, vgfx_color_t color)
+{
+	vgfx_set_stroke_color(d->ctx, color);
+	(void) vgfx_stroke(d->ctx, d->path);
+	vgfx_path_clear(d->path);
+}
+
+static void draw_drive(drawing_t *d)
+{
+	static const vgfx_point_t top[4] = {
+		{ VGFX_FIX(9), VGFX_FIX(3) }, { VGFX_FIX(37), VGFX_FIX(3) },
+		{ VGFX_FIX(44), VGFX_FIX(23) }, { VGFX_FIX(2), VGFX_FIX(23) }
+	};
+
+	(void) vgfx_path_polygon(d->path, top, 4);
+	draw_fill(d, 3, 23, 0xfff2f3f5, 0xffb9bdc6);
+	draw_line(d, 0xff6b7079);
+	(void) vgfx_path_round_rect(d->path, VGFX_FIX(2), VGFX_FIX(22),
+	    VGFX_FIX(42), VGFX_FIX(14), VGFX_FIX(3));
+	draw_fill(d, 22, 36, 0xff7d838e, 0xff4a4f59);
+	draw_line(d, 0xff43474f);
+	(void) vgfx_path_ellipse(d->path, VGFX_FIX(36), VGFX_FIX(29),
+	    VGFX_FIX(3), VGFX_FIX(3));
+	draw_fill(d, 26, 32, 0xff9cf27a, 0xff3fc21e);
+	vgfx_path_clear(d->path);
+}
+
+static void draw_disc(drawing_t *d)
+{
+	(void) vgfx_path_ellipse(d->path, VGFX_FIX(23), VGFX_FIX(20),
+	    VGFX_FIX(17), VGFX_FIX(17));
+	(void) vgfx_path_ellipse(d->path, VGFX_FIX(23), VGFX_FIX(20),
+	    VGFX_FIX(4), VGFX_FIX(4));
+	draw_fill(d, 3, 37, 0xfffbfbfc, 0xffbfc4cd);
+	draw_line(d, 0xff7a808b);
+	(void) vgfx_path_ellipse(d->path, VGFX_FIX(23), VGFX_FIX(20),
+	    VGFX_FIX(8), VGFX_FIX(8));
+	draw_line(d, 0xffa7adb8);
+}
+
+static void draw_folder(drawing_t *d)
+{
+	(void) vgfx_path_round_rect(d->path, VGFX_FIX(4), VGFX_FIX(5),
+	    VGFX_FIX(18), VGFX_FIX(14), VGFX_FIX(3));
+	draw_fill(d, 5, 19, 0xff6b7280, 0xff6b7280);
+	vgfx_path_clear(d->path);
+	(void) vgfx_path_round_rect(d->path, VGFX_FIX(4), VGFX_FIX(10),
+	    VGFX_FIX(38), VGFX_FIX(25), VGFX_FIX(3));
+	draw_fill(d, 10, 35, 0xff8b93a1, 0xff636a78);
+	vgfx_path_clear(d->path);
+}
+
+/** Draw icon.
+ *
+ * @param bg Color that is behind the icon
+ */
+static void paint_icon(diskutil_t *du, icon_t icon, color_id_t bg,
+    gfx_coord_t x, gfx_coord_t y, gfx_coord_t w, gfx_coord_t h)
+{
+	vgfx_canvas_t *canvas;
+	gfx_rect_t rect;
+	drawing_t d;
+
+	rect.p0.x = du->rect.p0.x + x;
+	rect.p0.y = du->rect.p0.y + y;
+	rect.p1.x = rect.p0.x + w;
+	rect.p1.y = rect.p0.y + h;
+	if (vgfx_canvas_create(du->gc, &rect, vgfx_fix_one, &canvas) != EOK)
+		return;
+
+	if (vgfx_path_create(&d.path) == EOK) {
+		d.ctx = vgfx_canvas_context(canvas);
+		(void) vgfx_path_rect(d.path, 0, 0, VGFX_FIX(w), VGFX_FIX(h));
+		vgfx_set_fill_color(d.ctx, 0xff000000 | color_rgb[bg]);
+		(void) vgfx_fill(d.ctx, d.path, vgfx_fill_nonzero);
+		vgfx_path_clear(d.path);
+		vgfx_scale(d.ctx, VGFX_FIX(w) / 46, VGFX_FIX(h) / 40);
+
+		if (icon == icon_drive)
+			draw_drive(&d);
+		else if (icon == icon_disc)
+			draw_disc(&d);
+		else
+			draw_folder(&d);
+
+		(void) vgfx_canvas_present(canvas, NULL);
+		vgfx_path_destroy(d.path);
+	}
+
+	vgfx_canvas_destroy(canvas);
 }
 
 static color_id_t part_color(size_t i)
@@ -686,21 +839,26 @@ static void paint_side(diskutil_t *du)
 		}
 
 		if (i == du->sel) {
-			fill(du, clr_sel, 5, y, side_w - 10, row_h);
+			box(du, clr_side, clr_sel, clr_sel, 4, 5, y, side_w - 10,
+			    row_h);
 			fg = clr_sel_text;
 		}
 
 		if (node->kind == nk_disk) {
-			paint_drive(du, x + 4, cy - 5, 1);
+			paint_icon(du, node->read_only ? icon_disc : icon_drive,
+			    i == du->sel ? clr_sel : clr_side, x + 2, cy - 8, 18,
+			    16);
 			x += 26;
 		} else if (node->kind == nk_part) {
 			x += 26;
-			fill(du, i == du->sel ? clr_sel_text : clr_line, x,
-			    cy - 5, 10, 10);
-			fill(du, part_color(nparts - 1), x + 1, cy - 4, 8, 8);
+			box(du, i == du->sel ? clr_sel : clr_side,
+			    part_color(nparts - 1), i == du->sel ?
+			    clr_sel_text : part_color(nparts - 1), 2, x, cy - 6,
+			    12, 12);
 			x += 17;
 		} else {
-			fill(du, clr_drive, x + 6, cy - 4, 10, 8);
+			paint_icon(du, icon_folder, i == du->sel ? clr_sel :
+			    clr_side, x + 2, cy - 8, 18, 16);
 			x += 26;
 		}
 
@@ -722,8 +880,8 @@ static gfx_coord_t paint_legend(diskutil_t *du, gfx_coord_t x,
 	gfx_coord_t y = bar_y + bar_h + 14;
 
 	format_size(size, buf, sizeof(buf));
-	fill(du, clr_line, x, y - 5, 10, 10);
-	fill(du, color, x + 1, y - 4, 8, 8);
+	box(du, clr_face, color, color == clr_free ? clr_line : color, 2, x,
+	    y - 6, 12, 12);
 	text(du, clr_text, x + 16, y, 118, gfx_halign_left, caption);
 	text(du, clr_dim, x + 16, y + 16, 118, gfx_halign_left, buf);
 	return x + 145;
@@ -752,9 +910,7 @@ static void paint_disk_bar(diskutil_t *du, node_t *disk)
 		x0 = part->offset * (pane_w - 2) / disk->size;
 		x1 = (part->offset + part->size) * (pane_w - 2) / disk->size;
 		x1 = max(min(x1, pane_w - 2), x0 + 2);
-		fill(du, color, pane_x + 1 + x0, bar_y + 1, x1 - x0 - 1,
-		    bar_h - 2);
-		fill(du, clr_line, pane_x + x1, bar_y + 1, 1, bar_h - 2);
+		paint_bar_part(du, color, x0, x1);
 
 		/* There is space for two of them and for free space */
 		if (n <= 2)
@@ -836,7 +992,9 @@ static void paint_details(diskutil_t *du)
 		break;
 	}
 
-	paint_drive(du, pane_x, 20, 3);
+	paint_icon(du, node->kind == nk_mount ? icon_folder :
+	    node->read_only ? icon_disc : icon_drive, clr_face, pane_x, 16, 46,
+	    40);
 	text_font(du, du->title_font, clr_text, pane_x + 56, 28, pane_w - 160,
 	    gfx_halign_left, node->name);
 	text(du, clr_dim, pane_x + 56, 50, pane_w - 160, gfx_halign_left, sub);
@@ -844,15 +1002,14 @@ static void paint_details(diskutil_t *du)
 	/* Size */
 	if (node->size > 0) {
 		format_size(node->size, buf, sizeof(buf));
-		fill(du, clr_line, pane_x + pane_w - 90, 20, 90, 30);
-		fill(du, clr_box, pane_x + pane_w - 89, 21, 88, 28);
+		box(du, clr_face, clr_box, clr_line, 4, pane_x + pane_w - 90, 20,
+		    90, 30);
 		text(du, clr_text, pane_x + pane_w - 45, 35, 84,
 		    gfx_halign_center, buf);
 	}
 
 	/* Usage */
-	fill(du, clr_line, pane_x, bar_y, pane_w, bar_h);
-	fill(du, clr_free, pane_x + 1, bar_y + 1, pane_w - 2, bar_h - 2);
+	box(du, clr_face, clr_free, clr_line, 4, pane_x, bar_y, pane_w, bar_h);
 	if (node->kind == nk_disk) {
 		paint_disk_bar(du, node);
 	} else if (node->has_usage) {
@@ -860,7 +1017,7 @@ static void paint_details(diskutil_t *du)
 
 		if (w == 0 && node->used > 0)
 			w = 1;
-		fill(du, clr_used, pane_x + 1, bar_y + 1, w, bar_h - 2);
+		paint_bar_part(du, clr_used, 0, w);
 		(void) paint_legend(du, paint_legend(du, pane_x, clr_used,
 		    "Used", node->used), clr_free, "Free", node->avail);
 	} else {
@@ -874,9 +1031,8 @@ static void paint_details(diskutil_t *du)
 	}
 
 	/* Table */
-	fill(du, clr_line, pane_x, info_y, pane_w, 5 * info_row_h + 12);
-	fill(du, clr_box, pane_x + 1, info_y + 1, pane_w - 2,
-	    5 * info_row_h + 10);
+	box(du, clr_face, clr_box, clr_line, 5, pane_x, info_y, pane_w,
+	    5 * info_row_h + 12);
 
 	paint_info(du, 0, "Type", node->kind == nk_disk ? "Disk" :
 	    node->kind == nk_mount || node->whole ? "Volume" :
@@ -932,9 +1088,8 @@ static void paint_buttons(diskutil_t *du)
 			(void) ui_pbutton_set_caption(du->btn[i], caption);
 			(void) ui_pbutton_paint(du->btn[i]);
 		} else {
-			fill(du, clr_line, x, btn_y, btn_w, btn_h);
-			fill(du, clr_face, x + 1, btn_y + 1, btn_w - 2,
-			    btn_h - 2);
+			box(du, clr_face, clr_face, clr_line, 4, x, btn_y,
+			    btn_w, btn_h);
 			text(du, clr_line, x + btn_w / 2, btn_y + btn_h / 2,
 			    btn_w - 8, gfx_halign_center, caption);
 		}

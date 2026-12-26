@@ -84,7 +84,7 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 	/* Background gradient */
 	if (!_menu_is_disabled(self) && _self->hilight) {
 #ifdef TOARU_HELENOS
-		toaru_vec_box(ctx, 3, offset, _self->width - 6, _self->height, 5, 0xff5da3ec, 0xff2f7fd6);
+		toaru_vec_box(ctx, 3, offset, _self->width - 6, _self->height, 4, 0xff3585f5, 0xff1b62d6);
 #else
 		draw_line(ctx, 1, _self->width-2, offset, offset, HILIGHT_BORDER_TOP);
 		draw_line(ctx, 1, _self->width-2, offset + _self->height - 1, offset + _self->height - 1, HILIGHT_BORDER_BOTTOM);

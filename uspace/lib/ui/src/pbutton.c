@@ -47,6 +47,7 @@
 #include <ui/control.h>
 #include <ui/paint.h>
 #include <ui/pbutton.h>
+#include <ui/vector.h>
 #include "../private/pbutton.h"
 #include "../private/resource.h"
 
@@ -363,11 +364,26 @@ static errno_t ui_pbutton_paint_gfx(ui_pbutton_t *pbutton)
 	color = pbutton->light ? pbutton->res->btn_face_lit_color :
 	    pbutton->res->btn_face_color;
 
-	rc = gfx_set_color(pbutton->res->gc, color);
-	if (rc != EOK)
-		goto error;
+	if (pbutton->res->themed) {
+		const ui_round_box_t box = {
+			.radius = 4,
+			.background = 0xe5e5ea,
+			.top = depressed ? 0xc9ccd3 : pbutton->light ?
+			    0xffffff : 0xfafafc,
+			.bottom = depressed ? 0xd8dae0 : 0xe9e9ee,
+			.border = pbutton->isdefault ? 0x1b62d6 : 0x666b75
+		};
 
-	rc = gfx_fill_rect(pbutton->res->gc, &rect);
+		rc = ui_paint_round_box(pbutton->res->gc, &pbutton->rect,
+		    &box);
+	} else {
+		rc = gfx_set_color(pbutton->res->gc, color);
+		if (rc != EOK)
+			goto error;
+
+		rc = gfx_fill_rect(pbutton->res->gc, &rect);
+	}
+
 	if (rc != EOK)
 		goto error;
 
@@ -401,6 +417,9 @@ static errno_t ui_pbutton_paint_gfx(ui_pbutton_t *pbutton)
 		if (rc != EOK)
 			goto error;
 	}
+
+	if (pbutton->res->themed)
+		return gfx_update(pbutton->res->gc);
 
 	rc = ui_pbutton_paint_frame(pbutton);
 	if (rc != EOK)
