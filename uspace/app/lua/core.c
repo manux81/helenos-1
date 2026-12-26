@@ -62,6 +62,7 @@
 #include <vgfx/path.h>
 #include <vgfx/stroke.h>
 #include "core.h"
+#include "system.h"
 
 #define WINDOW "helenos.window"
 #define CANVAS "helenos.canvas"
@@ -1118,6 +1119,7 @@ int core_open(lua_State *L)
 	lua_rawsetp(L, LUA_REGISTRYINDEX, &windows_key);
 
 	luaL_newlib(L, core_functions);
+	system_add(L);
 	lua_newtable(L);
 	for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
 		set_int(L, colors[i].name, colors[i].color);

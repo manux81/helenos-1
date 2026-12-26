@@ -109,7 +109,7 @@ function Control:focused()
 end
 
 function Control:grab_focus()
-	self.window.focus = self
+	self.window:set_focus(self)
 	touch()
 end
 
@@ -534,6 +534,255 @@ function List:key(e)
 	return true
 end
 
+-- Table ----------------------------------------------------------------------
+
+local Table = class(Scroll)
+
+function Table:init()
+	self.rows = self.rows or {}
+	self.columns = self.columns or {}
+	self.row_h = self.row_h or 32
+	self.can_focus = true
+	self.top = 0
+	self.total, self.visible = 0, 0
+end
+
+local HEAD = 32
+
+-- Position and width of columns, those without a width share the rest
+function Table:layout(w)
+	local rest, free = w - BAR - 4, 0
+	for _, c in ipairs(self.columns) do
+		if c.width then rest = rest - c.width else free = free + 1 end
+	end
+	local x, res = 2, {}
+	for i, c in ipairs(self.columns) do
+		local cw = c.width or math.max(rest // free, 40)
+		res[i] = { x = x, w = cw }
+		x = x + cw
+	end
+	return res
+end
+
+function Table:value(row, col)
+	return self.rows[row][self.columns[col].field or col]
+end
+
+function Table:cell_text(row, col)
+	local c = self.columns[col]
+	local value = self:value(row, col)
+	if c.format then
+		return tostring(c.format(value, self.rows[row]))
+	end
+	return value == nil and "" or tostring(value)
+end
+
+function Table:can_edit(col)
+	local c = self.columns[col]
+	if not c or c.type == "check" then return false end
+	if c.editable ~= nil then return c.editable end
+	return self.editable
+end
+
+function Table:draw(g, w, h)
+	self:limit(#self.rows * self.row_h, h - HEAD - 2)
+	if self.selected and self.selected > #self.rows then
+		self.selected = nil
+	end
+	if self.edit and self.edit.row > #self.rows then self.edit = nil end
+	local cells = self:layout(w)
+
+	local function text(to, col, y, s, color, size)
+		local c, cell = self.columns[col], cells[col]
+		local tw = core.text_width(s, size)
+		local x = cell.x + 10
+		if c.align == "right" or (c.align == nil and c.type == "number") then
+			x = cell.x + cell.w - 10 - tw
+		elseif c.align == "center" then
+			x = cell.x + (cell.w - tw) // 2
+		end
+		x = math.max(x, cell.x + 10)
+		to:text(x, y, s, color, size, nil, cell.x + cell.w - x - 4)
+	end
+
+	g:box(0, 0, w, h, 6, colors.paper)
+	g:box(1, 1, w - 2, HEAD - 2, 5, colors.raised)
+	for i, c in ipairs(self.columns) do
+		text(g, i, 8, c.title or "", colors.dim, 13)
+	end
+
+	local inside = g:part(1, HEAD, w - 2, h - HEAD - 2)
+	local first = self.top // self.row_h + 1
+	for i = first, math.min(#self.rows, first + h // self.row_h + 1) do
+		local y = (i - 1) * self.row_h - self.top
+		if i == self.selected then
+			inside:rect(0, y, w, self.row_h, colors.select)
+		elseif i == self.over then
+			inside:rect(0, y, w, self.row_h, colors.raised)
+		end
+		inside:rect(0, y + self.row_h - 1, w, 1, colors.line)
+		for j, c in ipairs(self.columns) do
+			if c.type == "check" then
+				local x = cells[j].x + (cells[j].w - 18) // 2
+				local cy = y + (self.row_h - 18) // 2
+				local on = self:value(i, j)
+				inside:box(x, cy, 18, 18, 4, on and colors.accent or
+					colors.paper)
+				inside:frame(x, cy, 18, 18, 4, on and colors.accent or
+					colors.border)
+				if on then
+					inside:icon("check", x + 1, cy + 1, 16, 0x1a1206)
+				end
+			elseif not (self.edit and self.edit.row == i and
+			    self.edit.col == j) then
+				text(inside, j, y + (self.row_h - 18) // 2,
+					self:cell_text(i, j), c.color, 14)
+			end
+		end
+	end
+
+	if self.edit then
+		local x, y, cw, ch = self:edit_place(w)
+		self.edit.field:draw(g:part(x, y, cw, ch), cw, ch)
+	end
+	if #self.rows == 0 and self.hint then
+		g:text(14, HEAD + 12, self.hint, colors.dim, 14, nil, w - 28)
+	end
+	g:frame(0, 0, w, h, 6, self:focused() and not self.edit and
+		colors.accent or colors.button_border)
+	self:draw_bar(g, w, h)
+end
+
+function Table:edit_place(w)
+	local cell = self:layout(w)[self.edit.col]
+	return cell.x + 1, HEAD + (self.edit.row - 1) * self.row_h - self.top,
+		cell.w - 2, self.row_h - 1
+end
+
+-- Start editing of a cell
+function Table:start_edit(row, col)
+	self:end_edit()
+	if not self.rows[row] or not self:can_edit(col) then return end
+	local value = self:value(row, col)
+	local field = setmetatable({ window = self.window,
+		text = value == nil and "" or tostring(value) }, Field)
+	field:init()
+	field.focused = function() return self:focused() end
+	field.grab_focus = function() self:grab_focus() end
+	self.selected = row
+	self.edit = { row = row, col = col, field = field }
+	self.top = clamp(self.top, row * self.row_h - self.visible,
+		(row - 1) * self.row_h)
+	touch()
+end
+
+-- Finish editing, a text which is not a number is not used in such a column
+function Table:end_edit()
+	local edit = self.edit
+	if not edit then return end
+	self.edit = nil
+	local c = self.columns[edit.col]
+	local value = edit.field.text
+	if c.type == "number" then
+		value = tonumber((value:gsub(",", ".")))
+		if value == nil then return end
+	end
+	if self.rows[edit.row] and value ~= self:value(edit.row, edit.col) then
+		self.rows[edit.row][c.field or edit.col] = value
+		call(self.on_change, self, edit.row, edit.col, value)
+	end
+end
+
+function Table:blur()
+	self:end_edit()
+end
+
+function Table:select(i)
+	if i < 1 or i > #self.rows then return end
+	self.selected = i
+	self.top = clamp(self.top, i * self.row_h - self.visible,
+		(i - 1) * self.row_h)
+	call(self.on_select, self, i, self.rows[i])
+end
+
+function Table:mouse(e)
+	local _, _, w, h = self:place()
+	if e.kind == "leave" then self.over = nil end
+	if self.edit and e.kind == "down" then
+		local x, y, cw, ch = self:edit_place(w)
+		if e.x >= x and e.y >= y and e.x < x + cw and e.y < y + ch then
+			e.x, e.y = e.x - x, e.y - y
+			return self.edit.field:mouse(e)
+		end
+		self:end_edit()
+	end
+	if self:scroll_mouse(e) then return end
+	local i = (e.y - HEAD + self.top) // self.row_h + 1
+	self.over = self.hover and e.y >= HEAD and i or nil
+	if e.kind ~= "down" or not e.left then return end
+	self:grab_focus()
+	if e.y < HEAD or not self.rows[i] then return end
+
+	for j, cell in ipairs(self:layout(w)) do
+		if e.x >= cell.x and e.x < cell.x + cell.w then
+			local c = self.columns[j]
+			if c.type == "check" then
+				local key = c.field or j
+				self.rows[i][key] = not self.rows[i][key]
+				self.selected = i
+				call(self.on_change, self, i, j, self.rows[i][key])
+				return
+			elseif i == self.selected and self:can_edit(j) then
+				self:start_edit(i, j)
+				return
+			end
+		end
+	end
+	self:select(i)
+end
+
+function Table:key(e)
+	if self.edit then
+		local row, col = self.edit.row, self.edit.col
+		if e.key == "enter" then
+			self:end_edit()
+		elseif e.key == "escape" then
+			self.edit = nil
+		elseif e.key == "tab" then
+			self:end_edit()
+			for j = col + 1, #self.columns do
+				if self:can_edit(j) then
+					self:start_edit(row, j)
+					break
+				end
+			end
+		else
+			return self.edit.field:key(e)
+		end
+		return true
+	end
+	local i = self.selected
+	if e.key == "down" then
+		self:select((i or 0) + 1)
+	elseif e.key == "up" then
+		self:select((i or 2) - 1)
+	elseif e.key == "enter" and i then
+		for j = 1, #self.columns do
+			if self:can_edit(j) then
+				self:start_edit(i, j)
+				return true
+			end
+		end
+		return false
+	elseif e.key == "delete" and i and self.deletable then
+		table.remove(self.rows, i)
+		call(self.on_change, self, i)
+	else
+		return false
+	end
+	return true
+end
+
 -- Editor of a longer text ------------------------------------------------------
 
 local Editor = class(Scroll)
@@ -882,7 +1131,7 @@ Window.__index = Window
 
 local classes = {
 	label = Label, button = Button, check = Check, slider = Slider,
-	progress = Progress, field = Field, list = List, editor = Editor,
+	progress = Progress, field = Field, list = List, table = Table, editor = Editor,
 	canvas = Canvas
 }
 
@@ -928,6 +1177,13 @@ function Window:set_title(title)
 	self.dirty = true
 end
 
+function Window:set_focus(control)
+	local old = self.focus
+	self.focus = control
+	if old and old ~= control and old.blur then old:blur() end
+	touch()
+end
+
 -- Close the window. Function on_close can return false to keep it.
 function Window:close(force)
 	if self.closed then return end
@@ -956,6 +1212,10 @@ function Window:redraw()
 		end
 	end
 	self.handle:show()
+	if package.check_layout and not self.checked then
+		self.checked = true
+		ui.check_layout(self)
+	end
 end
 
 function Window:control_at(x, y)
@@ -982,6 +1242,10 @@ function Window:on_event_mouse(e)
 	end
 	if e.kind == "down" then
 		self.held = over
+		-- Finish editing before a button does something
+		if self.focus and over ~= self.focus and self.focus.blur then
+			self.focus:blur()
+		end
 	end
 
 	-- The control which was pressed gets everything until it is released
@@ -991,7 +1255,7 @@ function Window:on_event_mouse(e)
 		local x, y = target:place()
 		e.x, e.y = e.x - x, e.y - y
 		if e.kind ~= "move" or e.scroll or target.on_mouse or
-		    target.items then
+		    target.items or target.rows then
 			self.dirty = true
 		end
 		target:mouse(e)
@@ -1015,7 +1279,7 @@ function Window:on_event_key(e)
 		for i = 1, count do
 			local c = self.controls[(start + i - 1) % count + 1]
 			if c.can_focus and not c.hidden then
-				self.focus = c
+				self:set_focus(c)
 				return
 			end
 		end
@@ -1151,6 +1415,159 @@ end
 function ui.image(path)
 	return core.load_image(path)
 end
+
+------------------------------------------------------------------------------
+-- Files and data of programs
+------------------------------------------------------------------------------
+
+ui.list_dir = core.list_dir
+ui.make_dir = core.make_dir
+
+-- Directory on the first disk to which it is possible to write
+local function find_dir(name)
+	for _, volume in ipairs(core.list_dir("/vol") or {}) do
+		local path = "/vol/" .. volume.name .. "/" .. name
+		if volume.dir and core.make_dir(path) then
+			local probe = io.open(path .. "/probe.tmp", "w")
+			if probe then
+				probe:close()
+				os.remove(path .. "/probe.tmp")
+				return path
+			end
+		end
+	end
+end
+
+-- Where installed applications are, nil if there is no disk
+function ui.apps_dir()
+	return find_dir("Apps")
+end
+
+local function data_path(name)
+	assert(type(name) == "string" and name:find("^[%w_%-]+$"),
+		"name of data can have only letters, digits, _ and -")
+	local dir = find_dir("AppData")
+	return (dir or "/tmp") .. "/" .. name .. ".txt", dir ~= nil
+end
+
+local function serialize(value, depth)
+	local kind = type(value)
+	if kind == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			return "nil"
+		end
+		return math.type(value) == "integer" and
+			(value == math.mininteger and "math.mininteger" or
+			string.format("%d", value)) or string.format("%.17g", value)
+	elseif kind == "string" then
+		return (string.format("%q", value):gsub("\\\n", "\\n"))
+	elseif kind == "boolean" then
+		return tostring(value)
+	elseif kind ~= "table" then
+		error("cannot save a " .. kind)
+	end
+	assert(depth < 20, "data are nested too deep")
+
+	local indent = ("\t"):rep(depth + 1)
+	local parts, count = {}, #value
+	for i = 1, count do
+		parts[i] = indent .. serialize(value[i], depth + 1)
+	end
+	for k, v in pairs(value) do
+		if not (math.type(k) == "integer" and k >= 1 and k <= count) then
+			parts[#parts + 1] = indent .. "[" .. serialize(k, depth + 1) ..
+				"] = " .. serialize(v, depth + 1)
+		end
+	end
+	return "{\n" .. table.concat(parts, ",\n") .. "\n" ..
+		("\t"):rep(depth) .. "}"
+end
+
+-- Save a table or another value under a name. Returns true if it is on a disk,
+-- otherwise it is lost when the system restarts.
+function ui.save(name, value)
+	local text = "return " .. serialize(value, 0) .. "\n"
+	local path, disk = data_path(name)
+	-- The previous version is there until the new one is complete
+	for _, to in ipairs { path .. ".new", path } do
+		local file, message = io.open(to, "w")
+		if not file then error(message, 2) end
+		file:write(text)
+		file:close()
+		core.sync(to)
+	end
+	os.remove(path .. ".new")
+	return disk
+end
+
+-- Load what was saved, or return the default
+function ui.load(name, default)
+	local path = data_path(name)
+	for _, from in ipairs { path, path .. ".new" } do
+		-- It is only data, not a program
+		local f = loadfile(from, "t", {})
+		local ok, value = pcall(f or error)
+		if ok and value ~= nil then return value end
+	end
+	return default
+end
+
+------------------------------------------------------------------------------
+-- Checking of the layout, for those who cannot see the window
+------------------------------------------------------------------------------
+
+local names = {}
+for name, c in pairs(classes) do names[c] = name end
+
+local function describe(c)
+	local text = c.text or c.hint or c.title
+	return names[getmetatable(c)] ..
+		(type(text) == "string" and ' "' .. text:sub(1, 30) .. '"' or "")
+end
+
+local function check_layout(w)
+	local width, height = w:size()
+	print(string.format("[Window] %s, inside %d x %d", w.name, width, height))
+	local seen = {}
+	for _, c in ipairs(w.controls) do
+		if not c.hidden then
+			local x, y, cw, ch = c:place()
+			local function report(text)
+				print(string.format("[Layout] %s at x = %d, y = %d, w = %d," ..
+					" h = %d %s", describe(c), x, y, cw, ch, text))
+			end
+			if cw < 1 or ch < 1 then
+				report("has no size")
+			elseif x < 0 or y < 0 or x + cw > width or y + ch > height then
+				report("does not fit in the window")
+			end
+			if type(c.text) == "string" and names[getmetatable(c)] ~= "field"
+			    and names[getmetatable(c)] ~= "editor" then
+				local extra = names[getmetatable(c)] == "button" and
+					(c.icon and 32 or 7) or
+					names[getmetatable(c)] == "check" and 26 or 0
+				for line in (c.text .. "\n"):gmatch("(.-)\n") do
+					local tw = core.text_width(line, c.size, c.font)
+					if tw + extra > cw then
+						report("needs width " .. tw + extra)
+					end
+				end
+			end
+			if names[getmetatable(c)] ~= "canvas" then
+				for _, o in ipairs(seen) do
+					if x < o.x + o.w and o.x < x + cw and
+					    y < o.y + o.h and o.y < y + ch then
+						report("overlaps " .. describe(o.control))
+					end
+				end
+				seen[#seen + 1] = { x = x, y = y, w = cw, h = ch,
+					control = c }
+			end
+		end
+	end
+end
+
+ui.check_layout = check_layout
 
 ------------------------------------------------------------------------------
 -- Dialogs, they wait for the user

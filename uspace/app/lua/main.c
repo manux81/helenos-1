@@ -56,6 +56,7 @@ static void print_usage(void)
 	    "Options:\n"
 	    "\t-e <code>  Run the code\n"
 	    "\t-g         Show errors in a window too\n"
+	    "\t-t         Describe windows and problems of their layout\n"
 	    "\t-o <file>  Write output to the file\n"
 	    "\t-h         Print this text\n");
 }
@@ -215,6 +216,7 @@ int main(int argc, char *argv[])
 	const char *output = NULL;
 	const char *name = "=(command)";
 	bool window = false;
+	bool layout = false;
 	lua_State *L;
 	char *message = NULL;
 	int arg;
@@ -223,6 +225,8 @@ int main(int argc, char *argv[])
 	for (arg = 1; arg < argc && argv[arg][0] == '-'; arg++) {
 		if (strcmp(argv[arg], "-g") == 0) {
 			window = true;
+		} else if (strcmp(argv[arg], "-t") == 0) {
+			layout = true;
 		} else if (strcmp(argv[arg], "-e") == 0 && arg + 1 < argc) {
 			code = argv[++arg];
 		} else if (strcmp(argv[arg], "-o") == 0 && arg + 1 < argc) {
@@ -240,6 +244,12 @@ int main(int argc, char *argv[])
 		printf(NAME ": not enough memory\n");
 		return 1;
 	}
+
+	/* Module ui looks at it */
+	lua_getglobal(L, "package");
+	lua_pushboolean(L, layout);
+	lua_setfield(L, -2, "check_layout");
+	lua_pop(L, 1);
 
 	/* Arguments of the script */
 	lua_createtable(L, argc - arg, 1);

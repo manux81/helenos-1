@@ -7,6 +7,8 @@
 /app/toaru/file-browser /,folder,File Browser
 terminal /app/bdsh,utilities-terminal,Terminal
 terminal /app/edit,code,Text Editor
+-
+/app/lua -g /usr/share/lua/apps.lua,package,My Apps
 :accessories
 /app/calculator,calculator,Calculator
 terminal /app/nav,folder,Navigator
@@ -23,6 +25,6 @@ terminal /app/tetris,mines,Tetris
 /app/barber,applications-generic,Barber Pole
 :system
 /app/taskmgr,system-monitor,Task Manager
-/app/ipc-inspector,ipc,IPC Inspector
+/app/lua -g /usr/share/lua/ipc.lua,ipc,IPC Inspector
 /app/diskutil,drive-harddisk,Disk Utility
 /app/display-cfg,config,Display Configuration

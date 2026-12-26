@@ -1,0 +1,89 @@
+-- Shopping list: an application with a table and saved data
+
+local ui = require "ui"
+
+local win = ui.window { title = "Shopping list", width = 620, height = 460,
+	resizable = true, icon = "cart" }
+local data = ui.load("shopping", { items = {
+	{ name = "Bread", count = 1, price = 1.80 },
+	{ name = "Milk", count = 1, price = 1.50 },
+	{ name = "Pasta", count = 1, price = 2.00 }
+} })
+
+local function money(value)
+	return string.format("%.2f €", value or 0)
+end
+
+win:label { x = 20, y = 14, w = 300, text = "Shopping list", size = 24 }
+local count = win:label { x = 20, y = 48, w = 300, size = 12,
+	color = ui.colors.dim }
+win:label { x = -160, y = 14, w = -20, text = "Total", size = 12,
+	align = "right", color = ui.colors.dim }
+local total = win:label { x = -220, y = 30, w = -20, size = 24, align = "right",
+	color = ui.colors.good }
+
+local items = win:table { x = 20, y = 74, w = -20, h = -112, rows = data.items,
+	editable = true, deletable = true, hint = "Add something to buy",
+	columns = {
+		{ field = "done", type = "check", width = 44 },
+		{ field = "name", title = "Product" },
+		{ field = "count", title = "Quantity", type = "number", width = 100 },
+		{ field = "price", title = "Price", type = "number", width = 110,
+			format = money }
+	} }
+
+local status = win:label { x = 20, y = -38, w = 280, size = 12,
+	color = ui.colors.dim }
+
+local function update(text)
+	local sum = 0
+	for _, item in ipairs(data.items) do
+		sum = sum + (item.count or 0) * (item.price or 0)
+	end
+	total.text = money(sum)
+	count.text = #data.items .. " items"
+	status.text = text or "Click a selected row to edit it, Delete removes it"
+end
+
+local function save()
+	local disk = ui.save("shopping", data)
+	update(disk and "Saved" or "Saved only until the system restarts")
+end
+
+items.on_change = save
+
+local name = win:field { x = 20, y = -100, w = -346, hint = "Product" }
+local quantity = win:field { x = -336, y = -100, w = 90, hint = "Quantity" }
+local price = win:field { x = -236, y = -100, w = 90, hint = "Price" }
+
+local function add()
+	if name.text == "" then return end
+	data.items[#data.items + 1] = { name = name.text,
+		count = tonumber((quantity.text:gsub(",", "."))) or 1,
+		price = tonumber((price.text:gsub(",", "."))) or 0 }
+	name.text, quantity.text, price.text = "", "", ""
+	win:set_focus(name)
+	save()
+end
+win:button { x = -136, y = -99, w = -20, text = "Add", primary = true,
+	on_click = add }
+
+win:button { x = -136, y = -44, w = -20, text = "Export CSV",
+	on_click = function()
+		local path = ui.prompt("Export", "Path of the file:",
+			(ui.apps_dir() or "/tmp") .. "/shopping.csv")
+		if not path then return end
+		local file, message = io.open(path, "w")
+		if not file then return ui.message("Export", message) end
+		file:write("Product;Quantity;Price\n")
+		for _, item in ipairs(data.items) do
+			file:write(string.format("%s;%g;%.2f\n", item.name,
+				item.count or 0, item.price or 0))
+		end
+		file:close()
+		update("Exported to " .. path)
+	end }
+
+win:set_focus(name)
+update()
+ui.run()

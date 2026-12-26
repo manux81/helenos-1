@@ -166,6 +166,38 @@ local function show_output(text)
 	end
 end
 
+-- Make an application of the program, it is then in the menu Applications
+local function install()
+	local dir = ui.apps_dir()
+	if not dir then
+		return ui.message("Install", "There is no disk for applications.")
+	end
+	local first = editor.lines[1]
+	local name = ui.prompt("Install", "Name of the application:",
+		first:match("App: ([^,%]]+)") or first:match("^%-%- (.*)") or "")
+	name = name and name:gsub("[,%[%]\"/\\:*?<>|%c]", " ")
+	if not name or not name:find("%S") then return end
+
+	local icon = first:match("Icon: ([%w%-]+)") or "applications-generic"
+	local head = "--[[ App: " .. name .. ", Icon: " .. icon .. " ]]"
+	if first:find("^%-%-%[%[ App:") then
+		editor.lines[1] = first:gsub("^%-%-%[%[.-%]%]", function()
+			return head
+		end)
+	else
+		editor.lines[1] = head .. " " .. first
+	end
+	editor:set_text(editor:get_text())
+	path = dir .. "/" .. name .. ".lua"
+	local ok, message = write(path)
+	if ok then
+		ui.message("Install", name .. " is now in the menu Applications.")
+	else
+		ui.message("Install", message)
+	end
+	update()
+end
+
 -- Programs are run from a copy, so they do not have to be saved first
 local function run()
 	editor.mark = nil
@@ -226,6 +258,7 @@ button(188, 84, "Open", "open", function()
 end)
 button(278, 82, "Save", "save", save)
 button(366, 90, "Save as", nil, save_as)
+button(462, 84, "Install", nil, install)
 
 editor.on_change = function()
 	editor.mark = nil

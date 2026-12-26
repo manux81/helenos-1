@@ -8,7 +8,7 @@ terminal /app/edit,code,Text Editor
 terminal /app/nav,folder,Navigator
 -
 /app/taskmgr,system-monitor,Task Manager
-/app/ipc-inspector,ipc,IPC Inspector
+/app/lua -g /usr/share/lua/ipc.lua,ipc,IPC Inspector
 terminal /app/top,utilities-terminal,Top
 -
 /app/vgfxdemo,applications-painting,Vector Graphics
@@ -20,3 +20,4 @@ terminal /app/top,utilities-terminal,Top
 /app/lua -g /usr/share/lua/examples/clock.lua,clock,Clock
 /app/lua -g /usr/share/lua/examples/notepad.lua,file,Notepad
 /app/lua -g /usr/share/lua/examples/paint.lua,applications-painting,Paint
+/app/lua -g /usr/share/lua/examples/shopping.lua,cart,Shopping List

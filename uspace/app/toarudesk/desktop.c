@@ -25,6 +25,7 @@
 #include <toaru/theme.h>
 #include <toaru/vector.h>
 #include <toaru/yutani.h>
+#include "apps.h"
 
 #define WALLPAPER     "/usr/share/wallpaper.jpg"
 #define MENU_DIR      "/cfg/toaru/"
@@ -34,6 +35,7 @@
 #define PANEL_HEIGHT  32
 #define CLOCK_WIDTH   70
 #define MAX_TASKS     16
+#define MAX_APPS      24
 
 #define DOCK_WIDTH    66
 #define DOCK_GAP      10
@@ -153,6 +155,10 @@ static void panel_layout(void)
 		    (i != menu_helenos ? 18 : 0) + 24;
 		x += menus[i].width + 9;
 	}
+
+	/* The longest date, so that the item does not move as time passes */
+	tt_set_size(font, 13);
+	menus[menu_clock].width = tt_string_width(font, "Wed 28 Dec 00:00") + 24;
 	menus[menu_clock].x = panel->width - menus[menu_clock].width - 6;
 }
 
@@ -160,7 +166,7 @@ static void panel_draw(void)
 {
 	const uint32_t text = THEME_OPAQUE(THEME_TEXT);
 	time_t now = time(NULL);
-	char str[16];
+	char str[32];
 
 	draw_sprite(panel_ctx, panel_bg, 0, 0);
 
@@ -177,7 +183,8 @@ static void panel_draw(void)
 
 		tt_set_size(f, 13);
 		if (i == menu_clock) {
-			strftime(str, sizeof(str), "%H:%M", localtime(&now));
+			strftime(str, sizeof(str), "%a %d %b %H:%M",
+			    localtime(&now));
 			tt_draw_string(panel_ctx, f, x + (menus[i].width -
 			    tt_string_width(f, str)) / 2, 20, str, text);
 			continue;
@@ -441,6 +448,34 @@ static struct MenuEntryVTable clock_vtable = {
  * Events
  */
 
+/** Show installed applications in the menu, they may have changed. */
+static void apps_update(void)
+{
+	struct MenuList *menu = menus[menu_apps].menu;
+	static app_t apps[MAX_APPS];
+	static size_t fixed;
+	int count;
+
+	if (menu == NULL)
+		return;
+	if (fixed == 0)
+		fixed = menu->entries->length;
+	while (menu->entries->length > fixed) {
+		node_t *node = list_pop(menu->entries);
+
+		menu_free_entry(node->value);
+		free(node);
+	}
+
+	count = apps_find(apps, MAX_APPS);
+	if (count > 0)
+		menu_insert(menu, menu_create_separator());
+	for (int i = 0; i < count; i++) {
+		menu_insert(menu, menu_create_normal(apps[i].icon, apps[i].cmd,
+		    apps[i].name, menu_launch));
+	}
+}
+
 /** Close all menus but one. */
 static void menus_close(int except)
 {
@@ -474,6 +509,8 @@ static void menu_toggle(int i)
 		return;
 	}
 
+	if (i == menu_apps)
+		apps_update();
 	menu_calculate_dimensions(menu, &h, &w);
 	x = center - w / 2;
 	if (x < 4)

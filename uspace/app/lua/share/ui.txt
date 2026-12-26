@@ -34,6 +34,11 @@ ui.clipboard(text)            put a text to the clipboard, without text get it
 ui.text_width(text, size, font)
 ui.run_program(command)       start a program, for example "/app/calculator"
 ui.time()                     seconds since the start of the system
+ui.save(name, table)          keep data of the program on the disk
+ui.load(name, default)        get them back, or the default
+ui.list_dir(path)             table of { name, dir, size }
+ui.make_dir(path)             create a directory
+ui.apps_dir()                 where applications are installed, or nil
 ui.colors                     face paper raised text dim off accent select line
                               border button good bad
 
@@ -57,11 +62,19 @@ win:progress { value (0 to 1), color }
 win:field { text, hint, password, on_change(self, text), on_enter(self, text) }
 win:list { items, selected, on_select(self, index, item), on_open }
     Items are texts or tables { text, icon }.
+win:table { columns, rows, editable, deletable, hint, selected,
+        on_change(self, row, column, value), on_select(self, row) }
+    Each column is { field, title, width, align, type, format, editable }. Type
+    is "text", "number" or "check". Rows are tables, for example
+    rows = { { name = "Bread", price = 1.8 } }. Column without a width takes
+    the rest. A click on a selected row edits the cell, on_change is called
+    after that and also after a row was deleted by the key Delete.
 win:editor { text, readonly, numbers, size, font = "sans" | "mono", on_change }
     editor:get_text(), editor:set_text(text), editor.modified
 win:canvas { on_draw(g, w, h), on_mouse(event), on_key(event) }
 
-Functions of a window: win:close(), win:size(), win:set_title(text).
+Functions of a window: win:close(), win:size(), win:set_title(text),
+win:set_focus(control).
 It can also have win.on_key(event), win.on_mouse(event),
 win.on_draw(g, w, h), win.on_resize(win) and win.on_close(win), which returns
 false to keep it open.
@@ -96,7 +109,19 @@ g:image(image, x, y, w, h)
 g:part(x, y, w, h)                       canvas for a part, clips drawing
 
 Icons: folder file code calculator image clock star config home help lock check
-close new open save refresh back forward up down send stop bookmark
+close new open save refresh back forward up down send stop bookmark cart list
+chart calendar heart package
+
+
+APPLICATIONS
+
+Programs in directory Apps of a disk (/vol/DATA/Apps/Name.lua) are in the menu
+Applications. The first line says the name and the icon:
+
+    --[[ App: Shopping list, Icon: cart ]] local ui = require "ui"
+
+Install in the Lua Editor does it. My Apps opens, edits and removes them. See
+/usr/share/lua/examples/shopping.lua for a complete application.
 
 
 HELENOS
