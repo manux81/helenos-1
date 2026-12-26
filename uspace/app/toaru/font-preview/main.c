@@ -19,6 +19,7 @@
 #include <toaru/decorations.h>
 #include <toaru/menu.h>
 #include <toaru/text.h>
+#include <toaru/theme.h>
 
 /* Pointer to graphics memory */
 static yutani_t * yctx;
@@ -47,31 +48,31 @@ static void redraw_decors(void) {
 }
 
 void redraw(void) {
-	draw_fill(ctx, rgb(255,255,255));
+	draw_fill(ctx, THEME_OPAQUE(THEME_PAPER));
 
 	int y = 10;
 
 	if (tt_font_name) {
 		tt_set_size(tt_font, 48);
 		y += 48;
-		tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, tt_font_name, rgb(0,0,0));
+		tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, tt_font_name, THEME_OPAQUE(THEME_TEXT));
 		y += 10;
 	}
 
 	tt_set_size(tt_font, 22);
 	y += 26;
-	tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, "abcdefghijklmnopqrstuvwxyz", rgb(0,0,0));
+	tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, "abcdefghijklmnopqrstuvwxyz", THEME_OPAQUE(THEME_TEXT));
 	y += 26;
-	tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", rgb(0,0,0));
+	tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", THEME_OPAQUE(THEME_TEXT));
 	y += 26;
-	tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, "0123456789.:,;(*!?')", rgb(0,0,0));
+	tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, "0123456789.:,;(*!?')", THEME_OPAQUE(THEME_TEXT));
 	y += 10;
 
 	int sizes[] = {7,10,13,16,19,22,25,48,64,92,0};
 	for (int * s = sizes; *s; ++s) {
 		tt_set_size(tt_font, *s);
 		y += *s + 4;
-		tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, preview_string, rgb(0,0,0));
+		tt_draw_string(ctx, tt_font, decor_left_width + 10, decor_top_height + y, preview_string, THEME_OPAQUE(THEME_TEXT));
 	}
 
 	redraw_decors();

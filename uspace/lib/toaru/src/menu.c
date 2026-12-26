@@ -30,7 +30,34 @@
 #endif
 
 #define MENU_ENTRY_HEIGHT 20
+#ifdef TOARU_HELENOS
+#include <toaru/theme.h>
+#define MENU_BACKGROUND THEME_OPAQUE(THEME_FACE)
+#define MENU_BORDER THEME_OPAQUE(THEME_BORDER)
+#define MENU_TEXT THEME_OPAQUE(THEME_TEXT)
+#define MENU_TEXT_DISABLED THEME_OPAQUE(THEME_TEXT_OFF)
+#define MENU_BAR_COLOR THEME_OPAQUE(THEME_TITLE)
+#define MENU_BAR_HILIGHT THEME_OPAQUE(THEME_SELECT)
+#undef MENU_ENTRY_HEIGHT
+#define MENU_ENTRY_HEIGHT 25
+#define MENU_ICON_X 11
+#define MENU_TEXT_X 35
+#define MENU_TEXT_Y 3
+#define MENU_TICK_X 25
+#define MENU_EXTRA_WIDTH 72
+#else
 #define MENU_BACKGROUND rgb(239,238,232)
+#define MENU_BORDER rgb(109,111,112)
+#define MENU_TEXT rgb(0,0,0)
+#define MENU_TEXT_DISABLED rgba(0,0,0,127)
+#define MENU_BAR_COLOR rgb(59,59,59)
+#define MENU_BAR_HILIGHT rgb(93,163,236)
+#define MENU_ICON_X 4
+#define MENU_TEXT_X 22
+#define MENU_TEXT_Y 1
+#define MENU_TICK_X 16
+#define MENU_EXTRA_WIDTH 50
+#endif
 #define MENU_ICON_SIZE 16
 
 #define HILIGHT_BORDER_TOP rgb(54,128,205)
@@ -84,7 +111,7 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 	/* Background gradient */
 	if (!_menu_is_disabled(self) && _self->hilight) {
 #ifdef TOARU_HELENOS
-		toaru_vec_box(ctx, 3, offset, _self->width - 6, _self->height, 4, 0xff3585f5, 0xff1b62d6);
+		toaru_vec_box(ctx, 5, offset, _self->width - 10, _self->height, 5, THEME_OPAQUE(THEME_SELECT), THEME_OPAQUE(THEME_SELECT));
 #else
 		draw_line(ctx, 1, _self->width-2, offset, offset, HILIGHT_BORDER_TOP);
 		draw_line(ctx, 1, _self->width-2, offset + _self->height - 1, offset + _self->height - 1, HILIGHT_BORDER_BOTTOM);
@@ -103,24 +130,24 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 		sprite_t * icon = icon_get_16(_self->icon);
 		if (icon->width == MENU_ICON_SIZE) {
 			if (_menu_is_disabled(self)) {
-				draw_sprite_alpha(ctx, icon, 4, offset + 2, 0.5);
+				draw_sprite_alpha(ctx, icon, MENU_ICON_X, offset + MENU_TEXT_Y + 1, 0.5);
 			} else {
-				draw_sprite(ctx, icon, 4, offset + 2);
+				draw_sprite(ctx, icon, MENU_ICON_X, offset + MENU_TEXT_Y + 1);
 			}
 		} else {
 			if (_menu_is_disabled(self)) {
-				draw_sprite_scaled_alpha(ctx, icon, 4, offset + 2, MENU_ICON_SIZE, MENU_ICON_SIZE, 0.5);
+				draw_sprite_scaled_alpha(ctx, icon, MENU_ICON_X, offset + MENU_TEXT_Y + 1, MENU_ICON_SIZE, MENU_ICON_SIZE, 0.5);
 			} else {
-				draw_sprite_scaled(ctx, icon, 4, offset + 2, MENU_ICON_SIZE, MENU_ICON_SIZE);
+				draw_sprite_scaled(ctx, icon, MENU_ICON_X, offset + MENU_TEXT_Y + 1, MENU_ICON_SIZE, MENU_ICON_SIZE);
 			}
 		}
 	}
 
 	/* Foreground text color */
-	uint32_t color = _menu_is_disabled(self) ? rgba(0,0,0,127) : (_self->hilight ? rgb(255,255,255) : rgb(0,0,0));
+	uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? rgb(255,255,255) : MENU_TEXT);
 
 	/* Draw title */
-	draw_string(ctx, 22, offset + 1, color, _self->title);
+	draw_string(ctx, MENU_TEXT_X, offset + MENU_TEXT_Y, color, _self->title);
 }
 
 void _menu_focus_MenuEntry_Normal(struct MenuEntry * self, int focused) {
@@ -176,7 +203,7 @@ struct MenuEntry * menu_create_normal(const char * icon, const char * action, co
 	out->action = action ? strdup(action) : NULL;
 	out->callback = callback;
 
-	out->rwidth = 50 + string_width(out->title);
+	out->rwidth = MENU_EXTRA_WIDTH + string_width(out->title);
 
 	return (struct MenuEntry *)out;
 }
@@ -187,8 +214,8 @@ void _menu_draw_MenuEntry_Toggle(gfx_context_t * ctx, struct MenuEntry * self, i
 
 	if (_self->set) {
 		sprite_t * check_box = icon_get_16("check");
-		uint32_t color = _menu_is_disabled(self) ? rgba(0,0,0,127) : (_self->hilight ? rgb(255,255,255) : rgb(0,0,0));
-		draw_sprite_alpha_paint(ctx, check_box, 4, offset + 2, 1.0, color);
+		uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? rgb(255,255,255) : MENU_TEXT);
+		draw_sprite_alpha_paint(ctx, check_box, MENU_ICON_X, offset + MENU_TEXT_Y + 1, 1.0, color);
 	}
 }
 static struct MenuEntryVTable _menu_vtable_MenuEntry_Toggle = {
@@ -222,9 +249,9 @@ void _menu_draw_MenuEntry_Submenu(gfx_context_t * ctx, struct MenuEntry * self, 
 	_menu_draw_MenuEntry_Normal(ctx,self,offset);
 
 	/* Draw the tick on the right side to indicate this is a submenu */
-	uint32_t color = _menu_is_disabled(self) ? rgba(0,0,0,127) : (_self->hilight ? rgb(255,255,255) : rgb(0,0,0));
+	uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? rgb(255,255,255) : MENU_TEXT);
 	sprite_t * tick = icon_get_16("menu-tick");
-	draw_sprite_alpha_paint(ctx, tick, _self->width - 16, offset + 2, 1.0, color);
+	draw_sprite_alpha_paint(ctx, tick, _self->width - MENU_TICK_X, offset + MENU_TEXT_Y + 1, 1.0, color);
 	_self->hilight = h;
 }
 
@@ -286,15 +313,19 @@ struct MenuEntry * menu_create_submenu(const char * icon, const char * action, c
 	out->title = strdup(title);
 	out->action = action ? strdup(action) : NULL;
 
-	out->rwidth = 50 + string_width(out->title);
+	out->rwidth = MENU_EXTRA_WIDTH + string_width(out->title);
 
 	return (struct MenuEntry *)out;
 }
 
 void _menu_draw_MenuEntry_Separator(gfx_context_t * ctx, struct MenuEntry * self, int offset) {
 	self->offset = offset;
+#ifdef TOARU_HELENOS
+	draw_line(ctx, 8, self->width-9, offset+3, offset+3, THEME_OPAQUE(THEME_LINE));
+#else
 	draw_line(ctx, 2, self->width-4, offset+3, offset+3, rgb(178,178,178));
 	draw_line(ctx, 2, self->width-5, offset+4, offset+4, rgb(250,250,250));
+#endif
 }
 
 void _menu_focus_MenuEntry_Separator(struct MenuEntry * self, int focused) {
@@ -723,7 +754,7 @@ static void _menu_redraw(yutani_window_t * menu_window, yutani_t * yctx, struct 
 	if (menu->flags & MENU_FLAG_BUBBLE) {
 		draw_fill(ctx, rgba(0,0,0,0));
 #ifndef TOARU_HELENOS
-		draw_rounded_rectangle(ctx, 0, 6, ctx->width, ctx->height - 6, 6, rgb(109,111,112));
+		draw_rounded_rectangle(ctx, 0, 6, ctx->width, ctx->height - 6, 6, MENU_BORDER);
 		draw_rounded_rectangle(ctx, 1, 7, ctx->width-2, ctx->height - 8, 5, MENU_BACKGROUND);
 #endif
 
@@ -746,17 +777,23 @@ static void _menu_redraw(yutani_window_t * menu_window, yutani_t * yctx, struct 
 		for (int i = 1; i < 7; ++i) {
 			draw_line(ctx, tail_left - i, tail_left + i, i, i, MENU_BACKGROUND);
 		}
-		draw_line_aa(ctx, tail_left - 6, tail_left, 6, 0, rgb(109,111,112), 0.5);
-		draw_line_aa(ctx, tail_left + 6, tail_left, 6, 0, rgb(109,111,112), 0.5);
+		draw_line_aa(ctx, tail_left - 6, tail_left, 6, 0, MENU_BORDER, 0.5);
+		draw_line_aa(ctx, tail_left + 6, tail_left, 6, 0, MENU_BORDER, 0.5);
 #endif
 	} else {
+#ifdef TOARU_HELENOS
+		draw_fill(ctx, rgba(0,0,0,0));
+		toaru_vec_box(ctx, 0.5f, 0.5f, ctx->width - 1, ctx->height - 1, 8, 0xfa132032, 0xfa0d1622);
+		toaru_vec_outline(ctx, 0.5f, 0.5f, ctx->width - 1, ctx->height - 1, 8, 1, MENU_BORDER);
+#else
 		draw_fill(ctx, MENU_BACKGROUND);
 
 		/* Window border */
-		draw_line(ctx, 0, ctx->width-1, 0, 0, rgb(109,111,112));
-		draw_line(ctx, 0, 0, 0, ctx->height-1, rgb(109,111,112));
-		draw_line(ctx, ctx->width-1, ctx->width-1, 0, ctx->height-1, rgb(109,111,112));
-		draw_line(ctx, 0, ctx->width-1, ctx->height-1, ctx->height-1, rgb(109,111,112));
+		draw_line(ctx, 0, ctx->width-1, 0, 0, MENU_BORDER);
+		draw_line(ctx, 0, 0, 0, ctx->height-1, MENU_BORDER);
+		draw_line(ctx, ctx->width-1, ctx->width-1, 0, ctx->height-1, MENU_BORDER);
+		draw_line(ctx, 0, ctx->width-1, ctx->height-1, ctx->height-1, MENU_BORDER);
+#endif
 	}
 
 	/* Draw menu entries */
@@ -1194,7 +1231,7 @@ void menu_bar_render(struct menu_bar * self, gfx_context_t * ctx) {
 
 	gfx_context_t * subctx = init_graphics_subregion(ctx, _x, _y, width, height);
 
-	uint32_t menu_bar_color = rgb(59,59,59);
+	uint32_t menu_bar_color = MENU_BAR_COLOR;
 	draw_rectangle(subctx, 0, 0, width, height, menu_bar_color);
 
 	/* for each menu entry */
@@ -1222,7 +1259,7 @@ void menu_bar_render(struct menu_bar * self, gfx_context_t * ctx) {
 			int w = string_width(title) + 11;
 			uint32_t text_color = rgb(255,255,255);
 			if ((self->active_menu && hashmap_has(menu_get_windows_hash(), (void*)(uintptr_t)self->active_menu_wid)) && e == self->active_entry) {
-				draw_rectangle(subctx, offset + 2, 0, w, height, rgb(93,163,236));
+				draw_rectangle(subctx, offset + 2, 0, w, height, MENU_BAR_HILIGHT);
 			}
 			draw_string(subctx, offset + 7, 2, text_color, title);
 			offset += w;

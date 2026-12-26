@@ -222,11 +222,20 @@ static void translate(hw_event_t * ev) {
 	}
 }
 
+static void move_window(struct swin * w, int x, int y);
+
 static void show(struct swin * w) {
 	w->hw = hw_create(w, w->title, w->x, w->y, w->w, w->h, w->zflags);
 	if (!w->hw) {
 		fprintf(stderr, "toaru: cannot create window\n");
 		return;
+	}
+	if (!w->zflags) {
+		/* Do not cover windows by a panel or a dock */
+		int x = 0, y = 0, width = 0, height = 0;
+		hw_get_max_rect(w->hw, &x, &y, &width, &height);
+		if (width > 0 && (w->x < x || w->y < y))
+			move_window(w, w->x < x ? x : w->x, w->y < y ? y : w->y);
 	}
 	yutani_msg_buildx_window_move_alloc(m);
 	yutani_msg_buildx_window_move(m, w->wid, w->x, w->y);

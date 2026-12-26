@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <string.h>
 #include <toaru/frame.h>
+#include <toaru/theme.h>
 #include <toaru/vector.h>
 #include <vgfx/bitmap.h>
 #include <vgfx/context.h>
@@ -109,8 +110,8 @@ static void vec_window(struct vec * v, float x, float y, float w, float h, float
 
 void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int maximized) {
 	const float w = ctx->width, h = ctx->height;
-	const uint32_t light = active ? 0xff3c4a63 : 0xff454a54;
-	const uint32_t dark = active ? 0xff1c2536 : 0xff2b2f37;
+	const uint32_t light = THEME_OPAQUE(active ? THEME_TITLE : THEME_TITLE_DIM);
+	const uint32_t dark = THEME_OPAQUE(THEME_FACE);
 	/* Distance of the edge of the window from the edge of the bitmap */
 	const float e = maximized ? 0 : side - 1;
 	const float r = maximized ? 0 : 9;
@@ -143,17 +144,19 @@ void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int max
 	(void) vgfx_path_rect(v.path, FX(in), FX((float)top), FX(w - 2 * in), FX(h - top - in));
 	vec_fill(&v, e, top, light, dark);
 
-	/* Light reflected by the upper edge */
-	(void) vgfx_path_move_to(v.path, FX(e + 0.7f), FX(e + r));
-	(void) vgfx_path_curve_to(v.path, FX(e + 0.7f), FX(e + r * 0.45f), FX(e + r * 0.45f), FX(e + 0.7f), FX(e + r), FX(e + 0.7f));
-	(void) vgfx_path_line_to(v.path, FX(w - e - r), FX(e + 0.7f));
-	(void) vgfx_path_curve_to(v.path, FX(w - e - r * 0.45f), FX(e + 0.7f), FX(w - e - 0.7f), FX(e + r * 0.45f), FX(w - e - 0.7f), FX(e + r));
-	vec_stroke(&v, 1, active ? 0x50ffffff : 0x24ffffff);
+	/* Thin outline of the window */
+	if (!maximized) {
+		vec_window(&v, e + 0.5f, e + 0.5f, w - 2 * e - 1, h - 2 * e - 1, r - 0.5f, b - 0.5f);
+		vec_stroke(&v, 1, THEME_OPAQUE(active ? THEME_BORDER : THEME_BORDER_DIM));
+	}
+	/* Line under the title bar */
+	(void) vgfx_path_rect(v.path, FX(in), FX((float)top - 1), FX(w - 2 * in), FX(1));
+	vec_fill(&v, 0, 0, THEME_OPAQUE(THEME_LINE), THEME_OPAQUE(THEME_LINE));
 	vec_end(&v);
 }
 
 void toaru_vec_button(gfx_context_t * ctx, int kind, float x, float y, int active, int pressed, int maximized) {
-	const uint32_t glyph = active ? 0xffffffff : 0xffa0a5ae;
+	const uint32_t glyph = THEME_OPAQUE(active ? THEME_TEXT : THEME_TEXT_OFF);
 	struct vec v;
 
 	if (!vec_begin(&v, ctx)) return;
@@ -177,7 +180,7 @@ void toaru_vec_button(gfx_context_t * ctx, int kind, float x, float y, int activ
 	} else {
 		vec_round(&v, x - 4.2f, y - 4.2f, 8.4f, 8.4f, 1.5f);
 	}
-	vec_stroke(&v, kind == toaru_btn_maximize ? 1.6f : 2, glyph);
+	vec_stroke(&v, 1.4f, glyph);
 	vec_end(&v);
 }
 
@@ -204,8 +207,8 @@ void toaru_vec_bubble(gfx_context_t * ctx, float t) {
 		(void) vgfx_path_line_to(p, FX(x), FX(y + r));
 		(void) vgfx_path_curve_to(p, FX(x), FX(y + k), FX(x + k), FX(y), FX(x + r), FX(y));
 		(void) vgfx_path_close(p);
-		if (pass == 0) vec_fill(&v, 0, h, 0xfffbfbfa, 0xffe4e6ea);
-		else vec_stroke(&v, 1, 0xff747b85);
+		if (pass == 0) vec_fill(&v, 0, h, 0xfa132032, 0xfa0d1622);
+		else vec_stroke(&v, 1, THEME_OPAQUE(THEME_BORDER));
 	}
 	vec_end(&v);
 }

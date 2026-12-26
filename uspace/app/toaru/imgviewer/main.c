@@ -31,6 +31,7 @@
 #include <toaru/graphics.h>
 #include <toaru/decorations.h>
 #include <toaru/menu.h>
+#include <toaru/theme.h>
 
 /* Pointer to graphics memory */
 static yutani_t * yctx;
@@ -80,8 +81,8 @@ static void decors() {
 }
 
 void redraw() {
-	uint32_t dark  = rgb(107,107,107);
-	uint32_t light = rgb(147,147,147);
+	uint32_t dark  = THEME_OPAQUE(THEME_PAPER);
+	uint32_t light = THEME_OPAQUE(THEME_RAISED);
 	uint32_t black = rgb(0,0,0);
 
 	int calc_width = img.width * (current_scale / 100.0);

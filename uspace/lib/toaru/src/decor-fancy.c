@@ -22,6 +22,7 @@
 #include <toaru/icon_cache.h>
 #ifdef TOARU_HELENOS
 #include <toaru/frame.h>
+#include <toaru/theme.h>
 #include <toaru/vector.h>
 #endif
 
@@ -36,8 +37,13 @@
 #define BORDER_COLOR   rgb(62,62,62)
 
 /* Button and title colors */
+#ifdef TOARU_HELENOS
+#define ACTIVE_COLOR   THEME_OPAQUE(THEME_TEXT)
+#define INACTIVE_COLOR THEME_OPAQUE(THEME_TEXT_DIM)
+#else
 #define ACTIVE_COLOR   rgb(226,226,226)
 #define INACTIVE_COLOR rgb(147,147,147)
+#endif
 
 static int u_height = TITLEBAR_HEIGHT * TOTAL_SCALE;
 static int ul_width = BASE_SIZE * TOTAL_SCALE;
@@ -234,6 +240,10 @@ static void render_decorations_fancy(yutani_window_t * window, gfx_context_t * c
 		if (icon) {
 			int x = bounds.left_width + 8 * TOTAL_SCALE;
 			int y = (TEXT_OFFSET + 2) * TOTAL_SCALE;
+#ifdef TOARU_HELENOS
+			if (!toaru_vec_icon(ctx, window->icon ?: "applications-generic", x, y, 16,
+				THEME_OPAQUE(decors_active == ACTIVE ? THEME_ACCENT : THEME_TEXT_DIM)))
+#endif
 			draw_sprite_scaled_alpha(ctx, icon, x, y, 16, 16, (decors_active == ACTIVE) ? 1.0 : 0.7);
 			left_width = 18 * TOTAL_SCALE;
 			usable_width -= left_width;
@@ -358,7 +368,11 @@ void decor_init() {
 
 	/* TODO: Replace these environment variables with a more robust
 	 *       (and runtime-modifiable) configuration system. */
+#ifdef TOARU_HELENOS
+	always_left_align = 1;
+#else
 	always_left_align = !!getenv("WM_LEFT_ALIGN"); /* Opt-in config. */
+#endif
 	use_window_icons = !getenv("WM_NO_ICONS"); /* Opt-out config. */
 }
 
@@ -366,6 +380,7 @@ void decor_init() {
 #include <string.h>
 #include <toaru/helenos.h>
 #include <toaru/frame.h>
+#include <toaru/theme.h>
 
 #define FRAME_SIDE 4
 #define FRAME_TOP  26
@@ -387,7 +402,7 @@ const char * toaru_icon_for_title(const char * title) {
 	} icons[] = {
 		{ "Terminal", "utilities-terminal" },
 		{ "Navigator", "folder" },
-		{ "Text Editor", "file" },
+		{ "Text Editor", "code" },
 		{ "File Browser", "folder" },
 		{ "Calculator", "calculator" },
 		{ "Task Manager", "system-monitor" },
@@ -401,7 +416,8 @@ const char * toaru_icon_for_title(const char * title) {
 		{ "Font", "font" },
 		{ "Display Conf", "config" },
 		{ "Shutdown", "exit" },
-		{ "About", "star" },
+		{ "About ToaruOS", "star" },
+		{ "About", "logo" },
 	};
 	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); ++i) {
 		if (strstr(title, icons[i].title)) return icons[i].icon;
@@ -434,10 +450,13 @@ void toaru_frame_draw(struct toaru_frame * f) {
 	if (f->buttons[toaru_btn_menu].present) {
 		int x = f->buttons[toaru_btn_menu].x, y = f->buttons[toaru_btn_menu].y;
 		if (f->buttons[toaru_btn_menu].pressed) {
-			draw_rounded_rectangle(ctx, x - 10, y - 10, 20, 20, 4, rgb(100,100,100));
+			draw_rounded_rectangle(ctx, x - 10, y - 10, 20, 20, 4, THEME_OPAQUE(THEME_SELECT));
 		}
-		sprite_t * icon = icon_get_16(toaru_icon_for_title(f->title));
-		if (icon) draw_sprite_scaled_alpha(ctx, icon, x - 8, y - 8, 16, 16, f->active ? 1.0 : 0.7);
+		const char * name = toaru_icon_for_title(f->title);
+		if (!toaru_vec_icon(ctx, name, x - 8, y - 8, 16, THEME_OPAQUE(f->active ? THEME_ACCENT : THEME_TEXT_DIM))) {
+			sprite_t * icon = icon_get_16(name);
+			if (icon) draw_sprite_scaled_alpha(ctx, icon, x - 8, y - 8, 16, 16, f->active ? 1.0 : 0.7);
+		}
 	}
 
 	for (int i = 0; i < 3; ++i) {
@@ -450,9 +469,8 @@ void toaru_frame_draw(struct toaru_frame * f) {
 	if (avail > 12) {
 		tt_set_size(_tt_font, 12);
 		char * t = tt_ellipsify(f->title, 12, _tt_font, avail, &tw);
-		int x = (w - tw) / 2;
-		if (x + tw > f->text_x1) x = f->text_x1 - tw;
-		if (x < f->text_x0) x = f->text_x0;
+		int x = f->text_x0 + 6;
+		if (x + tw > f->text_x1) x = f->text_x0;
 		tt_draw_string(ctx, _tt_font, x, 19, t, color);
 		free(t);
 	}

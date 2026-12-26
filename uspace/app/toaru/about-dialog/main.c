@@ -21,6 +21,7 @@
 #include <toaru/text.h>
 #include <toaru/markup_text.h>
 #include <toaru/icon_cache.h>
+#include <toaru/theme.h>
 
 
 static yutani_t * yctx;
@@ -72,14 +73,14 @@ static void redraw(void) {
 	struct decor_bounds bounds;
 	decor_get_bounds(window, &bounds);
 
-	draw_fill(ctx, rgb(204,204,204));
+	draw_fill(ctx, THEME_OPAQUE(THEME_FACE));
 
 	int fill_height = desired_height();
 	int offset = center_y(fill_height);
 
 	draw_sprite(ctx, logo, bounds.left_width + center_x(logo->width), bounds.top_height + 10 + offset);
 
-	draw_string(offset, version_str, MARKUP_TEXT_STATE_BOLD, rgb(0,0,0));
+	draw_string(offset, version_str, MARKUP_TEXT_STATE_BOLD, THEME_OPAQUE(THEME_TEXT));
 
 	offset += 20;
 
@@ -87,10 +88,10 @@ static void redraw(void) {
 		if (**str == '-') {
 			offset += 10;
 		} else if (**str == '%') {
-			draw_string(offset, *str+1, 0, rgb(0,0,255));
+			draw_string(offset, *str+1, 0, THEME_OPAQUE(THEME_ACCENT));
 			offset += 20;
 		} else {
-			draw_string(offset, *str, 0, rgb(0,0,0));
+			draw_string(offset, *str, 0, THEME_OPAQUE(THEME_TEXT));
 			offset += 20;
 		}
 	}

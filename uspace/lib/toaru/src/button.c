@@ -13,6 +13,16 @@
 #include <toaru/text.h>
 #include <toaru/icon_cache.h>
 
+#ifdef TOARU_HELENOS
+#include <toaru/theme.h>
+#include <toaru/vector.h>
+#define BUTTON_TEXT THEME_OPAQUE(THEME_TEXT)
+#define BUTTON_TEXT_DISABLED THEME_OPAQUE(THEME_TEXT_OFF)
+#else
+#define BUTTON_TEXT rgb(0,0,0)
+#define BUTTON_TEXT_DISABLED rgb(120,120,120)
+#endif
+
 static struct TT_Font * _tt_font_thin = NULL;
 
 void ttk_button_draw(gfx_context_t * ctx, struct TTKButton * button) {
@@ -23,6 +33,15 @@ void ttk_button_draw(gfx_context_t * ctx, struct TTKButton * button) {
 	int hilight = button->hilight & 0xFF;
 	int disabled = button->hilight & 0x100;
 
+#ifdef TOARU_HELENOS
+	if (hilight < 3) {
+		toaru_vec_box(ctx, button->x + 0.5f, button->y + 0.5f, button->width - 1, button->height - 1, 5,
+			THEME_OPAQUE(hilight == 2 ? THEME_BUTTON_DOWN : hilight == 1 ? THEME_SELECT : THEME_BUTTON_TOP),
+			THEME_OPAQUE(hilight == 2 ? THEME_BUTTON_DOWN : hilight == 1 ? THEME_BUTTON_TOP : THEME_BUTTON_BOTTOM));
+		toaru_vec_outline(ctx, button->x + 0.5f, button->y + 0.5f, button->width - 1, button->height - 1, 5, 1,
+			THEME_OPAQUE(THEME_BUTTON_BORDER));
+	}
+#else
 	/* Dark edge */
 	if (hilight < 3) {
 		struct gradient_definition edge = {button->height, button->y, rgb(166,166,166), rgb(136,136,136)};
@@ -45,6 +64,8 @@ void ttk_button_draw(gfx_context_t * ctx, struct TTKButton * button) {
 		draw_rounded_rectangle_pattern(ctx, button->x + 1, button->y + 1, button->width - 2, button->height - 2, 3, gfx_vertical_gradient_pattern, &face);
 	}
 
+#endif
+
 	if (button->title[0] != '\033') {
 		if (!_tt_font_thin) {
 			_tt_font_thin = tt_font_from_shm("sans-serif");
@@ -54,7 +75,7 @@ void ttk_button_draw(gfx_context_t * ctx, struct TTKButton * button) {
 		int centered = (button->width - label_width) / 2;
 
 		int centered_y = (button->height - 16) / 2;
-		tt_draw_string(ctx, _tt_font_thin, button->x + centered + (hilight == 2), button->y + centered_y + (hilight == 2) + 13, button->title, disabled ? rgb(120,120,120) : rgb(0,0,0));
+		tt_draw_string(ctx, _tt_font_thin, button->x + centered + (hilight == 2), button->y + centered_y + (hilight == 2) + 13, button->title, disabled ? BUTTON_TEXT_DISABLED : BUTTON_TEXT);
 	} else {
 		sprite_t * icon = icon_get_16(button->title+1);
 		int centered = button->x + (button->width - icon->width) / 2 + (hilight == 2);

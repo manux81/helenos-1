@@ -27,7 +27,7 @@ struct toaru_frame {
 	const char * title;
 	int active;
 	int maximized;
-	/* Text is centered in the window if it fits between these positions */
+	/* Text is drawn between these positions */
 	int text_x0;
 	int text_x1;
 	struct {

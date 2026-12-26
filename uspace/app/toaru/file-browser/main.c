@@ -47,6 +47,7 @@ static char * toaru_dirname(char * path) {
 #include <toaru/list.h>
 #include <toaru/text.h>
 #include <toaru/button.h>
+#include <toaru/theme.h>
 
 #define APPLICATION_TITLE "File Browser"
 #define SCROLL_AMOUNT 120
@@ -221,10 +222,10 @@ static int print_human_readable_size(char * _out, uint64_t s) {
 	}
 }
 
-#define HILIGHT_BORDER_TOP rgb(54,128,205)
-#define HILIGHT_GRADIENT_TOP rgb(93,163,236)
-#define HILIGHT_GRADIENT_BOTTOM rgb(56,137,220)
-#define HILIGHT_BORDER_BOTTOM rgb(47,106,167)
+#define HILIGHT_BORDER_TOP THEME_OPAQUE(THEME_BORDER)
+#define HILIGHT_GRADIENT_TOP THEME_OPAQUE(THEME_SELECT)
+#define HILIGHT_GRADIENT_BOTTOM THEME_OPAQUE(THEME_SELECT)
+#define HILIGHT_BORDER_BOTTOM THEME_OPAQUE(THEME_BORDER)
 
 /**
  * Draw an icon view entry
@@ -254,12 +255,11 @@ static void draw_file(struct File * f, int offset) {
 			tt_set_size(tt_font_thin, 13);
 			/* If this file is selected, paint the icon blue... */
 			if (main_window->focused) {
-				draw_sprite_alpha_paint(contents, icon, center_x_icon + x, y + 2, 0.5, rgb(72,167,255));
-				draw_rounded_rectangle(contents, center_x_text + x - 3, y + 53, name_width + 7, 20, 3, rgb(72,167,255));
+				draw_rounded_rectangle(contents, center_x_text + x - 3, y + 53, name_width + 7, 20, 3, THEME_OPAQUE(THEME_SELECT));
 				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, rgb(255,255,255));
 			} else {
-				draw_rounded_rectangle(contents, center_x_text + x - 3, y + 53, name_width + 7, 20, 3, rgb(190,190,190));
-				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, rgb(20,20,20));
+				draw_rounded_rectangle(contents, center_x_text + x - 3, y + 53, name_width + 7, 20, 3, THEME_OPAQUE(THEME_LINE));
+				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, THEME_OPAQUE(THEME_TEXT));
 			}
 		} else {
 			if (is_desktop_background) {
@@ -267,8 +267,8 @@ static void draw_file(struct File * f, int offset) {
 				tt_draw_string_shadow(contents, tt_font_thin, name, 13, center_x_text + x, y + 54, rgba(0,0,0,0), rgb(0,0,0), 4);
 				tt_draw_string_shadow(contents, tt_font_thin, name, 13, center_x_text + x, y + 54, rgb(255,255,255), rgb(0,0,0), 4);
 			} else {
-				/* Otherwise, black text */
-				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, rgb(0,0,0));
+				/* Otherwise, the usual color */
+				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, THEME_OPAQUE(THEME_TEXT));
 			}
 		}
 
@@ -287,7 +287,7 @@ static void draw_file(struct File * f, int offset) {
 	} else if (view_mode == VIEW_MODE_TILES) {
 		sprite_t * icon = icon_get_48(f->icon);
 
-		uint32_t text_color = rgb(0,0,0);
+		uint32_t text_color = THEME_OPAQUE(THEME_TEXT);
 
 		/* If selected, draw background box */
 		if (f->selected) {
@@ -332,7 +332,7 @@ static void draw_file(struct File * f, int offset) {
 		free(type);
 	} else if (view_mode == VIEW_MODE_LIST) {
 		sprite_t * icon = icon_get_16(f->icon);
-		uint32_t text_color = rgb(0,0,0);
+		uint32_t text_color = THEME_OPAQUE(THEME_TEXT);
 
 		if (f->selected) {
 			struct gradient_definition edge = {FILE_HEIGHT - 4, y+2, HILIGHT_BORDER_TOP, HILIGHT_BORDER_BOTTOM};
@@ -342,8 +342,8 @@ static void draw_file(struct File * f, int offset) {
 
 			text_color = rgb(255,255,255);
 		} else if (offset == hilighted_offset) {
-			draw_rounded_rectangle(contents, x + 2, y + 2, FILE_WIDTH - 4, FILE_HEIGHT - 4, 4, rgb(180,180,180));
-			draw_rounded_rectangle(contents, x + 3, y + 3, FILE_WIDTH - 6, FILE_HEIGHT - 6, 3, rgb(255,255,255));
+			draw_rounded_rectangle(contents, x + 2, y + 2, FILE_WIDTH - 4, FILE_HEIGHT - 4, 4, THEME_OPAQUE(THEME_LINE));
+			draw_rounded_rectangle(contents, x + 3, y + 3, FILE_WIDTH - 6, FILE_HEIGHT - 6, 3, THEME_OPAQUE(THEME_RAISED));
 		}
 
 		if (icon->width != 16 || icon->height != 16) {
@@ -867,8 +867,8 @@ static void reinitialize_contents(void) {
 static void _draw_buttons(struct decor_bounds bounds) {
 
 	/* Draws the toolbar background as a gradient; XXX hardcoded theme details */
-	uint32_t gradient_top = rgb(59,59,59);
-	uint32_t gradient_bot = rgb(40,40,40);
+	uint32_t gradient_top = THEME_OPAQUE(THEME_TITLE);
+	uint32_t gradient_bot = THEME_OPAQUE(THEME_FACE);
 	for (int i = 0; i < 36; ++i) {
 		uint32_t c = interp_colors(gradient_top, gradient_bot, i * 255 / 36);
 		draw_rectangle(ctx, bounds.left_width, bounds.top_height + menu_bar_height + i,
@@ -937,8 +937,8 @@ static void _recalculate_nav_bar_cursor(void) {
 static void _draw_nav_bar(struct decor_bounds bounds) {
 
 	/* Draw toolbar background */
-	uint32_t gradient_top = rgb(59,59,59);
-	uint32_t gradient_bot = rgb(40,40,40);
+	uint32_t gradient_top = THEME_OPAQUE(THEME_TITLE);
+	uint32_t gradient_bot = THEME_OPAQUE(THEME_FACE);
 	int x = BUTTON_SPACE * BUTTON_COUNT;
 
 	for (int i = 0; i < 36; ++i) {
@@ -949,19 +949,19 @@ static void _draw_nav_bar(struct decor_bounds bounds) {
 
 	/* Draw input box */
 	if (nav_bar_focused && main_window->focused) {
-		struct gradient_definition edge = {28, bounds.top_height + menu_bar_height + 3, rgb(0,120,220), rgb(0,120,220)};
+		struct gradient_definition edge = {28, bounds.top_height + menu_bar_height + 3, THEME_OPAQUE(THEME_ACCENT), THEME_OPAQUE(THEME_ACCENT)};
 		draw_rounded_rectangle_pattern(ctx, bounds.left_width + 2 + x + 1, bounds.top_height + menu_bar_height + 4, main_window->width - bounds.width - x - 6, 26, 4, gfx_vertical_gradient_pattern, &edge);
-		draw_rounded_rectangle(ctx, bounds.left_width + 2 + x + 3, bounds.top_height + menu_bar_height + 6, main_window->width - bounds.width - x - 10, 22, 2, rgb(250,250,250));
+		draw_rounded_rectangle(ctx, bounds.left_width + 2 + x + 3, bounds.top_height + menu_bar_height + 6, main_window->width - bounds.width - x - 10, 22, 2, THEME_OPAQUE(THEME_PAPER));
 	} else {
-		struct gradient_definition edge = {28, bounds.top_height + menu_bar_height + 3, rgb(90,90,90), rgb(110,110,110)};
+		struct gradient_definition edge = {28, bounds.top_height + menu_bar_height + 3, THEME_OPAQUE(THEME_BUTTON_BORDER), THEME_OPAQUE(THEME_BUTTON_BORDER)};
 		draw_rounded_rectangle_pattern(ctx, bounds.left_width + 2 + x + 1, bounds.top_height + menu_bar_height + 4, main_window->width - bounds.width - x - 6, 26, 4, gfx_vertical_gradient_pattern, &edge);
-		draw_rounded_rectangle(ctx, bounds.left_width + 2 + x + 2, bounds.top_height + menu_bar_height + 5, main_window->width - bounds.width - x - 8, 24, 3, rgb(250,250,250));
+		draw_rounded_rectangle(ctx, bounds.left_width + 2 + x + 2, bounds.top_height + menu_bar_height + 5, main_window->width - bounds.width - x - 8, 24, 3, THEME_OPAQUE(THEME_PAPER));
 	}
 
 	/* Draw the nav bar text, ellipsified if needed */
 	int max_width = main_window->width - bounds.width - x - 12;
 	char * name = tt_ellipsify(nav_bar, 13, tt_font_thin, max_width, NULL);
-	tt_draw_string(ctx, tt_font_thin, bounds.left_width + 2 + x + 5, bounds.top_height + menu_bar_height + 8 + 13, name, rgb(0,0,0));
+	tt_draw_string(ctx, tt_font_thin, bounds.left_width + 2 + x + 5, bounds.top_height + menu_bar_height + 8 + 13, name, THEME_OPAQUE(THEME_TEXT));
 	free(name);
 
 	if (nav_bar_focused && main_window->focused && !nav_bar_blink) {
@@ -971,7 +971,7 @@ static void _draw_nav_bar(struct decor_bounds bounds) {
 				bounds.left_width + 2 + x + 5 + nav_bar_cursor_x,
 				bounds.top_height + menu_bar_height + 8,
 				bounds.top_height + menu_bar_height + 8 + 15,
-				rgb(0,0,0));
+				THEME_OPAQUE(THEME_TEXT));
 	}
 }
 
@@ -982,10 +982,10 @@ static void _draw_nav_bar(struct decor_bounds bounds) {
 static void _draw_status(struct decor_bounds bounds) {
 
 	/* Background gradient */
-	uint32_t gradient_top = rgb(80,80,80);
-	uint32_t gradient_bot = rgb(59,59,59);
+	uint32_t gradient_top = THEME_OPAQUE(THEME_TITLE);
+	uint32_t gradient_bot = THEME_OPAQUE(THEME_FACE);
 	draw_rectangle(ctx, bounds.left_width, ctx->height - bounds.bottom_height - STATUS_HEIGHT,
-			ctx->width - bounds.width, 1, rgb(110,110,110) );
+			ctx->width - bounds.width, 1, THEME_OPAQUE(THEME_LINE) );
 	for (int i = 1; i < STATUS_HEIGHT; ++i) {
 		uint32_t c = interp_colors(gradient_top, gradient_bot, i * 255 / STATUS_HEIGHT);
 		draw_rectangle(ctx, bounds.left_width, ctx->height - bounds.bottom_height - STATUS_HEIGHT + i,
@@ -1177,8 +1177,8 @@ static void nav_bar_cursor_right(int modifiers) {
  */
 static void redraw_window(void) {
 	if (!is_desktop_background) {
-		/* Clear to white and draw decorations */
-		draw_fill(ctx, rgb(255,255,255));
+		/* Clear and draw decorations */
+		draw_fill(ctx, THEME_OPAQUE(THEME_PAPER));
 		render_decorations(main_window, ctx, title);
 	} else {
 		/* Draw wallpaper in desktop mode */
