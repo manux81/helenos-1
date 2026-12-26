@@ -119,6 +119,7 @@ apps = [
 	'usbinfo',
 	'vgfxdemo',
 	'viewer',
+	'wndbench',
 	'verify',
 	'vol',
 	'vuhid',
