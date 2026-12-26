@@ -494,6 +494,54 @@ const char *https_error(https_t *https)
 	return https->error[0] != '\0' ? https->error : "Unknown error";
 }
 
+/** Connection to be closed */
+typedef struct {
+	tcp_t *tcp;
+	tcp_conn_t *conn;
+} closing_t;
+
+static errno_t close_fibril(void *arg)
+{
+	closing_t *closing = arg;
+
+	if (closing->conn != NULL)
+		tcp_conn_destroy(closing->conn);
+	tcp_destroy(closing->tcp);
+	free(closing);
+	return EOK;
+}
+
+/** Close a TCP connection without waiting for it.
+ *
+ * The TCP service answers only after the other side has closed the
+ * connection too, which can take many seconds.
+ */
+static void net_close(tcp_t *tcp, tcp_conn_t *conn)
+{
+	closing_t *closing;
+	fid_t fid = 0;
+
+	if (tcp == NULL)
+		return;
+
+	closing = calloc(1, sizeof(closing_t));
+	if (closing != NULL) {
+		closing->tcp = tcp;
+		closing->conn = conn;
+		fid = fibril_create(close_fibril, closing);
+	}
+
+	if (fid != 0) {
+		fibril_add_ready(fid);
+		return;
+	}
+
+	free(closing);
+	if (conn != NULL)
+		tcp_conn_destroy(conn);
+	tcp_destroy(tcp);
+}
+
 /** Close the connection.
  *
  * @param https Connection or @c NULL
@@ -506,10 +554,8 @@ void https_close(https_t *https)
 	if (https->conn != NULL) {
 		if (https->net_rc == EOK && https->conn->connected)
 			(void) mbedtls_ssl_close_notify(&https->ssl);
-		tcp_conn_destroy(https->conn);
 	}
-	if (https->tcp != NULL)
-		tcp_destroy(https->tcp);
+	net_close(https->tcp, https->conn);
 
 	mbedtls_ssl_free(&https->ssl);
 	mbedtls_ssl_config_free(&https->config);
