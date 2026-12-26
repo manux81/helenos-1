@@ -51,6 +51,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
+#include <toaru/theme.h>
 #include <str_error.h>
 #include <task.h>
 #include <time.h>
@@ -199,19 +200,19 @@ typedef enum {
 } color_id_t;
 
 static const uint32_t color_rgb[clr_count] = {
-	[clr_face] = 0xe5e5ea,
-	[clr_text] = 0x16181c,
-	[clr_dim] = 0x4b4f58,
-	[clr_paper] = 0xffffff,
-	[clr_stripe] = 0xf2f5f9,
-	[clr_sel] = 0x2270e8,
-	[clr_sel_text] = 0xffffff,
-	[clr_header] = 0xececf0,
-	[clr_line] = 0xa6a9b1,
-	[clr_graph_bg] = 0x20242c,
-	[clr_graph_grid] = 0x343a46,
-	[clr_graph_text] = 0x98a2b3,
-	[clr_tab] = 0xf6f6f8,
+	[clr_face] = THEME_FACE,
+	[clr_text] = THEME_TEXT,
+	[clr_dim] = THEME_TEXT_DIM,
+	[clr_paper] = THEME_PAPER,
+	[clr_stripe] = THEME_STRIPE,
+	[clr_sel] = THEME_SELECT,
+	[clr_sel_text] = THEME_SELECT_TEXT,
+	[clr_header] = THEME_RAISED,
+	[clr_line] = THEME_LINE,
+	[clr_graph_bg] = THEME_PAPER,
+	[clr_graph_grid] = 0x1c2a3c,
+	[clr_graph_text] = THEME_TEXT_DIM,
+	[clr_tab] = THEME_RAISED,
 	[clr_user] = 0x62d26f,
 	[clr_user_fill] = 0x2c5a38,
 	[clr_system] = 0xf07f5a,

@@ -56,6 +56,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
+#include <toaru/theme.h>
 #include <str_error.h>
 #include <toaru/frame.h>
 #include <ui/control.h>
@@ -125,17 +126,17 @@ typedef enum {
 } color_id_t;
 
 static const uint32_t color_rgb[clr_count] = {
-	[clr_face] = 0xe5e5ea,
-	[clr_text] = 0x16181c,
-	[clr_dim] = 0x4b4f58,
-	[clr_side] = 0xf5f6f8,
-	[clr_sel] = 0x2270e8,
-	[clr_sel_text] = 0xffffff,
-	[clr_line] = 0xa6a9b1,
-	[clr_box] = 0xf2f2f5,
-	[clr_free] = 0xffffff,
-	[clr_used] = 0x1c70f2,
-	[clr_part1] = 0x1c70f2,
+	[clr_face] = THEME_FACE,
+	[clr_text] = THEME_TEXT,
+	[clr_dim] = THEME_TEXT_DIM,
+	[clr_side] = THEME_PAPER,
+	[clr_sel] = THEME_SELECT,
+	[clr_sel_text] = THEME_SELECT_TEXT,
+	[clr_line] = THEME_LINE,
+	[clr_box] = THEME_RAISED,
+	[clr_free] = THEME_PAPER,
+	[clr_used] = 0x3f86f0,
+	[clr_part1] = 0x3f86f0,
 	[clr_part2] = 0x2fb344,
 	[clr_part3] = 0xf08a24
 };

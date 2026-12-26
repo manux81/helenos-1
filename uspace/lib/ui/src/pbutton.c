@@ -44,6 +44,7 @@
 #include <io/pos_event.h>
 #include <stdlib.h>
 #include <str.h>
+#include <toaru/theme.h>
 #include <ui/control.h>
 #include <ui/paint.h>
 #include <ui/pbutton.h>
@@ -367,11 +368,13 @@ static errno_t ui_pbutton_paint_gfx(ui_pbutton_t *pbutton)
 	if (pbutton->res->themed) {
 		const ui_round_box_t box = {
 			.radius = 4,
-			.background = 0xe5e5ea,
-			.top = depressed ? 0xc9ccd3 : pbutton->light ?
-			    0xffffff : 0xfafafc,
-			.bottom = depressed ? 0xd8dae0 : 0xe9e9ee,
-			.border = pbutton->isdefault ? 0x1b62d6 : 0x666b75
+			.background = THEME_FACE,
+			.top = depressed ? THEME_BUTTON_DOWN :
+			    pbutton->light ? THEME_SELECT : THEME_BUTTON_TOP,
+			.bottom = depressed ? THEME_BUTTON_DOWN :
+			    THEME_BUTTON_BOTTOM,
+			.border = pbutton->isdefault ? THEME_ACCENT :
+			    THEME_BUTTON_BORDER
 		};
 
 		rc = ui_paint_round_box(pbutton->res->gc, &pbutton->rect,

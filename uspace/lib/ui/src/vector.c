@@ -37,6 +37,7 @@
 #include <gfx/coord.h>
 #include <stdlib.h>
 #include <ui/vector.h>
+#include <toaru/theme.h>
 #include <vgfx/canvas.h>
 #include <vgfx/context.h>
 #include <vgfx/fix.h>
@@ -180,7 +181,7 @@ errno_t ui_paint_thin_sbar(gfx_context_t *gc, gfx_rect_t *rect,
 	rc = vgfx_path_rect(path, 0, 0, VGFX_FIX(dims.x), VGFX_FIX(dims.y));
 	if (rc != EOK)
 		goto finish;
-	vgfx_set_fill_color(ctx, 0xfff4f4f7);
+	vgfx_set_fill_color(ctx, THEME_OPAQUE(THEME_PAPER));
 	rc = vgfx_fill(ctx, path, vgfx_fill_nonzero);
 	if (rc != EOK)
 		goto finish;
@@ -206,7 +207,9 @@ errno_t ui_paint_thin_sbar(gfx_context_t *gc, gfx_rect_t *rect,
 		    VGFX_FIX(dims.x < dims.y ? dims.x : dims.y) / 2);
 		if (rc != EOK)
 			goto finish;
-		vgfx_set_fill_color(ctx, held ? 0xff7a808b : 0xffb0b4bd);
+		vgfx_set_fill_color(ctx, held ?
+		    THEME_OPAQUE(THEME_THUMB_HELD) :
+		    THEME_OPAQUE(THEME_THUMB));
 		rc = vgfx_fill(ctx, path, vgfx_fill_nonzero);
 		if (rc != EOK)
 			goto finish;

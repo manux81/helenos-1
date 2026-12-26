@@ -499,7 +499,7 @@ static errno_t shutdown_dlg(const char *display_spec)
 			goto error;
 		}
 	} else {
-		rc = gfx_color_new_rgb_i16(0x8000, 0xc800, 0xffff, &sddlg.bg_color);
+		rc = gfx_color_new_rgb_i16(0x0b0b, 0x1313, 0x1e1e, &sddlg.bg_color);
 		if (rc != EOK) {
 			printf("Error allocating color.\n");
 			goto error;

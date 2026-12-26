@@ -55,6 +55,7 @@
 #include <str_error.h>
 #include <str.h>
 #include <task.h>
+#include <toaru/theme.h>
 #include <ui/resource.h>
 #include <ui/ui.h>
 #include <ui/wdecor.h>
@@ -86,24 +87,25 @@ static LIST_INITIALIZE(terms);
 
 #define COLOR_BRIGHT 8
 
+/* Colors which can be read on the dark background of the desktop */
 static const pixel_t _basic_colors[16] = {
-	[COLOR_BLACK]       = PIXEL(255, 0, 0, 0),
-	[COLOR_RED]         = PIXEL(255, 170, 0, 0),
-	[COLOR_GREEN]       = PIXEL(255, 0, 170, 0),
-	[COLOR_YELLOW]      = PIXEL(255, 170, 85, 0),
-	[COLOR_BLUE]        = PIXEL(255, 0, 0, 170),
-	[COLOR_MAGENTA]     = PIXEL(255, 170, 0, 170),
-	[COLOR_CYAN]        = PIXEL(255, 0, 170, 170),
-	[COLOR_WHITE]       = PIXEL(255, 170, 170, 170),
+	[COLOR_BLACK]       = 0xff000000 | THEME_PAPER,
+	[COLOR_RED]         = 0xffd4505a,
+	[COLOR_GREEN]       = 0xff4fb868,
+	[COLOR_YELLOW]      = 0xffc9964a,
+	[COLOR_BLUE]        = 0xff2f62b4,
+	[COLOR_MAGENTA]     = 0xffa070d8,
+	[COLOR_CYAN]        = 0xff48aebf,
+	[COLOR_WHITE]       = 0xffb8c3d2,
 
-	[COLOR_BLACK   | COLOR_BRIGHT] = PIXEL(255, 85, 85, 85),
-	[COLOR_RED     | COLOR_BRIGHT] = PIXEL(255, 255, 85, 85),
-	[COLOR_GREEN   | COLOR_BRIGHT] = PIXEL(255, 85, 255, 85),
-	[COLOR_YELLOW  | COLOR_BRIGHT] = PIXEL(255, 255, 255, 85),
-	[COLOR_BLUE    | COLOR_BRIGHT] = PIXEL(255, 85, 85, 255),
-	[COLOR_MAGENTA | COLOR_BRIGHT] = PIXEL(255, 255, 85, 255),
-	[COLOR_CYAN    | COLOR_BRIGHT] = PIXEL(255, 85, 255, 255),
-	[COLOR_WHITE   | COLOR_BRIGHT] = PIXEL(255, 255, 255, 255),
+	[COLOR_BLACK   | COLOR_BRIGHT] = 0xff66768e,
+	[COLOR_RED     | COLOR_BRIGHT] = 0xffff7b7b,
+	[COLOR_GREEN   | COLOR_BRIGHT] = 0xff6fe08a,
+	[COLOR_YELLOW  | COLOR_BRIGHT] = 0xfff5cc7a,
+	[COLOR_BLUE    | COLOR_BRIGHT] = 0xff72aefc,
+	[COLOR_MAGENTA | COLOR_BRIGHT] = 0xffcf9cff,
+	[COLOR_CYAN    | COLOR_BRIGHT] = 0xff7be0ee,
+	[COLOR_WHITE   | COLOR_BRIGHT] = 0xfff2f6fc,
 };
 
 static errno_t term_open(con_srvs_t *, con_srv_t *);
@@ -198,6 +200,27 @@ static termui_color_t termui_color_from_pixel(pixel_t pixel)
 	return termui_color_from_rgb(RED(pixel), GREEN(pixel), BLUE(pixel));
 }
 
+/** Get colors for a pair of console colors.
+ *
+ * Full screen applications have bars with dark text on light background.
+ * Light bars do not fit the rest of the desktop, so swap their shades.
+ */
+static void term_index_colors(unsigned bgcolor, unsigned fgcolor, pixel_t *bg,
+    pixel_t *fg)
+{
+	*bg = _basic_colors[bgcolor];
+	*fg = _basic_colors[fgcolor];
+
+	if (bgcolor != COLOR_WHITE)
+		return;
+
+	*bg = 0xff000000 | THEME_BUTTON_TOP;
+	if (fgcolor == COLOR_BLACK)
+		*fg = 0xff000000 | THEME_TEXT;
+	else if (fgcolor == COLOR_RED)
+		*fg = 0xff000000 | THEME_ACCENT;
+}
+
 static termui_cell_t charfield_to_termui_cell(terminal_t *term, const charfield_t *cf)
 {
 	termui_cell_t cell = { };
@@ -232,8 +255,10 @@ static termui_cell_t charfield_to_termui_cell(terminal_t *term, const charfield_
 		char_attr_index_t index = cf->attrs.val.index;
 
 		int bright = (index.attr & CATTR_BRIGHT) ? COLOR_BRIGHT : 0;
-		pixel_t bgcolor = _basic_colors[index.bgcolor];
-		pixel_t fgcolor = _basic_colors[index.fgcolor | bright];
+		pixel_t bgcolor;
+		pixel_t fgcolor;
+		term_index_colors(index.bgcolor, index.fgcolor | bright,
+		    &bgcolor, &fgcolor);
 		cell.bgcolor = termui_color_from_pixel(bgcolor);
 		cell.fgcolor = termui_color_from_pixel(fgcolor);
 
@@ -629,9 +654,13 @@ static void term_set_color(con_srv_t *srv, console_color_t bgcolor,
 
 	int bright = (attr & CATTR_BRIGHT) ? COLOR_BRIGHT : 0;
 
+	pixel_t bg;
+	pixel_t fg;
+	term_index_colors(bgcolor, fgcolor | bright, &bg, &fg);
+
 	termui_cell_t cellstyle = { };
-	cellstyle.bgcolor = termui_color_from_pixel(_basic_colors[bgcolor]);
-	cellstyle.fgcolor = termui_color_from_pixel(_basic_colors[fgcolor | bright]);
+	cellstyle.bgcolor = termui_color_from_pixel(bg);
+	cellstyle.fgcolor = termui_color_from_pixel(fg);
 
 	if (attr & CATTR_BLINK)
 		cellstyle.blink = 1;
@@ -1169,13 +1198,13 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	prodcons_initialize(&term->input_pc);
 	term->char_remains_len = 0;
 
-	term->default_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_WHITE | COLOR_BRIGHT]);
-	term->default_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_BLACK]);
+	term->default_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_BLACK]);
+	term->default_fgcolor = termui_color_from_pixel(0xff000000 | THEME_TEXT);
 
-	term->emphasis_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_WHITE | COLOR_BRIGHT]);
-	term->emphasis_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_RED | COLOR_BRIGHT]);
+	term->emphasis_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_BLACK]);
+	term->emphasis_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_YELLOW | COLOR_BRIGHT]);
 
-	term->selection_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_RED | COLOR_BRIGHT]);
+	term->selection_bgcolor = termui_color_from_pixel(0xff000000 | THEME_SELECT);
 	term->selection_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_WHITE | COLOR_BRIGHT]);
 
 	/*

@@ -40,6 +40,7 @@
 #include <gfx/render.h>
 #include <gfx/typeface.h>
 #include <stdlib.h>
+#include <toaru/theme.h>
 #include <str.h>
 #include <ui/resource.h>
 #include <toaru/frame.h>
@@ -51,6 +52,18 @@ enum {
 	/** Size of the TrueType font. Capitals are as tall as in Helena. */
 	ui_smooth_font_size = 12
 };
+
+/** Create color from a color of the theme.
+ *
+ * @param rgb Color (0xRRGGBB)
+ * @param rcolor Place to store pointer to new color
+ * @return EOK on success or an error code
+ */
+static errno_t theme_color(uint32_t rgb, gfx_color_t **rcolor)
+{
+	return gfx_color_new_rgb_i16(((rgb >> 16) & 0xff) * 0x101,
+	    ((rgb >> 8) & 0xff) * 0x101, (rgb & 0xff) * 0x101, rcolor);
+}
 
 /** Create new UI resource in graphics mode.
  *
@@ -113,125 +126,115 @@ static errno_t ui_resource_create_gfx(gfx_context_t *gc,
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0, 0, 0, &btn_frame_color);
+	rc = theme_color(THEME_BUTTON_BORDER, &btn_frame_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xe5e5, 0xe5e5, 0xeaea, &btn_face_color);
+	rc = theme_color(THEME_BUTTON_BOTTOM, &btn_face_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xe8e8, 0xe8e8, 0xe8e8, &btn_face_lit_color);
+	rc = theme_color(THEME_BUTTON_TOP, &btn_face_lit_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0, 0, 0, &btn_text_color);
+	rc = theme_color(THEME_TEXT, &btn_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff,
-	    &btn_highlight_color);
+	rc = theme_color(THEME_BUTTON_BORDER, &btn_highlight_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x8888, 0x8888, 0x8888, &btn_shadow_color);
+	rc = theme_color(THEME_LINE, &btn_shadow_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xe5e5, 0xe5e5, 0xeaea, &wnd_face_color);
+	rc = theme_color(THEME_FACE, &wnd_face_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0, 0, 0, &wnd_text_color);
+	rc = theme_color(THEME_TEXT, &wnd_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x9696, 0x9696, 0x9696, &wnd_dis_text_color);
+	rc = theme_color(THEME_TEXT_OFF, &wnd_dis_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0, 0, 0, &wnd_text_hgl_color);
+	rc = theme_color(THEME_ACCENT, &wnd_text_hgl_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff, &wnd_sel_text_color);
+	rc = theme_color(THEME_SELECT_TEXT, &wnd_sel_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff,
-	    &wnd_sel_text_hgl_color);
+	rc = theme_color(THEME_ACCENT, &wnd_sel_text_hgl_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x3838, 0x8989, 0xdcdc,
-	    &wnd_sel_text_bg_color);
+	rc = theme_color(THEME_SELECT, &wnd_sel_text_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x8888, 0x8888, 0x8888, &wnd_frame_hi_color);
+	rc = theme_color(THEME_BORDER, &wnd_frame_hi_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x4444, 0x4444, 0x4444, &wnd_frame_sh_color);
+	rc = theme_color(THEME_BORDER, &wnd_frame_sh_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff,
-	    &wnd_highlight_color);
+	rc = theme_color(THEME_LINE, &wnd_highlight_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x8888, 0x8888, 0x8888, &wnd_shadow_color);
+	rc = theme_color(THEME_LINE, &wnd_shadow_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x3c3c, 0x3c3c, 0x3c3c, &tbar_act_bg_color);
+	rc = theme_color(THEME_TITLE, &tbar_act_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xe2e2, 0xe2e2, 0xe2e2,
-	    &tbar_act_text_color);
+	rc = theme_color(THEME_TEXT, &tbar_act_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x5050, 0x5050, 0x5050,
-	    &tbar_inact_bg_color);
+	rc = theme_color(THEME_TITLE_DIM, &tbar_inact_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xa8a8, 0xa8a8, 0xa8a8,
-	    &tbar_inact_text_color);
+	rc = theme_color(THEME_TEXT_DIM, &tbar_inact_text_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0, 0, 0, &entry_fg_color);
+	rc = theme_color(THEME_TEXT, &entry_fg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff, &entry_bg_color);
+	rc = theme_color(THEME_PAPER, &entry_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xc8c8, 0xc8c8, 0xc8c8, &entry_act_bg_color);
+	rc = theme_color(THEME_BUTTON_TOP, &entry_act_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xffff, 0xffff, 0xffff,
-	    &entry_sel_text_fg_color);
+	rc = theme_color(THEME_SELECT_TEXT, &entry_sel_text_fg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0, 0, 0xffff, &entry_sel_text_bg_color);
+	rc = theme_color(THEME_SELECT, &entry_sel_text_bg_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0xe4e4, 0xe4e4, 0xe4e4,
-	    &sbar_trough_color);
+	rc = theme_color(THEME_PAPER, &sbar_trough_color);
 	if (rc != EOK)
 		goto error;
 
-	rc = gfx_color_new_rgb_i16(0x5858, 0x5858, 0x5858,
-	    &sbar_act_trough_color);
+	rc = theme_color(THEME_BUTTON_TOP, &sbar_act_trough_color);
 	if (rc != EOK)
 		goto error;
 
