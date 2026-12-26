@@ -1166,6 +1166,10 @@ static void dwnd_kbd_event(void *arg, kbd_event_t *kbd_event)
 	ui_window_t *window = (ui_window_t *) arg;
 	ui_t *ui = window->ui;
 
+	/* Make sure we don't process events until fully initialized */
+	if (window->wdecor == NULL)
+		return;
+
 	fibril_mutex_lock(&ui->lock);
 	ui_window_send_kbd(window, kbd_event);
 	fibril_mutex_unlock(&ui->lock);
