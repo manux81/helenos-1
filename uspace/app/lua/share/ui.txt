@@ -1,0 +1,106 @@
+WINDOWS FOR PROGRAMS IN LUA
+===========================
+
+Lua 5.4 is in /app/lua. Run a program by
+
+    lua program.lua
+
+or open it in the Lua Editor (menu Development) and press Run. Option -g shows
+errors in a window. Examples are in /usr/share/lua/examples.
+
+    local ui = require "ui"
+    local win = ui.window { title = "Hello", width = 300, height = 140 }
+    local label = win:label { x = 20, y = 20, text = "Hello!" }
+    win:button { x = 20, y = 70, text = "Change",
+        on_click = function() label.text = "Changed" end }
+    ui.run()
+
+Set fields of windows and controls directly (label.text = "x"). The window is
+drawn again after each call of a function of the program, nothing else is needed.
+
+
+FUNCTIONS
+
+ui.window { title, width, height, resizable, icon, color }  open a window
+ui.run()                      process events until all windows are closed
+ui.quit()                     end ui.run()
+ui.timer(seconds, func)       call func repeatedly, returns t, t:stop() ends it
+ui.after(seconds, func)       call func once
+ui.message(title, text)       show a message and wait
+ui.ask(title, text)           question, returns true or false
+ui.prompt(title, text, value) ask for a text, returns nil if it was cancelled
+ui.image(path)                load PNG, JPEG or BMP, or return nil and a message
+ui.clipboard(text)            put a text to the clipboard, without text get it
+ui.text_width(text, size, font)
+ui.run_program(command)       start a program, for example "/app/calculator"
+ui.time()                     seconds since the start of the system
+ui.colors                     face paper raised text dim off accent select line
+                              border button good bad
+
+
+POSITIONS
+
+All controls have x, y, w, h in pixels. Negative x and y are measured from the
+right and bottom side of the window. Size which is zero or negative ends that
+far from the side, so { x = 10, y = 10, w = -10, h = -50 } follows the size of
+the window. Field hidden = true hides a control, control:remove() removes it.
+
+
+CONTROLS
+
+win:label { text, size, color, align = "left" | "center" | "right", font }
+win:button { text, icon, primary, disabled, size, color, text_color, on_click }
+    The primary button is pressed also by Enter.
+win:check { text, checked, on_change(self, checked) }
+win:slider { min, max, value, step, on_change(self, value) }
+win:progress { value (0 to 1), color }
+win:field { text, hint, password, on_change(self, text), on_enter(self, text) }
+win:list { items, selected, on_select(self, index, item), on_open }
+    Items are texts or tables { text, icon }.
+win:editor { text, readonly, numbers, size, font = "sans" | "mono", on_change }
+    editor:get_text(), editor:set_text(text), editor.modified
+win:canvas { on_draw(g, w, h), on_mouse(event), on_key(event) }
+
+Functions of a window: win:close(), win:size(), win:set_title(text).
+It can also have win.on_key(event), win.on_mouse(event),
+win.on_draw(g, w, h), win.on_resize(win) and win.on_close(win), which returns
+false to keep it open.
+
+
+EVENTS
+
+Mouse: event.kind is "down", "up", "click", "move", "drag" or "leave", position
+is event.x and event.y, buttons event.left, event.right, event.middle, the wheel
+event.scroll is -1 or 1.
+Key: event.key is "a", "enter", "escape", "space", "left", "f5" and so on,
+event.text is the written character or nil. Both have event.ctrl, event.shift
+and event.alt.
+
+
+DRAWING
+
+Colors are 0xRRGGBB, "#rrggbb" or "#rrggbbaa" with transparency. Lines and
+curves are smooth and positions of them can be fractions.
+
+g:rect(x, y, w, h, color)
+g:box(x, y, w, h, radius, color, bottom_color)
+g:frame(x, y, w, h, radius, color, line_width)
+g:line(x1, y1, x2, y2, color, width)
+g:lines({ x1, y1, x2, y2, ... }, color, width)
+g:polygon({ x1, y1, x2, y2, ... }, color)
+g:circle(x, y, radius, color)            filled
+g:circle(x, y, radius, color, width)     only its outline
+g:text(x, y, text, color, size, font, width)
+g:icon(name, x, y, size, color)
+g:image(image, x, y, w, h)
+g:part(x, y, w, h)                       canvas for a part, clips drawing
+
+Icons: folder file code calculator image clock star config home help lock check
+close new open save refresh back forward up down send stop bookmark
+
+
+HELENOS
+
+Files are used as usual (io.open). Disks are in /vol, for example /vol/DATA.
+Directory /tmp is in memory. There is no io.popen and no shell, os.execute runs
+one program and waits for it.

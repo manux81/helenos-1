@@ -645,6 +645,10 @@ static void load_directory(const char * path, int modifies_history) {
 					} else if (has_extension(f, ".h")) {
 						sprintf(f->icon, "h");
 						sprintf(f->filetype, "C Header");
+					} else if (has_extension(f, ".lua")) {
+						sprintf(f->icon, "code");
+						sprintf(f->launcher, "/app/lua -g /usr/share/lua/editor.lua");
+						sprintf(f->filetype, "Lua Program");
 					} else if (has_extension(f, ".bmp")) {
 						sprintf(f->icon, "image");
 						sprintf(f->launcher, "/app/toaru/imgviewer");

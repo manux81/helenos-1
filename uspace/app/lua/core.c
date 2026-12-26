@@ -1,0 +1,1129 @@
+/*
+ * Copyright (c) 2026 Manuele Conti
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * - Redistributions of source code must retain the above copyright
+ *   notice, this list of conditions and the following disclaimer.
+ * - Redistributions in binary form must reproduce the above copyright
+ *   notice, this list of conditions and the following disclaimer in the
+ *   documentation and/or other materials provided with the distribution.
+ * - The name of the author may not be used to endorse or promote products
+ *   derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+/** @addtogroup lua
+ * @{
+ */
+/**
+ * @file Windows and drawing for Lua
+ *
+ * This is only what cannot be done in Lua: windows, their events and drawing.
+ * Controls are in ui.lua. Window is an object, its method draw() gives a
+ * canvas which can be used until the window is shown by its method show().
+ */
+
+#include <clipboard.h>
+#include <errno.h>
+#include <fibril.h>
+#include <lauxlib.h>
+#include <lua.h>
+#include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <toaru/decorations.h>
+#include <toaru/frame.h>
+#include <toaru/graphics.h>
+#include <toaru/helenos.h>
+#include <toaru/label.h>
+#include <toaru/theme.h>
+#include <toaru/vector.h>
+#include <toaru/yutani.h>
+#include <vgfx/bitmap.h>
+#include <vgfx/context.h>
+#include <vgfx/fix.h>
+#include <vgfx/path.h>
+#include <vgfx/stroke.h>
+#include "core.h"
+
+#define WINDOW "helenos.window"
+#define CANVAS "helenos.canvas"
+#define IMAGE  "helenos.image"
+
+enum {
+	/** Greater positions are not visible and could overflow */
+	max_position = 16000,
+	max_image = 4096
+};
+
+/** Window */
+typedef struct {
+	/** NULL if it was closed */
+	yutani_window_t *window;
+	gfx_context_t *ctx;
+	char title[128];
+	int min_w;
+	int min_h;
+	bool resizable;
+	/** Size must be confirmed after drawing */
+	bool resized;
+	/** Canvases are valid only until this changes */
+	unsigned version;
+} window_t;
+
+/** Part of a window to which it is possible to draw */
+typedef struct {
+	window_t *window;
+	unsigned version;
+	/** Visible part */
+	gfx_context_t *ctx;
+	/** Position of the visible part, not positive */
+	int x;
+	int y;
+	/** Whole size */
+	int w;
+	int h;
+} canvas_t;
+
+/** Picture from a file */
+typedef struct {
+	/** Pixels are NULL if it was not loaded */
+	sprite_t sprite;
+} image_t;
+
+static yutani_t *yctx;
+
+/** Registry key of the table with windows by their numbers */
+static const char windows_key = 'w';
+
+static int fail_memory(lua_State *L)
+{
+	return luaL_error(L, "not enough memory");
+}
+
+/** Get a coordinate. */
+static double get_pos(lua_State *L, int arg)
+{
+	double value = luaL_checknumber(L, arg);
+
+	/* False for NaN too */
+	if (!(value > -max_position))
+		return -max_position;
+	return value < max_position ? value : max_position;
+}
+
+static int get_int(lua_State *L, int arg)
+{
+	return floor(get_pos(L, arg));
+}
+
+static double get_opt(lua_State *L, int arg, double def)
+{
+	return lua_isnoneornil(L, arg) ? def : get_pos(L, arg);
+}
+
+/** Get a color, number 0xRRGGBB or text "#rrggbb" or "#rrggbbaa". */
+static uint32_t get_color(lua_State *L, int arg, uint32_t def)
+{
+	const char *text;
+	char *end;
+	size_t len;
+	unsigned long value;
+
+	if (lua_isnoneornil(L, arg))
+		return THEME_OPAQUE(def);
+	if (lua_type(L, arg) == LUA_TNUMBER) {
+		uint32_t color = luaL_checkinteger(L, arg);
+
+		return color > 0xffffff ? color : THEME_OPAQUE(color);
+	}
+
+	text = luaL_checklstring(L, arg, &len);
+	if (text[0] == '#' && (len == 7 || len == 9)) {
+		value = strtoul(text + 1, &end, 16);
+		if (end == text + len) {
+			return len == 7 ? THEME_OPAQUE(value) :
+			    (value >> 8) | (value << 24);
+		}
+	}
+	return luaL_argerror(L, arg, "color like \"#rrggbb\" expected");
+}
+
+static float get_size(lua_State *L, int arg)
+{
+	double size = get_opt(L, arg, 14);
+
+	luaL_argcheck(L, size >= 4 && size <= 200, arg, "bad size of a text");
+	return size;
+}
+
+static int get_font(lua_State *L, int arg)
+{
+	static const char *const names[] = { "sans", "mono", NULL };
+	static const int fonts[] = { toaru_font_sans, toaru_font_mono };
+
+	return fonts[luaL_checkoption(L, arg, "sans", names)];
+}
+
+/*
+ * Windows
+ */
+
+static window_t *get_window(lua_State *L)
+{
+	window_t *w = luaL_checkudata(L, 1, WINDOW);
+
+	if (w->window == NULL)
+		luaL_error(L, "the window is closed");
+	return w;
+}
+
+static void content_size(window_t *w, struct decor_bounds *bounds, int *rw,
+    int *rh)
+{
+	decor_get_bounds(w->window, bounds);
+	*rw = (int) w->window->width - bounds->width;
+	*rh = (int) w->window->height - bounds->height;
+}
+
+/** open(title, icon, width, height, resizable): create a window */
+static int core_window(lua_State *L)
+{
+	const char *title = luaL_checkstring(L, 1);
+	const char *icon = luaL_optstring(L, 2, "applications-generic");
+	int width = get_int(L, 3);
+	int height = get_int(L, 4);
+	struct decor_bounds bounds;
+	yutani_window_t *window;
+	window_t *w;
+
+	luaL_argcheck(L, width > 0, 3, "bad width");
+	luaL_argcheck(L, height > 0, 4, "bad height");
+
+	if (yctx == NULL) {
+		yctx = yutani_init();
+		if (yctx == NULL)
+			return luaL_error(L, "there is no desktop");
+		init_decorations();
+	}
+
+	w = lua_newuserdatauv(L, sizeof(window_t), 0);
+	memset(w, 0, sizeof(*w));
+	luaL_setmetatable(L, WINDOW);
+
+	/* Size of borders is not known without a window */
+	decor_get_bounds(NULL, &bounds);
+	width += bounds.width;
+	height += bounds.height;
+	if (width > (int) yctx->display_width)
+		width = yctx->display_width;
+	if (height > (int) yctx->display_height)
+		height = yctx->display_height;
+
+	window = yutani_window_create(yctx, width, height);
+	if (window == NULL)
+		return luaL_error(L, "cannot create a window");
+	w->window = window;
+	w->ctx = init_graphics_yutani_double_buffer(window);
+	w->resizable = lua_toboolean(L, 5);
+	w->min_w = w->resizable && width > 200 ? 200 : width;
+	w->min_h = w->resizable && height > 120 ? 120 : height;
+	if (!w->resizable)
+		window->decorator_flags |= DECOR_FLAG_NO_MAXIMIZE;
+
+	snprintf(w->title, sizeof(w->title), "%s", title);
+	yutani_window_advertise_icon(yctx, window, w->title, (char *) icon);
+	yutani_window_move(yctx, window, ((int) yctx->display_width - width) / 2,
+	    ((int) yctx->display_height - height) / 2);
+
+	/* Events have only the number */
+	lua_rawgetp(L, LUA_REGISTRYINDEX, &windows_key);
+	lua_pushvalue(L, -2);
+	lua_rawseti(L, -2, window->wid);
+	lua_pop(L, 1);
+	return 1;
+}
+
+static int window_close(lua_State *L)
+{
+	window_t *w = luaL_checkudata(L, 1, WINDOW);
+	yutani_window_t *window = w->window;
+
+	if (window == NULL)
+		return 0;
+	w->window = NULL;
+	w->version++;
+
+	if (lua_rawgetp(L, LUA_REGISTRYINDEX, &windows_key) == LUA_TTABLE) {
+		lua_pushnil(L);
+		lua_rawseti(L, -2, window->wid);
+	}
+	yutani_close(yctx, window);
+	release_graphics_yutani(w->ctx);
+	return 0;
+}
+
+static int window_size(lua_State *L)
+{
+	window_t *w = get_window(L);
+	struct decor_bounds bounds;
+	int width;
+	int height;
+
+	content_size(w, &bounds, &width, &height);
+	lua_pushinteger(L, width);
+	lua_pushinteger(L, height);
+	return 2;
+}
+
+static int window_title(lua_State *L)
+{
+	window_t *w = get_window(L);
+
+	snprintf(w->title, sizeof(w->title), "%s", luaL_checkstring(L, 2));
+	yutani_window_advertise(yctx, w->window, w->title);
+	return 0;
+}
+
+static int window_focus(lua_State *L)
+{
+	yutani_focus_window(yctx, get_window(L)->window->wid);
+	return 0;
+}
+
+/** Make a canvas for a part of another one or of a window. */
+static void push_canvas(lua_State *L, window_t *w, gfx_context_t *ctx, int x,
+    int y, int width, int height)
+{
+	canvas_t *c = lua_newuserdatauv(L, sizeof(canvas_t), 1);
+	int left = x < 0 ? 0 : x;
+	int top = y < 0 ? 0 : y;
+	int right = x + width < ctx->width ? x + width : ctx->width;
+	int bottom = y + height < ctx->height ? y + height : ctx->height;
+
+	memset(c, 0, sizeof(*c));
+	luaL_setmetatable(L, CANVAS);
+	if (right <= left || bottom <= top) {
+		/* Nothing is visible */
+		left = top = right = bottom = 0;
+	}
+	c->window = w;
+	c->version = w->version;
+	c->x = x - left;
+	c->y = y - top;
+	c->w = width > 0 ? width : 0;
+	c->h = height > 0 ? height : 0;
+	c->ctx = init_graphics_subregion(ctx, left, top, right - left,
+	    bottom - top);
+	if (c->ctx == NULL)
+		fail_memory(L);
+}
+
+/** Start drawing the window, returns a canvas for its inside. */
+static int window_draw(lua_State *L)
+{
+	window_t *w = get_window(L);
+	struct decor_bounds bounds;
+	int width;
+	int height;
+
+	w->version++;
+	content_size(w, &bounds, &width, &height);
+	push_canvas(L, w, w->ctx, bounds.left_width, bounds.top_height, width,
+	    height);
+	/* The canvas needs the window */
+	lua_pushvalue(L, 1);
+	lua_setiuservalue(L, -2, 1);
+	return 1;
+}
+
+/** Show what was drawn. */
+static int window_show(lua_State *L)
+{
+	window_t *w = get_window(L);
+
+	w->version++;
+	render_decorations(w->window, w->ctx, w->title);
+	flip(w->ctx);
+	if (w->resized) {
+		w->resized = false;
+		yutani_window_resize_done(yctx, w->window);
+	}
+	yutani_flip(yctx, w->window);
+	return 0;
+}
+
+static const luaL_Reg window_methods[] = {
+	{ "close", window_close },
+	{ "size", window_size },
+	{ "title", window_title },
+	{ "focus", window_focus },
+	{ "draw", window_draw },
+	{ "show", window_show },
+	{ NULL, NULL }
+};
+
+/*
+ * Drawing
+ */
+
+static canvas_t *get_canvas(lua_State *L)
+{
+	canvas_t *c = luaL_checkudata(L, 1, CANVAS);
+
+	if (c->ctx == NULL || c->window->window == NULL ||
+	    c->version != c->window->version) {
+		luaL_error(L, "it is possible to draw only while the window is "
+		    "being drawn");
+	}
+	return c;
+}
+
+static int canvas_free(lua_State *L)
+{
+	canvas_t *c = luaL_checkudata(L, 1, CANVAS);
+
+	free(c->ctx);
+	c->ctx = NULL;
+	return 0;
+}
+
+static int canvas_size(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+
+	lua_pushinteger(L, c->w);
+	lua_pushinteger(L, c->h);
+	return 2;
+}
+
+/** part(x, y, w, h): canvas for a rectangle, nothing is drawn outside */
+static int canvas_part(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+
+	push_canvas(L, c->window, c->ctx, c->x + get_int(L, 2),
+	    c->y + get_int(L, 3), get_int(L, 4), get_int(L, 5));
+	lua_getiuservalue(L, 1, 1);
+	lua_setiuservalue(L, -2, 1);
+	return 1;
+}
+
+/** Blend a color with a pixel, our windows are opaque. */
+static uint32_t blend(uint32_t to, uint32_t color)
+{
+	uint32_t a = color >> 24;
+	uint32_t res = 0;
+
+	for (int shift = 0; shift < 24; shift += 8) {
+		uint32_t from = (to >> shift) & 0xff;
+		uint32_t part = (color >> shift) & 0xff;
+
+		res |= ((from * (255 - a) + part * a + 127) / 255) << shift;
+	}
+	return 0xff000000 | res;
+}
+
+/** rect(x, y, w, h, color): fill a rectangle */
+static int canvas_rect(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	int left = c->x + get_int(L, 2);
+	int top = c->y + get_int(L, 3);
+	int right = left + get_int(L, 4);
+	int bottom = top + get_int(L, 5);
+	uint32_t color = get_color(L, 6, THEME_TEXT);
+
+	if (left < 0)
+		left = 0;
+	if (top < 0)
+		top = 0;
+	if (right > c->ctx->width)
+		right = c->ctx->width;
+	if (bottom > c->ctx->height)
+		bottom = c->ctx->height;
+	for (int y = top; y < bottom; y++) {
+		uint32_t *row = &GFX(c->ctx, 0, y);
+
+		for (int x = left; x < right; x++) {
+			row[x] = color >> 24 == 0xff ? color :
+			    blend(row[x], color);
+		}
+	}
+	return 0;
+}
+
+/** Vector drawing in progress */
+typedef struct {
+	vgfx_context_t *ctx;
+	vgfx_path_t *path;
+} vector_t;
+
+static vgfx_fix_t fix(double value)
+{
+	return value * VGFX_FIX(1);
+}
+
+static void vector_begin(lua_State *L, canvas_t *c, vector_t *v)
+{
+	vgfx_surface_t surface = {
+		(uint32_t *) c->ctx->backbuffer, c->ctx->width, c->ctx->height,
+		c->ctx->stride / 4
+	};
+
+	if (vgfx_bitmap_context_create(&surface, NULL, &v->ctx) != EOK)
+		fail_memory(L);
+	if (vgfx_path_create(&v->path) != EOK) {
+		vgfx_context_destroy(v->ctx);
+		fail_memory(L);
+	}
+	vgfx_translate(v->ctx, VGFX_FIX(c->x), VGFX_FIX(c->y));
+}
+
+static void vector_end(vector_t *v)
+{
+	vgfx_path_destroy(v->path);
+	vgfx_context_destroy(v->ctx);
+}
+
+static void vector_stroke(vector_t *v, double width, uint32_t color)
+{
+	vgfx_stroke_style_t style;
+
+	vgfx_stroke_style_init(&style);
+	style.width = fix(width);
+	style.cap = vgfx_cap_round;
+	style.join = vgfx_join_round;
+	(void) vgfx_set_stroke_style(v->ctx, &style);
+	vgfx_set_stroke_color(v->ctx, color);
+	(void) vgfx_stroke(v->ctx, v->path);
+}
+
+static double get_width(lua_State *L, int arg)
+{
+	double width = get_opt(L, arg, 1);
+
+	luaL_argcheck(L, width > 0, arg, "bad width of a line");
+	return width;
+}
+
+/** box(x, y, w, h, radius, color, bottom): fill with round corners */
+static int canvas_box(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	double x = c->x + get_pos(L, 2);
+	double y = c->y + get_pos(L, 3);
+	double w = get_pos(L, 4);
+	double h = get_pos(L, 5);
+	double r = get_pos(L, 6);
+	uint32_t top = get_color(L, 7, THEME_TEXT);
+	uint32_t bottom = lua_isnoneornil(L, 8) ? top : get_color(L, 8, 0);
+
+	if (c->ctx->width > 0)
+		toaru_vec_box(c->ctx, x, y, w, h, r < 0 ? 0 : r, top, bottom);
+	return 0;
+}
+
+/** frame(x, y, w, h, radius, color, width): outline of a box */
+static int canvas_frame(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	double x = c->x + get_pos(L, 2);
+	double y = c->y + get_pos(L, 3);
+	double w = get_pos(L, 4);
+	double h = get_pos(L, 5);
+	double r = get_pos(L, 6);
+	uint32_t color = get_color(L, 7, THEME_TEXT);
+	double width = get_width(L, 8);
+
+	/* The line is inside of the rectangle */
+	if (c->ctx->width > 0) {
+		toaru_vec_outline(c->ctx, x + width / 2, y + width / 2,
+		    w - width, h - width, r < 0 ? 0 : r, width, color);
+	}
+	return 0;
+}
+
+/** line(x1, y1, x2, y2, color, width) */
+static int canvas_line(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	double x1 = get_pos(L, 2);
+	double y1 = get_pos(L, 3);
+	double x2 = get_pos(L, 4);
+	double y2 = get_pos(L, 5);
+	uint32_t color = get_color(L, 6, THEME_TEXT);
+	double width = get_width(L, 7);
+	vector_t v;
+
+	if (c->ctx->width == 0)
+		return 0;
+	vector_begin(L, c, &v);
+	(void) vgfx_path_move_to(v.path, fix(x1), fix(y1));
+	(void) vgfx_path_line_to(v.path, fix(x2), fix(y2));
+	vector_stroke(&v, width, color);
+	vector_end(&v);
+	return 0;
+}
+
+/** Draw points from a table { x1, y1, x2, y2, ... }. */
+static int draw_points(lua_State *L, bool fill)
+{
+	canvas_t *c = get_canvas(L);
+	uint32_t color = get_color(L, 3, THEME_TEXT);
+	double width = fill ? 1 : get_width(L, 4);
+	lua_Integer count;
+	vector_t v;
+	bool ok = true;
+
+	luaL_checktype(L, 2, LUA_TTABLE);
+	count = luaL_len(L, 2) / 2;
+	if (count < 2 || c->ctx->width == 0)
+		return 0;
+	/* Errors cannot be raised later */
+	for (lua_Integer i = 1; i <= 2 * count; i++) {
+		ok &= lua_rawgeti(L, 2, i) == LUA_TNUMBER;
+		lua_pop(L, 1);
+	}
+	luaL_argcheck(L, ok, 2, "numbers expected");
+
+	vector_begin(L, c, &v);
+	for (lua_Integer i = 0; i < count; i++) {
+		double pos[2];
+
+		for (int j = 0; j < 2; j++) {
+			lua_rawgeti(L, 2, 2 * i + j + 1);
+			pos[j] = get_pos(L, -1);
+			lua_pop(L, 1);
+		}
+		if (i == 0)
+			(void) vgfx_path_move_to(v.path, fix(pos[0]), fix(pos[1]));
+		else
+			(void) vgfx_path_line_to(v.path, fix(pos[0]), fix(pos[1]));
+	}
+	if (fill) {
+		(void) vgfx_path_close(v.path);
+		vgfx_set_fill_color(v.ctx, color);
+		(void) vgfx_fill(v.ctx, v.path, vgfx_fill_nonzero);
+	} else {
+		vector_stroke(&v, width, color);
+	}
+	vector_end(&v);
+	return 0;
+}
+
+/** polygon(points, color): fill a polygon */
+static int canvas_polygon(lua_State *L)
+{
+	return draw_points(L, true);
+}
+
+/** lines(points, color, width): draw a line through all points */
+static int canvas_lines(lua_State *L)
+{
+	return draw_points(L, false);
+}
+
+/** circle(x, y, radius, color, width): fill it, or draw its outline if there
+ * is a width
+ */
+static int canvas_circle(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	double x = get_pos(L, 2);
+	double y = get_pos(L, 3);
+	double r = get_pos(L, 4);
+	uint32_t color = get_color(L, 5, THEME_TEXT);
+	double width = get_width(L, 6);
+	vector_t v;
+
+	if (c->ctx->width == 0 || r <= 0)
+		return 0;
+	vector_begin(L, c, &v);
+	(void) vgfx_path_ellipse(v.path, fix(x), fix(y), fix(r), fix(r));
+	if (lua_isnoneornil(L, 6)) {
+		vgfx_set_fill_color(v.ctx, color);
+		(void) vgfx_fill(v.ctx, v.path, vgfx_fill_nonzero);
+	} else {
+		vector_stroke(&v, width, color);
+	}
+	vector_end(&v);
+	return 0;
+}
+
+/** text(x, y, text, color, size, font, width): y is the top of the line, text
+ * is shortened to the width. Returns the position after it.
+ */
+static int canvas_text(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	int x = c->x + get_int(L, 2);
+	int y = c->y + get_int(L, 3);
+	size_t len;
+	const char *text = luaL_checklstring(L, 4, &len);
+	uint32_t color = get_color(L, 5, THEME_TEXT);
+	float size = get_size(L, 6);
+	int font = get_font(L, 7);
+	int width = get_opt(L, 8, 0);
+
+	/* The base line */
+	y += size * 0.95f + 0.5f;
+	if (width > 0) {
+		toaru_text_draw_fit(c->ctx, font, size, x, y, width, text,
+		    color);
+		x += width;
+	} else {
+		x = toaru_text_draw(c->ctx, font, size, x, y, text, len, color);
+	}
+	lua_pushinteger(L, x - c->x);
+	return 1;
+}
+
+/** icon(name, x, y, size, color): returns false if there is no such icon */
+static int canvas_icon(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	const char *name = luaL_checkstring(L, 2);
+	double x = c->x + get_pos(L, 3);
+	double y = c->y + get_pos(L, 4);
+	double size = get_opt(L, 5, 24);
+	uint32_t color = lua_isnoneornil(L, 6) ? 0 : get_color(L, 6, 0);
+
+	luaL_argcheck(L, size > 0, 5, "bad size");
+	lua_pushboolean(L, c->ctx->width > 0 &&
+	    toaru_vec_icon(c->ctx, name, x, y, size, color));
+	return 1;
+}
+
+/** image(image, x, y, w, h) */
+static int canvas_image(lua_State *L)
+{
+	canvas_t *c = get_canvas(L);
+	image_t *image = luaL_checkudata(L, 2, IMAGE);
+	int x = c->x + get_int(L, 3);
+	int y = c->y + get_int(L, 4);
+	int w = get_opt(L, 5, image->sprite.width);
+	int h = get_opt(L, 6, image->sprite.height);
+
+	if (w <= 0 || h <= 0 || c->ctx->width == 0)
+		return 0;
+	if (w == image->sprite.width && h == image->sprite.height)
+		draw_sprite(c->ctx, &image->sprite, x, y);
+	else
+		draw_sprite_scaled(c->ctx, &image->sprite, x, y, w, h);
+	return 0;
+}
+
+static const luaL_Reg canvas_methods[] = {
+	{ "size", canvas_size },
+	{ "part", canvas_part },
+	{ "rect", canvas_rect },
+	{ "box", canvas_box },
+	{ "frame", canvas_frame },
+	{ "line", canvas_line },
+	{ "lines", canvas_lines },
+	{ "polygon", canvas_polygon },
+	{ "circle", canvas_circle },
+	{ "text", canvas_text },
+	{ "icon", canvas_icon },
+	{ "image", canvas_image },
+	{ NULL, NULL }
+};
+
+/*
+ * Images
+ */
+
+/** load_image(path): returns the image or nil and a message */
+static int core_image(lua_State *L)
+{
+	const char *path = luaL_checkstring(L, 1);
+	image_t *image = lua_newuserdatauv(L, sizeof(image_t), 0);
+
+	memset(image, 0, sizeof(*image));
+	luaL_setmetatable(L, IMAGE);
+	if (!toaru_file_exists(path) || load_sprite(&image->sprite, path) != 0 ||
+	    image->sprite.bitmap == NULL || image->sprite.width > max_image ||
+	    image->sprite.height > max_image) {
+		luaL_pushfail(L);
+		lua_pushfstring(L, "cannot load %s", path);
+		return 2;
+	}
+	return 1;
+}
+
+static int image_free(lua_State *L)
+{
+	image_t *image = luaL_checkudata(L, 1, IMAGE);
+
+	free(image->sprite.bitmap);
+	image->sprite.bitmap = NULL;
+	return 0;
+}
+
+static int image_size(lua_State *L)
+{
+	image_t *image = luaL_checkudata(L, 1, IMAGE);
+
+	lua_pushinteger(L, image->sprite.width);
+	lua_pushinteger(L, image->sprite.height);
+	return 2;
+}
+
+static const luaL_Reg image_methods[] = {
+	{ "size", image_size },
+	{ NULL, NULL }
+};
+
+/*
+ * Events
+ */
+
+static void set_int(lua_State *L, const char *name, lua_Integer value)
+{
+	lua_pushinteger(L, value);
+	lua_setfield(L, -2, name);
+}
+
+static void set_bool(lua_State *L, const char *name, bool value)
+{
+	lua_pushboolean(L, value);
+	lua_setfield(L, -2, name);
+}
+
+static void set_text(lua_State *L, const char *name, const char *value)
+{
+	lua_pushstring(L, value);
+	lua_setfield(L, -2, name);
+}
+
+static void set_modifiers(lua_State *L, unsigned mods)
+{
+	set_bool(L, "ctrl", mods & (KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL));
+	set_bool(L, "shift", mods & (KEY_MOD_LEFT_SHIFT | KEY_MOD_RIGHT_SHIFT));
+	set_bool(L, "alt", mods & (KEY_MOD_LEFT_ALT | KEY_MOD_RIGHT_ALT));
+}
+
+/** Start an event.
+ *
+ * @return The window, NULL if it does not exist any more
+ */
+static window_t *start_event(lua_State *L, const char *type, yutani_wid_t wid)
+{
+	window_t *w;
+
+	lua_rawgetp(L, LUA_REGISTRYINDEX, &windows_key);
+	lua_rawgeti(L, -1, wid);
+	lua_remove(L, -2);
+	w = luaL_testudata(L, -1, WINDOW);
+	if (w == NULL || w->window == NULL) {
+		lua_pop(L, 1);
+		return NULL;
+	}
+	lua_createtable(L, 0, 10);
+	lua_insert(L, -2);
+	lua_setfield(L, -2, "window");
+	set_text(L, "type", type);
+	return w;
+}
+
+static void set_key(lua_State *L, const key_event_t *event)
+{
+	static const struct {
+		unsigned code;
+		const char *name;
+	} names[] = {
+		{ '\n', "enter" }, { KEY_NUM_ENTER, "enter" },
+		{ '\t', "tab" }, { ' ', "space" }, { KEY_ESCAPE, "escape" },
+		{ KEY_BACKSPACE, "backspace" }, { KEY_DEL, "delete" },
+		{ KEY_ARROW_UP, "up" }, { KEY_ARROW_DOWN, "down" },
+		{ KEY_ARROW_LEFT, "left" }, { KEY_ARROW_RIGHT, "right" },
+		{ KEY_HOME, "home" }, { KEY_END, "end" },
+		{ KEY_PAGE_UP, "pageup" }, { KEY_PAGE_DOWN, "pagedown" },
+		{ KEY_INSERT, "insert" }
+	};
+	unsigned code = event->keycode;
+	unsigned c = event->key;
+	char text[8];
+
+	set_modifiers(L, event->modifiers);
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		if (names[i].code == code)
+			set_text(L, "key", names[i].name);
+	}
+	if (code >= KEY_F1 && code <= KEY_F12) {
+		snprintf(text, sizeof(text), "f%d", code - KEY_F1 + 1);
+		set_text(L, "key", text);
+	} else if (code >= 1 && code <= 26 && code != '\n' && code != '\t' &&
+	    code != KEY_BACKSPACE) {
+		/* Letters with Ctrl may come as control characters */
+		text[0] = 'a' + code - 1;
+		text[1] = '\0';
+		set_text(L, "key", text);
+	} else if (code > ' ' && code < 0x7f) {
+		text[0] = code >= 'A' && code <= 'Z' ? code - 'A' + 'a' : code;
+		text[1] = '\0';
+		set_text(L, "key", text);
+	}
+
+	/* The character is in Latin 1 */
+	if (c >= ' ' && c != 0x7f && (event->modifiers & (KEY_MOD_LEFT_CTRL |
+	    KEY_MOD_RIGHT_CTRL | KEY_MOD_LEFT_ALT)) == 0) {
+		text[0] = c < 0x80 ? c : 0xc0 | (c >> 6);
+		text[1] = c < 0x80 ? '\0' : 0x80 | (c & 0x3f);
+		text[2] = '\0';
+		set_text(L, "text", text);
+	}
+}
+
+static bool push_mouse(lua_State *L, yutani_msg_t *m)
+{
+	static const char *const kinds[] = {
+		[YUTANI_MOUSE_EVENT_CLICK] = "click",
+		[YUTANI_MOUSE_EVENT_DRAG] = "drag",
+		[YUTANI_MOUSE_EVENT_RAISE] = "up",
+		[YUTANI_MOUSE_EVENT_DOWN] = "down",
+		[YUTANI_MOUSE_EVENT_MOVE] = "move",
+		[YUTANI_MOUSE_EVENT_LEAVE] = "leave",
+		[YUTANI_MOUSE_EVENT_ENTER] = "move"
+	};
+	struct yutani_msg_window_mouse_event *me = (void *) m->data;
+	struct decor_bounds bounds;
+	int result = decor_handle_event(yctx, m);
+	window_t *w;
+
+	if (me->command >= sizeof(kinds) / sizeof(kinds[0]))
+		return false;
+	w = start_event(L, result == DECOR_CLOSE ? "close" :
+	    result != 0 ? "redraw" : "mouse", me->wid);
+	if (w == NULL)
+		return false;
+	if (result != 0)
+		return true;
+
+	decor_get_bounds(w->window, &bounds);
+	set_text(L, "kind", kinds[me->command]);
+	set_int(L, "x", me->new_x - bounds.left_width);
+	set_int(L, "y", me->new_y - bounds.top_height);
+	set_bool(L, "left", me->buttons & YUTANI_MOUSE_BUTTON_LEFT);
+	set_bool(L, "right", me->buttons & YUTANI_MOUSE_BUTTON_RIGHT);
+	set_bool(L, "middle", me->buttons & YUTANI_MOUSE_BUTTON_MIDDLE);
+	if (me->buttons & (YUTANI_MOUSE_SCROLL_UP | YUTANI_MOUSE_SCROLL_DOWN)) {
+		set_int(L, "scroll", me->buttons & YUTANI_MOUSE_SCROLL_UP ?
+		    -1 : 1);
+	}
+	set_modifiers(L, me->modifiers);
+	return true;
+}
+
+static bool push_resize(lua_State *L, struct yutani_msg_window_resize *wr)
+{
+	window_t *w = start_event(L, "resize", wr->wid);
+	int width;
+	int height;
+
+	if (w == NULL)
+		return false;
+	width = w->resizable && (int) wr->width > w->min_w ? (int) wr->width :
+	    w->min_w;
+	height = w->resizable && (int) wr->height > w->min_h ?
+	    (int) wr->height : w->min_h;
+
+	w->version++;
+	yutani_window_resize_accept(yctx, w->window, width, height);
+	reinit_graphics_yutani(w->ctx, w->window);
+	w->resized = true;
+	return true;
+}
+
+/** Convert a message to an event.
+ *
+ * @return @c false if it is not interesting, nothing is pushed
+ */
+static bool push_event(lua_State *L, yutani_msg_t *m)
+{
+	window_t *w;
+
+	switch (m->type) {
+	case YUTANI_MSG_KEY_EVENT: {
+		struct yutani_msg_key_event *ke = (void *) m->data;
+
+		if (ke->event.action != KEY_ACTION_DOWN ||
+		    start_event(L, "key", ke->wid) == NULL)
+			return false;
+		set_key(L, &ke->event);
+		return true;
+	}
+	case YUTANI_MSG_WINDOW_FOCUS_CHANGE: {
+		struct yutani_msg_window_focus_change *wf = (void *) m->data;
+
+		w = start_event(L, "focus", wf->wid);
+		if (w == NULL)
+			return false;
+		w->window->focused = wf->focused;
+		set_bool(L, "focused", wf->focused);
+		return true;
+	}
+	case YUTANI_MSG_WINDOW_MOUSE_EVENT:
+		return push_mouse(L, m);
+	case YUTANI_MSG_RESIZE_OFFER:
+		return push_resize(L, (void *) m->data);
+	case YUTANI_MSG_WINDOW_CLOSE: {
+		struct yutani_msg_window_close *wc = (void *) m->data;
+
+		return start_event(L, "close", wc->wid) != NULL;
+	}
+	default:
+		return false;
+	}
+}
+
+/** wait(seconds): wait for an event, returns a table or nil after that time */
+static int core_wait(lua_State *L)
+{
+	double left = luaL_checknumber(L, 1) * 1000;
+	int ms = left > 0 ? (left < 1000000 ? (int) ceil(left) : 1000000) : 0;
+	yutani_msg_t *m;
+	bool found = false;
+
+	if (yctx == NULL) {
+		fibril_usleep((usec_t) ms * 1000);
+		return 0;
+	}
+	if (ms > 0)
+		(void) toaru_wait(ms);
+	while (!found && (m = yutani_poll_async(yctx)) != NULL) {
+		found = push_event(L, m);
+		free(m);
+	}
+	return found ? 1 : 0;
+}
+
+/*
+ * Other functions
+ */
+
+/** text_width(text, size, font) */
+static int core_text_width(lua_State *L)
+{
+	size_t len;
+	const char *text = luaL_checklstring(L, 1, &len);
+	float size = get_size(L, 2);
+
+	lua_pushinteger(L, toaru_text_width(get_font(L, 3), size, text, len));
+	return 1;
+}
+
+/** clipboard(text): put a text there, or get it if there is no argument */
+static int core_clipboard(lua_State *L)
+{
+	char *text = NULL;
+
+	if (!lua_isnoneornil(L, 1)) {
+		(void) clipboard_put_str(luaL_checkstring(L, 1));
+		return 0;
+	}
+	if (clipboard_get_str(&text) != EOK || text == NULL)
+		return 0;
+	lua_pushstring(L, text);
+	free(text);
+	return 1;
+}
+
+/** run(command): start a program and do not wait for it */
+static int core_run(lua_State *L)
+{
+	lua_pushboolean(L, toaru_run(luaL_checkstring(L, 1)) == 0);
+	return 1;
+}
+
+/** time(): seconds since the system was started */
+static int core_time(lua_State *L)
+{
+	struct timespec now;
+
+	getuptime(&now);
+	lua_pushnumber(L, now.tv_sec + now.tv_nsec / 1e9);
+	return 1;
+}
+
+static const luaL_Reg core_functions[] = {
+	{ "open", core_window },
+	{ "wait", core_wait },
+	{ "load_image", core_image },
+	{ "text_width", core_text_width },
+	{ "clipboard", core_clipboard },
+	{ "run", core_run },
+	{ "time", core_time },
+	{ NULL, NULL }
+};
+
+static void add_class(lua_State *L, const char *name, const luaL_Reg *methods,
+    lua_CFunction free_object)
+{
+	luaL_newmetatable(L, name);
+	lua_newtable(L);
+	luaL_setfuncs(L, methods, 0);
+	lua_setfield(L, -2, "__index");
+	lua_pushcfunction(L, free_object);
+	lua_setfield(L, -2, "__gc");
+	lua_pop(L, 1);
+}
+
+/** Create the module. */
+int core_open(lua_State *L)
+{
+	static const struct {
+		const char *name;
+		uint32_t color;
+	} colors[] = {
+		{ "face", THEME_FACE }, { "raised", THEME_RAISED },
+		{ "paper", THEME_PAPER }, { "line", THEME_LINE },
+		{ "border", THEME_BORDER }, { "text", THEME_TEXT },
+		{ "dim", THEME_TEXT_DIM }, { "off", THEME_TEXT_OFF },
+		{ "select", THEME_SELECT }, { "accent", THEME_ACCENT },
+		{ "button", THEME_BUTTON_TOP },
+		{ "button_bottom", THEME_BUTTON_BOTTOM },
+		{ "button_down", THEME_BUTTON_DOWN },
+		{ "button_border", THEME_BUTTON_BORDER },
+		{ "thumb", THEME_THUMB }, { "thumb_held", THEME_THUMB_HELD }
+	};
+
+	add_class(L, WINDOW, window_methods, window_close);
+	add_class(L, CANVAS, canvas_methods, canvas_free);
+	add_class(L, IMAGE, image_methods, image_free);
+
+	/* The table does not keep windows alive */
+	lua_newtable(L);
+	lua_createtable(L, 0, 1);
+	set_text(L, "__mode", "v");
+	lua_setmetatable(L, -2);
+	lua_rawsetp(L, LUA_REGISTRYINDEX, &windows_key);
+
+	luaL_newlib(L, core_functions);
+	lua_newtable(L);
+	for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
+		set_int(L, colors[i].name, colors[i].color);
+	lua_setfield(L, -2, "colors");
+	return 1;
+}
+
+/** @}
+ */

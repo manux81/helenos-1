@@ -1,0 +1,1252 @@
+-- Windows and controls for programs in Lua, see ui.txt
+--
+-- Copyright (c) 2026 Manuele Conti, same license as the rest of HelenOS
+
+local core = require "helenos.core"
+
+local ui = {
+	colors = core.colors,
+	text_width = core.text_width,
+	clipboard = core.clipboard,
+	run_program = core.run,
+	time = core.time
+}
+
+local colors = ui.colors
+colors.good = 0x62d26f
+colors.bad = 0xff7b7b
+
+local LINE = 1.35 -- height of a line divided by size of the text
+
+local windows = {} -- open windows, the last one was opened last
+local timers = {}
+local modal -- window which must be closed first
+local stop -- the main loop should end
+
+local function touch()
+	for _, w in ipairs(windows) do
+		w.dirty = true
+	end
+end
+
+-- Call a function of the program. Anything may change in it.
+local function call(f, ...)
+	if f then
+		touch()
+		return f(...)
+	end
+end
+
+local function clamp(value, low, high)
+	return value < low and low or value > high and high or value
+end
+
+-- Positions in texts are in bytes, characters have up to 4 of them
+
+local function next_char(text, pos)
+	pos = pos + 1
+	while pos <= #text and text:byte(pos) & 0xc0 == 0x80 do
+		pos = pos + 1
+	end
+	return pos
+end
+
+local function prev_char(text, pos)
+	pos = pos - 1
+	while pos > 1 and text:byte(pos) & 0xc0 == 0x80 do
+		pos = pos - 1
+	end
+	return pos
+end
+
+-- Find the position nearest to x pixels from the start
+local function pos_at(text, x, size, font)
+	local pos, width = 1, 0
+	while pos <= #text do
+		local next_pos = next_char(text, pos)
+		local w = core.text_width(text:sub(pos, next_pos - 1), size, font)
+		if width + w / 2 > x then
+			break
+		end
+		width = width + w
+		pos = next_pos
+	end
+	return pos
+end
+
+------------------------------------------------------------------------------
+-- Controls
+------------------------------------------------------------------------------
+
+local function class(parent)
+	local c = setmetatable({}, { __index = parent })
+	c.__index = c
+	return c
+end
+
+local Control = class()
+
+-- Negative position is from the right or bottom side, size which is not
+-- positive ends that far from it.
+function Control:place()
+	local w, h = self.window:size()
+	local x, y = self.x or 0, self.y or 0
+	if x < 0 then x = w + x end
+	if y < 0 then y = h + y end
+	local cw, ch = self.w or 0, self.h or 0
+	if cw <= 0 then cw = w - x + cw end
+	if ch <= 0 then ch = h - y + ch end
+	return x, y, math.max(cw, 0), math.max(ch, 0)
+end
+
+function Control:contains(px, py)
+	local x, y, w, h = self:place()
+	return px >= x and py >= y and px < x + w and py < y + h
+end
+
+function Control:focused()
+	return self.window.focus == self and self.window.active
+end
+
+function Control:grab_focus()
+	self.window.focus = self
+	touch()
+end
+
+function Control:remove()
+	for i, c in ipairs(self.window.controls) do
+		if c == self then
+			table.remove(self.window.controls, i)
+			break
+		end
+	end
+	if self.window.focus == self then self.window.focus = nil end
+	if self.window.held == self then self.window.held = nil end
+	touch()
+end
+
+function Control:mouse() end
+function Control:key() return false end
+
+-- Label ----------------------------------------------------------------------
+
+local Label = class(Control)
+
+function Label:init()
+	self.size = self.size or 14
+	self.h = self.h or math.ceil(self.size * LINE)
+end
+
+function Label:draw(g, w)
+	local text = tostring(self.text or "")
+	local y = 0
+	for line in (text .. "\n"):gmatch("(.-)\n") do
+		local x = 0
+		if self.align then
+			local tw = core.text_width(line, self.size, self.font)
+			x = self.align == "right" and w - tw or (w - tw) // 2
+			x = math.max(x, 0)
+		end
+		g:text(x, y, line, self.color, self.size, self.font, w - x)
+		y = y + math.ceil(self.size * LINE)
+	end
+end
+
+-- Button ---------------------------------------------------------------------
+
+local Button = class(Control)
+
+function Button:init()
+	self.h = self.h or 30
+	self.w = self.w or core.text_width(self.text or "", self.size) + 28
+end
+
+function Button:draw(g, w, h)
+	local top, bottom = colors.button, colors.button_bottom
+	local text, border = colors.text, colors.button_border
+	if self.primary then
+		top, bottom, border = 0xf6cd80, 0xe0a848, 0xe0a848
+		text = 0x1a1206
+	end
+	if self.color then
+		top, bottom = self.color, self.color
+	end
+	if self.disabled then
+		text = colors.off
+	elseif self.pressed and self.hover then
+		bottom = top
+		top = self.primary and 0xe0a848 or colors.button_down
+	elseif self.hover then
+		border = colors.accent
+	end
+	g:box(0, 0, w, h, 6, top, bottom)
+	g:frame(0, 0, w, h, 6, border)
+
+	local size = self.size or 14
+	local label = self.text or ""
+	local tw = core.text_width(label, size)
+	local x = (w - tw) // 2
+	if self.icon then
+		local s = math.min(size + 6, h - 4)
+		if label == "" then
+			g:icon(self.icon, (w - s) / 2, (h - s) / 2, s,
+				self.text_color or text)
+		else
+			x = (w - tw - s - 6) // 2
+			g:icon(self.icon, x, (h - s) / 2, s,
+				self.text_color or text)
+			x = x + s + 6
+		end
+	end
+	x = math.max(x, 4)
+	g:text(x, math.floor((h - size * 1.2) / 2), label,
+		self.text_color or text, size, nil, w - x - 3)
+end
+
+function Button:mouse(e)
+	if self.disabled then return end
+	if e.kind == "down" and e.left then
+		self.pressed = true
+	elseif e.kind == "up" or e.kind == "click" then
+		if self.pressed then
+			self.pressed = false
+			if self.hover then
+				call(self.on_click, self)
+			end
+		end
+	end
+end
+
+-- Check box ------------------------------------------------------------------
+
+local Check = class(Control)
+
+function Check:init()
+	self.h = self.h or 24
+	self.w = self.w or core.text_width(self.text or "") + 32
+	self.checked = self.checked or false
+end
+
+function Check:draw(g, w, h)
+	local y = (h - 18) // 2
+	g:box(0, y, 18, 18, 4, self.checked and colors.accent or colors.paper)
+	g:frame(0, y, 18, 18, 4, (self.hover or self.checked) and
+		colors.accent or colors.border)
+	if self.checked then
+		g:icon("check", 1, y + 1, 16, 0x1a1206)
+	end
+	g:text(26, (h - 17) // 2, self.text or "", self.color, 14, nil, w - 26)
+end
+
+function Check:mouse(e)
+	if e.kind == "down" and e.left then
+		self.checked = not self.checked
+		call(self.on_change, self, self.checked)
+	end
+end
+
+-- Slider ---------------------------------------------------------------------
+
+local Slider = class(Control)
+
+function Slider:init()
+	self.h = self.h or 24
+	self.w = self.w or 160
+	self.min = self.min or 0
+	self.max = self.max or 100
+	self.value = self.value or self.min
+end
+
+function Slider:draw(g, w, h)
+	local range = self.max - self.min
+	local part = range > 0 and (self.value - self.min) / range or 0
+	local x = 8 + clamp(part, 0, 1) * (w - 16)
+	g:box(4, h / 2 - 2, w - 8, 4, 2, colors.line)
+	g:box(4, h / 2 - 2, x - 4, 4, 2, colors.accent)
+	g:circle(x, h / 2, 7, self.hover and 0xffffff or colors.text)
+end
+
+function Slider:mouse(e)
+	if (e.kind == "down" or e.kind == "drag") and e.left then
+		local _, _, w = self:place()
+		local value = self.min + clamp((e.x - 8) / (w - 16), 0, 1) *
+			(self.max - self.min)
+		if self.step then
+			value = self.min + self.step *
+				((value - self.min) / self.step + 0.5) // 1
+		end
+		if value ~= self.value then
+			self.value = value
+			call(self.on_change, self, value)
+		end
+	end
+end
+
+-- Progress -------------------------------------------------------------------
+
+local Progress = class(Control)
+
+function Progress:init()
+	self.h = self.h or 10
+	self.value = self.value or 0 -- from 0 to 1
+end
+
+function Progress:draw(g, w, h)
+	g:box(0, 0, w, h, h / 2, colors.paper)
+	local done = clamp(self.value, 0, 1) * w
+	if done >= h then
+		g:box(0, 0, done, h, h / 2, self.color or colors.accent)
+	end
+end
+
+-- Text field -----------------------------------------------------------------
+
+local Field = class(Control)
+
+function Field:init()
+	self.h = self.h or 32
+	self.w = self.w or 160
+	self.text = self.text or ""
+	self.cursor = #self.text + 1
+	self.can_focus = true
+end
+
+function Field:shown()
+	return self.password and ("•"):rep(utf8.len(self.text) or #self.text) or
+		self.text
+end
+
+-- Position in the visible text
+function Field:shown_pos(pos)
+	if not self.password then return pos end
+	return (utf8.len(self.text:sub(1, pos - 1)) or pos - 1) * #"•" + 1
+end
+
+function Field:draw(g, w, h)
+	local focused = self:focused()
+	local text = self:shown()
+	-- The program may have changed the text
+	self.cursor = clamp(self.cursor, 1, #self.text + 1)
+	g:box(0, 0, w, h, 6, colors.paper)
+	g:frame(0, 0, w, h, 6, focused and colors.accent or
+		colors.button_border)
+	local inside = g:part(9, 1, w - 18, h - 2)
+	local y = (h - 20) // 2
+	local cursor = core.text_width(text:sub(1,
+		self:shown_pos(self.cursor) - 1))
+	self.shift = math.max(cursor - (w - 21), 0)
+	if text == "" then
+		inside:text(focused and 5 or 0, y, self.hint or "", colors.dim)
+	else
+		inside:text(-self.shift, y, text)
+	end
+	if focused then
+		inside:rect(cursor - self.shift, y, 2, 18, colors.accent)
+	end
+end
+
+function Field:mouse(e)
+	if e.kind == "down" and e.left then
+		self:grab_focus()
+		local pos = pos_at(self:shown(), e.x - 9 + (self.shift or 0))
+		if self.password then
+			local count = (pos - 1) // #"•"
+			pos = utf8.offset(self.text, count + 1) or #self.text + 1
+		end
+		self.cursor = pos
+	end
+end
+
+function Field:insert(text)
+	text = text:gsub("%c", " ")
+	self.text = self.text:sub(1, self.cursor - 1) .. text ..
+		self.text:sub(self.cursor)
+	self.cursor = self.cursor + #text
+	call(self.on_change, self, self.text)
+end
+
+function Field:key(e)
+	local text, cursor = self.text, self.cursor
+	if e.ctrl then
+		if e.key == "v" then
+			self:insert(core.clipboard() or "")
+		elseif e.key == "c" and not self.password then
+			core.clipboard(text)
+		else
+			return false
+		end
+	elseif e.key == "left" then
+		self.cursor = cursor > 1 and prev_char(text, cursor) or 1
+	elseif e.key == "right" then
+		self.cursor = cursor <= #text and next_char(text, cursor) or cursor
+	elseif e.key == "home" then
+		self.cursor = 1
+	elseif e.key == "end" then
+		self.cursor = #text + 1
+	elseif e.key == "backspace" and cursor > 1 then
+		self.cursor = prev_char(text, cursor)
+		self.text = text:sub(1, self.cursor - 1) .. text:sub(cursor)
+		call(self.on_change, self, self.text)
+	elseif e.key == "delete" and cursor <= #text then
+		self.text = text:sub(1, cursor - 1) ..
+			text:sub(next_char(text, cursor))
+		call(self.on_change, self, self.text)
+	elseif e.key == "enter" and self.on_enter then
+		call(self.on_enter, self, text)
+	elseif e.text then
+		self:insert(e.text)
+	else
+		return false
+	end
+	return true
+end
+
+-- Scrolling is common to lists and editors -------------------------------------
+
+local Scroll = class(Control)
+local BAR = 12
+
+-- Total and visible height in pixels
+function Scroll:limit(total, visible)
+	self.total, self.visible = total, visible
+	self.top = clamp(self.top or 0, 0, math.max(total - visible, 0))
+end
+
+function Scroll:thumb(h)
+	local size = math.max(h * self.visible / self.total, 24)
+	local range = self.total - self.visible
+	return range > 0 and self.top / range * (h - size) or 0, size
+end
+
+function Scroll:draw_bar(g, w, h)
+	if self.total > self.visible then
+		local y, size = self:thumb(h - 8)
+		g:box(w - BAR + 3, y + 4, 6, size, 3,
+			self.bar and colors.thumb_held or colors.thumb)
+	end
+end
+
+-- Returns true if the event was for the bar or the wheel
+function Scroll:scroll_mouse(e)
+	local _, _, w, h = self:place()
+	if e.scroll then
+		self.top = clamp(self.top + e.scroll * 60, 0,
+			math.max(self.total - self.visible, 0))
+		return true
+	end
+	if e.kind == "down" and e.x >= w - BAR and self.total > self.visible then
+		local y, size = self:thumb(h - 8)
+		local inside = e.y >= y and e.y < y + size
+		self.bar = inside and e.y - y or size / 2
+	end
+	if self.bar and (e.kind == "down" or e.kind == "drag") then
+		local _, size = self:thumb(h - 8)
+		local free = math.max(h - 8 - size, 1)
+		self.top = math.floor(clamp((e.y - self.bar) / free, 0, 1) *
+			(self.total - self.visible))
+		return true
+	end
+	if self.bar and (e.kind == "up" or e.kind == "click") then
+		self.bar = nil
+		return true
+	end
+	return self.bar ~= nil
+end
+
+-- List -----------------------------------------------------------------------
+
+local List = class(Scroll)
+
+function List:init()
+	self.items = self.items or {}
+	self.row = self.row or 28
+	self.can_focus = true
+	self.top = 0
+	self.total, self.visible = 0, 0
+end
+
+function List:draw(g, w, h)
+	self:limit(#self.items * self.row, h - 4)
+	g:box(0, 0, w, h, 6, colors.paper)
+	local inside = g:part(1, 2, w - 2, h - 4)
+	local first = self.top // self.row + 1
+	for i = first, math.min(#self.items, first + h // self.row + 1) do
+		local item = self.items[i]
+		local y = (i - 1) * self.row - self.top
+		local x = 10
+		if i == self.selected then
+			inside:rect(0, y, w, self.row, colors.select)
+		elseif i == self.over then
+			inside:rect(0, y, w, self.row, colors.raised)
+		end
+		if type(item) == "table" and item.icon then
+			inside:icon(item.icon, x, y + (self.row - 18) / 2, 18)
+			x = x + 26
+		end
+		inside:text(x, y + (self.row - 18) // 2, type(item) == "table" and
+			tostring(item.text) or tostring(item), colors.text, 14, nil,
+			w - x - BAR - 4)
+	end
+	g:frame(0, 0, w, h, 6, self:focused() and colors.accent or
+		colors.button_border)
+	self:draw_bar(g, w, h)
+end
+
+function List:select(i)
+	if i < 1 or i > #self.items then return end
+	self.selected = i
+	-- Make it visible
+	self.top = clamp(self.top, i * self.row - self.visible,
+		(i - 1) * self.row)
+	call(self.on_select, self, i, self.items[i])
+end
+
+function List:mouse(e)
+	if self:scroll_mouse(e) then return end
+	local i = (e.y - 2 + self.top) // self.row + 1
+	self.over = e.kind ~= "leave" and self.hover and i or nil
+	if e.kind == "down" and e.left then
+		self:grab_focus()
+		local now = core.time()
+		local double = i == self.selected and self.clicked and
+			now - self.clicked < 0.5
+		self.clicked = now
+		if self.items[i] then
+			self:select(i)
+			if double then
+				call(self.on_open, self, i, self.items[i])
+			end
+		end
+	end
+end
+
+function List:key(e)
+	local i = self.selected
+	if e.key == "down" then
+		self:select((i or 0) + 1)
+	elseif e.key == "up" then
+		self:select((i or 2) - 1)
+	elseif e.key == "enter" and i then
+		call(self.on_open, self, i, self.items[i])
+	else
+		return false
+	end
+	return true
+end
+
+-- Editor of a longer text ------------------------------------------------------
+
+local Editor = class(Scroll)
+local TAB = 4
+
+function Editor:init()
+	self.size = self.size or 14
+	self.font = self.font == "sans" and "sans" or "mono"
+	self.can_focus = true
+	self.top, self.left = 0, 0
+	self.total, self.visible = 0, 0
+	self:set_text(self.text or "")
+	self.text = nil
+end
+
+-- Replace the whole text
+function Editor:set_text(text)
+	self.lines = {}
+	text = tostring(text):gsub("\r\n", "\n")
+	for line in (text .. "\n"):gmatch("(.-)\n") do
+		self.lines[#self.lines + 1] = line
+	end
+	self.line, self.col = 1, 1
+	self.from = nil -- other end of the selection { line, col }
+	self.undo_list = {}
+	self.known = 0 -- lines whose state for coloring is known
+	self.states = {}
+	self.top, self.left = 0, 0
+	self.modified = false
+	touch()
+end
+
+function Editor:get_text()
+	return table.concat(self.lines, "\n")
+end
+
+function Editor:row()
+	return math.ceil(self.size * LINE)
+end
+
+-- Selection as line, col, line, col with the start first
+function Editor:selection()
+	local f = self.from
+	if not f or (f[1] == self.line and f[2] == self.col) then return end
+	if f[1] < self.line or (f[1] == self.line and f[2] < self.col) then
+		return f[1], f[2], self.line, self.col
+	end
+	return self.line, self.col, f[1], f[2]
+end
+
+function Editor:selected_text()
+	local l1, c1, l2, c2 = self:selection()
+	if not l1 then return "" end
+	if l1 == l2 then return self.lines[l1]:sub(c1, c2 - 1) end
+	local parts = { self.lines[l1]:sub(c1) }
+	for i = l1 + 1, l2 - 1 do
+		parts[#parts + 1] = self.lines[i]
+	end
+	parts[#parts + 1] = self.lines[l2]:sub(1, c2 - 1)
+	return table.concat(parts, "\n")
+end
+
+-- Replace the text between two positions. Everything goes through this.
+function Editor:replace(l1, c1, l2, c2, text, kind)
+	local old = { from = self.from }
+	self.from = { l1, c1 }
+	self.line, self.col = l2, c2
+	old.text = self:selected_text()
+	self.from = nil
+
+	local new = {}
+	for line in (text .. "\n"):gmatch("(.-)\n") do
+		new[#new + 1] = line
+	end
+	local last = new[#new]
+	new[1] = self.lines[l1]:sub(1, c1 - 1) .. new[1]
+	local end_line, end_col = l1 + #new - 1, #new[#new] + 1
+	new[#new] = new[#new] .. self.lines[l2]:sub(c2)
+
+	local count = #self.lines
+	table.move(self.lines, l2 + 1, count, l1 + #new)
+	for i = count - (l2 - l1 + 1) + #new + 1, count do
+		self.lines[i] = nil
+	end
+	table.move(new, 1, #new, l1, self.lines)
+
+	self.line, self.col = end_line, end_col
+	self.known = math.min(self.known, l1 - 1)
+	self.modified = true
+
+	if kind ~= "undo" then
+		local list = self.undo_list
+		local prev = list[#list]
+		-- Letters typed one after another are undone together
+		if kind == "type" and prev and prev.kind == "type" and
+		    prev.l2 == l1 and prev.c2 == c1 and l1 == l2 and c1 == c2 and
+		    #new == 1 and last ~= " " then
+			prev.c2 = end_col
+		else
+			list[#list + 1] = { l1 = l1, c1 = c1, l2 = end_line,
+				c2 = end_col, text = old.text, kind = kind }
+			if #list > 200 then table.remove(list, 1) end
+		end
+	end
+	self.follow = true
+	call(self.on_change, self)
+end
+
+function Editor:undo()
+	local u = table.remove(self.undo_list)
+	if u then
+		self:replace(u.l1, u.c1, u.l2, u.c2, u.text, "undo")
+	end
+end
+
+function Editor:insert(text, kind)
+	local l1, c1, l2, c2 = self:selection()
+	if not l1 then
+		l1, c1, l2, c2 = self.line, self.col, self.line, self.col
+	end
+	self:replace(l1, c1, l2, c2, text, kind)
+end
+
+-- Move the cursor, the selection grows if keep is set
+function Editor:move(line, col, keep)
+	if keep then
+		self.from = self.from or { self.line, self.col }
+	else
+		self.from = nil
+	end
+	self.line = clamp(line, 1, #self.lines)
+	self.col = clamp(col, 1, #self.lines[self.line] + 1)
+	self.follow = true
+end
+
+function Editor:width_to(line, col)
+	return core.text_width(self.lines[line]:sub(1, col - 1), self.size,
+		self.font)
+end
+
+function Editor:gutter()
+	return self.numbers and core.text_width("0", self.size, "mono") *
+		math.max(#tostring(#self.lines), 2) + 18 or 10
+end
+
+function Editor:draw(g, w, h)
+	local row = self:row()
+	local pad = 6
+	local gutter = self:gutter()
+	local width = w - gutter - BAR
+
+	-- Room under the last line is pleasant for writing
+	self:limit(#self.lines * row, h - 2 * pad)
+	if self.follow then
+		self.top = clamp(self.top, self.line * row - self.visible,
+			(self.line - 1) * row)
+		local x = self:width_to(self.line, self.col)
+		self.left = clamp(self.left, math.max(x - width + 10, 0),
+			math.max(x - 10, 0))
+		self.follow = false
+	end
+
+	g:box(0, 0, w, h, self.square and 0 or 6, colors.paper)
+	local l1, c1, l2, c2 = self:selection()
+	local first = self.top // row + 1
+	local last = math.min(#self.lines, first + h // row + 1)
+	local margin = g:part(0, pad, gutter, h - 2 * pad)
+	local inside = g:part(gutter, pad, width, h - 2 * pad)
+	if self.colorize then self:find_states(last) end
+
+	for i = first, last do
+		local y = (i - 1) * row - self.top
+		local text = self.lines[i]
+		if self.numbers then
+			local n = tostring(i)
+			margin:text(gutter - 12 - core.text_width(n, self.size,
+				"mono"), y, n, i == self.line and colors.dim or
+				colors.off, self.size, "mono")
+		end
+		if i == self.mark then
+			inside:rect(0, y, width, row, 0x4a1f28)
+		elseif i == self.line and self:focused() and not l1 then
+			inside:rect(0, y, width, row, 0x111c2a)
+		end
+		if l1 and i >= l1 and i <= l2 then
+			local x1 = i == l1 and self:width_to(i, c1) or 0
+			local x2 = i == l2 and self:width_to(i, c2) or
+				self:width_to(i, #text + 1) + 6
+			inside:rect(x1 - self.left, y, x2 - x1, row, colors.select)
+		end
+		if self.colorize then
+			local x = -self.left
+			for _, part in ipairs((self.colorize(text,
+				self.states[i - 1]))) do
+				x = inside:text(x, y + 1, part[1], part[2],
+					self.size, self.font)
+				if x > width then break end
+			end
+		else
+			inside:text(-self.left, y + 1, text, colors.text, self.size,
+				self.font)
+		end
+		if i == self.line and self:focused() then
+			inside:rect(self:width_to(i, self.col) - self.left, y, 2,
+				row, colors.accent)
+		end
+	end
+	if not self.square then
+		g:frame(0, 0, w, h, 6, self:focused() and colors.accent or
+			colors.button_border)
+	end
+	self:draw_bar(g, w, h)
+end
+
+-- Function colorize(line, state) returns pieces { text, color } and the state
+-- for the next line
+function Editor:find_states(last)
+	for i = self.known + 1, last do
+		local _, state = self.colorize(self.lines[i], self.states[i - 1])
+		self.states[i] = state
+	end
+	self.known = math.max(self.known, last)
+end
+
+function Editor:mouse(e)
+	if self:scroll_mouse(e) then return end
+	if not ((e.kind == "down" or e.kind == "drag") and e.left) then return end
+	if e.kind == "down" then self:grab_focus() end
+	local line = clamp((e.y - 6 + self.top) // self:row() + 1, 1, #self.lines)
+	local col = pos_at(self.lines[line], e.x - self:gutter() + self.left,
+		self.size, self.font)
+	self:move(line, col, e.kind == "drag" or e.shift)
+end
+
+function Editor:key(e)
+	local line, col = self.line, self.col
+	local text = self.lines[line]
+	local page = math.max(self.visible // self:row() - 1, 1)
+	local l1, c1, l2, c2 = self:selection()
+
+	if e.ctrl then
+		if e.key == "a" then
+			self:move(1, 1)
+			self:move(#self.lines, math.huge, true)
+		elseif e.key == "c" or e.key == "x" then
+			if l1 then core.clipboard(self:selected_text()) end
+			if l1 and e.key == "x" and not self.readonly then
+				self:insert("")
+			end
+		elseif e.key == "v" and not self.readonly then
+			self:insert((core.clipboard() or ""):gsub("\r", ""), "paste")
+		elseif e.key == "z" and not self.readonly then
+			self:undo()
+		elseif e.key == "home" then
+			self:move(1, 1, e.shift)
+		elseif e.key == "end" then
+			self:move(#self.lines, math.huge, e.shift)
+		else
+			return false
+		end
+	elseif e.key == "left" then
+		if col > 1 then
+			self:move(line, prev_char(text, col), e.shift)
+		elseif line > 1 then
+			self:move(line - 1, math.huge, e.shift)
+		end
+	elseif e.key == "right" then
+		if col <= #text then
+			self:move(line, next_char(text, col), e.shift)
+		elseif line < #self.lines then
+			self:move(line + 1, 1, e.shift)
+		end
+	elseif e.key == "up" or e.key == "down" or e.key == "pageup" or
+	    e.key == "pagedown" then
+		local by = (e.key == "up" or e.key == "down") and 1 or page
+		if e.key == "up" or e.key == "pageup" then by = -by end
+		local to = clamp(line + by, 1, #self.lines)
+		self:move(to, pos_at(self.lines[to], self:width_to(line, col),
+			self.size, self.font), e.shift)
+	elseif e.key == "home" then
+		local start = text:find("%S") or 1
+		self:move(line, col == start and 1 or start, e.shift)
+	elseif e.key == "end" then
+		self:move(line, #text + 1, e.shift)
+	elseif self.readonly then
+		return false
+	elseif e.key == "backspace" then
+		if l1 then
+			self:insert("")
+		elseif col > 1 then
+			self:replace(line, prev_char(text, col), line, col, "")
+		elseif line > 1 then
+			self:replace(line - 1, #self.lines[line - 1] + 1, line, 1, "")
+		end
+	elseif e.key == "delete" then
+		if l1 then
+			self:insert("")
+		elseif col <= #text then
+			self:replace(line, col, line, next_char(text, col), "")
+		elseif line < #self.lines then
+			self:replace(line, #text + 1, line + 1, 1, "")
+		end
+	elseif e.key == "enter" then
+		-- Keep the indentation
+		self:insert("\n" .. text:sub(1, col - 1):match("^[ \t]*"))
+	elseif e.key == "tab" then
+		self:insert("\t")
+	elseif e.text then
+		self:insert(e.text, "type")
+	else
+		return false
+	end
+	return true
+end
+
+-- Canvas ---------------------------------------------------------------------
+
+local Canvas = class(Control)
+
+function Canvas:init()
+	self.can_focus = self.on_key ~= nil
+end
+
+function Canvas:draw(g, w, h)
+	if self.on_draw then self.on_draw(g, w, h) end
+end
+
+function Canvas:mouse(e)
+	if e.kind == "down" and self.can_focus then self:grab_focus() end
+	call(self.on_mouse, e)
+end
+
+function Canvas:key(e)
+	if self.on_key then
+		return call(self.on_key, e) ~= false
+	end
+	return false
+end
+
+------------------------------------------------------------------------------
+-- Windows
+------------------------------------------------------------------------------
+
+local Window = {}
+Window.__index = Window
+
+local classes = {
+	label = Label, button = Button, check = Check, slider = Slider,
+	progress = Progress, field = Field, list = List, editor = Editor,
+	canvas = Canvas
+}
+
+for name, c in pairs(classes) do
+	Window[name] = function(self, options)
+		local control = setmetatable({}, c)
+		for k, v in pairs(options or {}) do
+			control[k] = v
+		end
+		control.window = self
+		control:init()
+		self.controls[#self.controls + 1] = control
+		if control.can_focus and not self.focus then
+			self.focus = control
+		end
+		touch()
+		return control
+	end
+end
+
+function ui.window(options)
+	local w = setmetatable({}, Window)
+	for k, v in pairs(options or {}) do
+		w[k] = v
+	end
+	w.controls = {}
+	w.active = true
+	w.dirty = true
+	w.name = tostring(w.title or "Lua")
+	w.title = nil
+	w.handle = core.open(w.name, w.icon, w.width or 320, w.height or 200,
+		w.resizable)
+	windows[#windows + 1] = w
+	return w
+end
+
+function Window:size()
+	return self.handle:size()
+end
+
+function Window:set_title(title)
+	self.handle:title(title)
+	self.dirty = true
+end
+
+-- Close the window. Function on_close can return false to keep it.
+function Window:close(force)
+	if self.closed then return end
+	if not force and call(self.on_close, self) == false then return end
+	if self.closed then return end
+	self.closed = true
+	self.handle:close()
+	for i, w in ipairs(windows) do
+		if w == self then
+			table.remove(windows, i)
+			break
+		end
+	end
+end
+
+function Window:redraw()
+	self.dirty = false
+	local g = self.handle:draw()
+	local w, h = g:size()
+	g:rect(0, 0, w, h, self.color or colors.face)
+	if self.on_draw then self.on_draw(g, w, h) end
+	for _, c in ipairs(self.controls) do
+		if not c.hidden then
+			local x, y, cw, ch = c:place()
+			c:draw(g:part(x, y, cw, ch), cw, ch)
+		end
+	end
+	self.handle:show()
+end
+
+function Window:control_at(x, y)
+	for i = #self.controls, 1, -1 do
+		local c = self.controls[i]
+		if not c.hidden and c:contains(x, y) then return c end
+	end
+end
+
+function Window:on_event_mouse(e)
+	local over = e.kind ~= "leave" and self:control_at(e.x, e.y) or nil
+
+	if self.over ~= over then
+		if self.over then
+			self.over.hover = false
+			if self.over ~= self.held then
+				self.over:mouse({ type = "mouse", kind = "leave",
+					x = -1, y = -1 })
+			end
+		end
+		self.over = over
+		if over then over.hover = true end
+		self.dirty = true
+	end
+	if e.kind == "down" then
+		self.held = over
+	end
+
+	-- The control which was pressed gets everything until it is released
+	local target = self.held or over
+	if e.kind == "up" or e.kind == "click" then self.held = nil end
+	if target then
+		local x, y = target:place()
+		e.x, e.y = e.x - x, e.y - y
+		if e.kind ~= "move" or e.scroll or target.on_mouse or
+		    target.items then
+			self.dirty = true
+		end
+		target:mouse(e)
+	elseif self.on_mouse then
+		call(self.on_mouse, e)
+	end
+end
+
+function Window:on_event_key(e)
+	self.dirty = true
+	if self.focus and not self.focus.hidden and self.focus:key(e) then
+		return
+	end
+	if e.key == "tab" then
+		-- Go to the next control
+		local count = #self.controls
+		local start = 0
+		for i, c in ipairs(self.controls) do
+			if c == self.focus then start = i end
+		end
+		for i = 1, count do
+			local c = self.controls[(start + i - 1) % count + 1]
+			if c.can_focus and not c.hidden then
+				self.focus = c
+				return
+			end
+		end
+	elseif e.key == "enter" then
+		for _, c in ipairs(self.controls) do
+			if c.primary and not c.disabled and not c.hidden then
+				return call(c.on_click, c)
+			end
+		end
+	end
+	if self.on_key then
+		call(self.on_key, e)
+	elseif e.key == "escape" and self == modal then
+		self:close()
+	end
+end
+
+------------------------------------------------------------------------------
+-- Main loop
+------------------------------------------------------------------------------
+
+local function find_window(handle)
+	for _, w in ipairs(windows) do
+		if w.handle == handle then return w end
+	end
+end
+
+local function process(e)
+	local w = find_window(e.window)
+	if not w then return end
+
+	if e.type == "resize" then
+		-- It has to be confirmed by drawing
+		w:redraw()
+		call(w.on_resize, w)
+		return
+	elseif e.type == "focus" then
+		w.active = e.focused
+		w.dirty = true
+		if e.focused and modal and w ~= modal then modal.handle:focus() end
+		return
+	elseif e.type == "redraw" then
+		w.dirty = true
+		return
+	end
+
+	if modal and w ~= modal then return end
+	if e.type == "close" then
+		w:close()
+	elseif e.type == "mouse" then
+		w:on_event_mouse(e)
+	elseif e.type == "key" then
+		w:on_event_key(e)
+	end
+end
+
+local function run_timers()
+	local now = core.time()
+	for i = #timers, 1, -1 do
+		local t = timers[i]
+		if t and not t.stopped and t.at <= now then
+			if t.interval then
+				-- Skip those which could not be done in time
+				t.at = math.max(t.at + t.interval, now)
+			else
+				t.stopped = true
+			end
+			call(t.func, t)
+		end
+	end
+	for i = #timers, 1, -1 do
+		if timers[i].stopped then table.remove(timers, i) end
+	end
+end
+
+local function loop(done)
+	while not done() do
+		for _, w in ipairs({ table.unpack(windows) }) do
+			if w.dirty and not w.closed then w:redraw() end
+		end
+
+		local wait = 1
+		local now = core.time()
+		for _, t in ipairs(timers) do
+			wait = math.min(wait, math.max(t.at - now, 0))
+		end
+
+		-- Draw only once after more events
+		local e = core.wait(wait)
+		local count = 0
+		while e do
+			process(e)
+			count = count + 1
+			e = count < 50 and not done() and core.wait(0) or nil
+		end
+		if not done() then run_timers() end
+	end
+end
+
+-- Process events until all windows are closed or ui.quit() is called
+function ui.run()
+	stop = false
+	loop(function()
+		return stop or #windows == 0
+	end)
+end
+
+function ui.quit()
+	stop = true
+end
+
+local function add_timer(seconds, interval, func)
+	assert(type(func) == "function", "function expected")
+	local t = { at = core.time() + seconds, interval = interval, func = func }
+	function t:stop()
+		self.stopped = true
+	end
+	timers[#timers + 1] = t
+	return t
+end
+
+-- Call the function repeatedly
+function ui.timer(seconds, func)
+	seconds = math.max(seconds, 0.01)
+	return add_timer(seconds, seconds, func)
+end
+
+-- Call the function once
+function ui.after(seconds, func)
+	return add_timer(seconds, nil, func)
+end
+
+function ui.image(path)
+	return core.load_image(path)
+end
+
+------------------------------------------------------------------------------
+-- Dialogs, they wait for the user
+------------------------------------------------------------------------------
+
+local function run_modal(w)
+	local previous = modal
+	modal = w
+	loop(function()
+		return w.closed or stop
+	end)
+	w:close(true)
+	modal = previous
+	if modal then modal.handle:focus() end
+	touch()
+end
+
+-- Break lines which are too long
+local function wrap(text, width, size, font)
+	local lines = {}
+	for line in (text .. "\n"):gmatch("(.-)\n") do
+		local current = ""
+		for space, word in line:gmatch("(%s*)(%S+)") do
+			if current ~= "" and core.text_width(current .. space .. word,
+			    size, font) > width then
+				lines[#lines + 1] = current
+				current = word
+			else
+				current = current .. space .. word
+			end
+		end
+		lines[#lines + 1] = current
+	end
+	return lines
+end
+
+-- Show a message
+function ui.message(title, text, font)
+	text = tostring(text)
+	local w
+	if font then
+		w = ui.window { title = title, width = 560, height = 300,
+			resizable = true, icon = "help" }
+		local e = w:editor { x = 14, y = 14, w = -14, h = -58,
+			readonly = true }
+		e:set_text(text)
+	else
+		local lines = wrap(text, 330)
+		w = ui.window { title = title, width = 380, icon = "help",
+			height = #lines * 19 + 90 }
+		w:label { x = 24, y = 22, w = -20, h = #lines * 19,
+			text = table.concat(lines, "\n") }
+	end
+	w:button { x = -104, y = -44, w = 90, text = "OK", primary = true,
+		on_click = function() w:close() end }
+	run_modal(w)
+end
+
+-- Ask a question, returns true or false
+function ui.ask(title, text, yes, no)
+	local lines = wrap(tostring(text), 330)
+	local w = ui.window { title = title, width = 380, icon = "help",
+		height = #lines * 19 + 90 }
+	local answer = false
+	w:label { x = 24, y = 22, w = -20, h = #lines * 19,
+		text = table.concat(lines, "\n") }
+	w:button { x = -204, y = -44, w = 90, text = no or "No",
+		on_click = function() w:close() end }
+	w:button { x = -104, y = -44, w = 90, text = yes or "Yes", primary = true,
+		on_click = function()
+			answer = true
+			w:close()
+		end }
+	run_modal(w)
+	return answer
+end
+
+-- Ask for a text, returns nil if the user cancels it
+function ui.prompt(title, text, value)
+	local w = ui.window { title = title, width = 420, height = 142,
+		icon = "help" }
+	local answer
+	local field
+	local function accept()
+		answer = field.text
+		w:close()
+	end
+	w:label { x = 20, y = 18, w = -20, text = text }
+	field = w:field { x = 20, y = 46, w = -20, text = value or "",
+		on_enter = accept }
+	w:button { x = -204, y = -44, w = 90, text = "Cancel",
+		on_click = function() w:close() end }
+	w:button { x = -104, y = -44, w = 90, text = "OK", primary = true,
+		on_click = accept }
+	run_modal(w)
+	return answer
+end
+
+return ui

@@ -1,4 +1,8 @@
 :_
+/app/lua -g /usr/share/lua/editor.lua,code,Lua Editor
+&lua,star,Lua Programs
+terminal /app/lua,utilities-terminal,Lua Console
+-
 terminal /app/bdsh,utilities-terminal,Terminal
 terminal /app/edit,code,Text Editor
 terminal /app/nav,folder,Navigator
@@ -10,3 +14,9 @@ terminal /app/top,utilities-terminal,Top
 /app/vgfxdemo,applications-painting,Vector Graphics
 /app/gfxdemo,applications-painting,GFX Demo
 /app/uidemo,applications-generic,UI Demo
+:lua
+/app/lua -g /usr/share/lua/examples/hello.lua,applications-generic,Hello
+/app/lua -g /usr/share/lua/examples/calculator.lua,calculator,Calculator
+/app/lua -g /usr/share/lua/examples/clock.lua,clock,Clock
+/app/lua -g /usr/share/lua/examples/notepad.lua,file,Notepad
+/app/lua -g /usr/share/lua/examples/paint.lua,applications-painting,Paint

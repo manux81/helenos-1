@@ -63,6 +63,7 @@ apps = [
 	'killall',
 	'kio',
 	'loc',
+	'lua',
 	'logset',
 	'lprint',
 	'mixerctl',

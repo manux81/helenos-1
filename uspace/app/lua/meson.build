@@ -1,0 +1,19 @@
+# Lua interpreter with windows
+
+deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx' ]
+c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
+src = files(
+	'core.c',
+	'main.c',
+)
+
+installed_data += [
+	{ 'src': 'share/ui.lua', 'name': 'ui.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/ui.txt', 'name': 'ui.txt', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/examples/calculator.lua', 'name': 'calculator.lua', 'dir': '/usr/share/lua/examples' },
+	{ 'src': 'share/examples/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/examples' },
+	{ 'src': 'share/examples/hello.lua', 'name': 'hello.lua', 'dir': '/usr/share/lua/examples' },
+	{ 'src': 'share/examples/notepad.lua', 'name': 'notepad.lua', 'dir': '/usr/share/lua/examples' },
+	{ 'src': 'share/examples/paint.lua', 'name': 'paint.lua', 'dir': '/usr/share/lua/examples' },
+]
