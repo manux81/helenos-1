@@ -256,12 +256,117 @@ static errno_t load_ca(https_t *https, const char *path)
 	return rc;
 }
 
+/** Connection to be closed */
+typedef struct {
+	tcp_t *tcp;
+	tcp_conn_t *conn;
+} closing_t;
+
+static errno_t close_fibril(void *arg)
+{
+	closing_t *closing = arg;
+
+	if (closing->conn != NULL)
+		tcp_conn_destroy(closing->conn);
+	tcp_destroy(closing->tcp);
+	free(closing);
+	return EOK;
+}
+
+/** Close a TCP connection without waiting for it.
+ *
+ * The TCP service answers only after the other side has closed the
+ * connection too, which can take many seconds.
+ */
+static void net_close(tcp_t *tcp, tcp_conn_t *conn)
+{
+	closing_t *closing;
+	fid_t fid = 0;
+
+	if (tcp == NULL)
+		return;
+
+	closing = calloc(1, sizeof(closing_t));
+	if (closing != NULL) {
+		closing->tcp = tcp;
+		closing->conn = conn;
+		fid = fibril_create(close_fibril, closing);
+	}
+
+	if (fid != 0) {
+		fibril_add_ready(fid);
+		return;
+	}
+
+	free(closing);
+	if (conn != NULL)
+		tcp_conn_destroy(conn);
+	tcp_destroy(tcp);
+}
+
+/** Connect to a server using the given version of IP.
+ *
+ * @param https Connection
+ * @param host Host name or address
+ * @param ver Version of IP
+ * @return EOK on success or an error code
+ */
+static errno_t net_connect(https_t *https, const char *host, ip_ver_t ver)
+{
+	mbedtls_ms_time_t start;
+	inet_ep2_t epp;
+	const char *msg;
+	errno_t rc;
+
+	inet_ep2_init(&epp);
+	epp.remote.port = https->params.port;
+	rc = inet_host_plookup_one(host, ver, &epp.remote.addr, NULL, &msg);
+	if (rc != EOK) {
+		return set_error(https, rc, "Cannot find address of %s, is the "
+		    "network connected?", host);
+	}
+
+	rc = tcp_create(&https->tcp);
+	if (rc == EOK) {
+		rc = tcp_conn_create(https->tcp, &epp, NULL, NULL,
+		    &https->conn);
+	}
+	if (rc != EOK) {
+		(void) set_error(https, rc, "Cannot connect to %s: %s", host,
+		    str_error(rc));
+		goto error;
+	}
+
+	start = mbedtls_ms_time();
+	while (!https->conn->connected) {
+		if (https->conn->conn_failed || https->conn->conn_reset) {
+			rc = set_error(https, EREFUSED, "%s refused the "
+			    "connection", host);
+			goto error;
+		}
+		if (https->params.cancel != NULL && *https->params.cancel) {
+			rc = set_error(https, EINTR, "Stopped");
+			goto error;
+		}
+		if (mbedtls_ms_time() - start > 30000) {
+			rc = set_error(https, ETIMEOUT, "%s does not answer",
+			    host);
+			goto error;
+		}
+		fibril_usleep(poll_usec);
+	}
+
+	return EOK;
+error:
+	net_close(https->tcp, https->conn);
+	https->tcp = NULL;
+	https->conn = NULL;
+	return rc;
+}
+
 static errno_t https_open(https_t *https)
 {
 	const char *host = https->params.host;
-	const char *msg;
-	inet_ep2_t epp;
-	mbedtls_ms_time_t start;
 	errno_t rc;
 	int ret;
 
@@ -304,36 +409,20 @@ static errno_t https_open(https_t *https)
 		return set_tls_error(https, "Cannot start TLS", ret);
 	mbedtls_ssl_set_bio(&https->ssl, https, net_send, net_recv, NULL);
 
-	inet_ep2_init(&epp);
-	epp.remote.port = https->params.port;
-	rc = inet_host_plookup_one(host, ip_any, &epp.remote.addr, NULL, &msg);
-	if (rc != EOK) {
-		return set_error(https, rc, "Cannot find address of %s, is the "
-		    "network connected?", host);
-	}
+	/* A server may have an IPv6 address even if we have no such network */
+	rc = net_connect(https, host, ip_v4);
+	if (rc != EOK && rc != EINTR) {
+		char first[sizeof(https->error)];
 
-	rc = tcp_create(&https->tcp);
-	if (rc == EOK) {
-		rc = tcp_conn_create(https->tcp, &epp, NULL, NULL,
-		    &https->conn);
-	}
-	if (rc != EOK)
-		return set_error(https, rc, "Cannot connect to %s", host);
-
-	start = mbedtls_ms_time();
-	while (!https->conn->connected) {
-		if (https->conn->conn_failed || https->conn->conn_reset) {
-			return set_error(https, EREFUSED, "%s refused the "
-			    "connection", host);
+		str_cpy(first, sizeof(first), https->error);
+		if (net_connect(https, host, ip_v6) != EOK) {
+			str_cpy(https->error, sizeof(https->error), first);
+			return rc;
 		}
-		if (https->params.cancel != NULL && *https->params.cancel)
-			return set_error(https, EINTR, "Stopped");
-		if (mbedtls_ms_time() - start > 30000) {
-			return set_error(https, ETIMEOUT, "%s does not answer",
-			    host);
-		}
-		fibril_usleep(poll_usec);
+	} else if (rc != EOK) {
+		return rc;
 	}
+	https->error[0] = '\0';
 
 	ret = mbedtls_ssl_handshake(&https->ssl);
 	if (ret != 0)
@@ -492,54 +581,6 @@ bool https_reusable(https_t *https)
 const char *https_error(https_t *https)
 {
 	return https->error[0] != '\0' ? https->error : "Unknown error";
-}
-
-/** Connection to be closed */
-typedef struct {
-	tcp_t *tcp;
-	tcp_conn_t *conn;
-} closing_t;
-
-static errno_t close_fibril(void *arg)
-{
-	closing_t *closing = arg;
-
-	if (closing->conn != NULL)
-		tcp_conn_destroy(closing->conn);
-	tcp_destroy(closing->tcp);
-	free(closing);
-	return EOK;
-}
-
-/** Close a TCP connection without waiting for it.
- *
- * The TCP service answers only after the other side has closed the
- * connection too, which can take many seconds.
- */
-static void net_close(tcp_t *tcp, tcp_conn_t *conn)
-{
-	closing_t *closing;
-	fid_t fid = 0;
-
-	if (tcp == NULL)
-		return;
-
-	closing = calloc(1, sizeof(closing_t));
-	if (closing != NULL) {
-		closing->tcp = tcp;
-		closing->conn = conn;
-		fid = fibril_create(close_fibril, closing);
-	}
-
-	if (fid != 0) {
-		fibril_add_ready(fid);
-		return;
-	}
-
-	free(closing);
-	if (conn != NULL)
-		tcp_conn_destroy(conn);
-	tcp_destroy(tcp);
 }
 
 /** Close the connection.
