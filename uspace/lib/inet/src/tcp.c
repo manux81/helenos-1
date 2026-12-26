@@ -556,6 +556,9 @@ errno_t tcp_conn_recv(tcp_conn_t *conn, void *buf, size_t bsize, size_t *nrecv)
 
 	if (rc != EOK) {
 		async_forget(req);
+		/* There will be an event when more data arrives */
+		if (rc == EAGAIN)
+			conn->data_avail = false;
 		fibril_mutex_unlock(&conn->lock);
 		return rc;
 	}
@@ -563,6 +566,8 @@ errno_t tcp_conn_recv(tcp_conn_t *conn, void *buf, size_t bsize, size_t *nrecv)
 	errno_t retval;
 	async_wait_for(req, &retval);
 	if (retval != EOK) {
+		if (retval == EAGAIN)
+			conn->data_avail = false;
 		fibril_mutex_unlock(&conn->lock);
 		return retval;
 	}

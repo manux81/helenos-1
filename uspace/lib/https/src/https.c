@@ -1,0 +1,565 @@
+/*
+ * Copyright (c) 2026 Manuele Conti
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * - Redistributions of source code must retain the above copyright
+ *   notice, this list of conditions and the following disclaimer.
+ * - Redistributions in binary form must reproduce the above copyright
+ *   notice, this list of conditions and the following disclaimer in the
+ *   documentation and/or other materials provided with the distribution.
+ * - The name of the author may not be used to endorse or promote products
+ *   derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+/** @addtogroup libhttps
+ * @{
+ */
+/**
+ * @file Client of HTTP over TLS
+ */
+
+#include <errno.h>
+#include <fibril.h>
+#include <https/https.h>
+#include <inet/addr.h>
+#include <inet/endpoint.h>
+#include <inet/host.h>
+#include <inet/tcp.h>
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#include <mbedtls/error.h>
+#include <mbedtls/platform_time.h>
+#include <mbedtls/platform_util.h>
+#include <mbedtls/sha256.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <mem.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <str.h>
+#include <str_error.h>
+#include <time.h>
+#include "body.h"
+
+#define CA_FILE "/cfg/ssl/ca.pem"
+
+enum {
+	default_timeout = 120,
+	poll_usec = 5000,
+	/** Limit of one transfer to the TCP service */
+	max_send = 16384
+};
+
+struct https {
+	https_params_t params;
+	tcp_t *tcp;
+	tcp_conn_t *conn;
+	mbedtls_ssl_context ssl;
+	mbedtls_ssl_config config;
+	mbedtls_x509_crt ca;
+	mbedtls_entropy_context entropy;
+	mbedtls_ctr_drbg_context drbg;
+	body_t body;
+	/** Response is being received or was not read to the end */
+	bool busy;
+	/** Error of the network below TLS */
+	errno_t net_rc;
+	char error[256];
+};
+
+/** Broken-down time for verification of certificates. */
+struct tm *mbedtls_platform_gmtime_r(const mbedtls_time_t *tt, struct tm *tm)
+{
+	return time_utc2tm(*tt, tm) == EOK ? tm : NULL;
+}
+
+/** Milliseconds from start of the system. */
+mbedtls_ms_time_t mbedtls_ms_time(void)
+{
+	struct timespec ts;
+
+	getuptime(&ts);
+	return (mbedtls_ms_time_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int entropy_poll(void *arg, unsigned char *data, size_t size,
+    size_t *rsize)
+{
+	(void) arg;
+
+	*rsize = 0;
+	if (https_random(data, size) != EOK)
+		return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+	*rsize = size;
+	return 0;
+}
+
+static errno_t set_error(https_t *https, errno_t rc, const char *fmt, ...)
+{
+	va_list ap;
+
+	va_start(ap, fmt);
+	(void) vsnprintf(https->error, sizeof(https->error), fmt, ap);
+	va_end(ap);
+	return rc;
+}
+
+/** Describe error of the TLS library. */
+static errno_t set_tls_error(https_t *https, const char *what, int code)
+{
+	char text[160];
+	uint32_t flags;
+
+	if (https->net_rc != EOK) {
+		return set_error(https, https->net_rc, "%s: %s", what,
+		    https->net_rc == ETIMEOUT ? "the server does not answer" :
+		    https->net_rc == EINTR ? "stopped" :
+		    "the connection was lost");
+	}
+
+	flags = code == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ?
+	    mbedtls_ssl_get_verify_result(&https->ssl) : 0;
+	if (flags != 0) {
+		(void) mbedtls_x509_crt_verify_info(text, sizeof(text), "",
+		    flags);
+		char *nl = str_chr(text, '\n');
+		if (nl != NULL)
+			*nl = '\0';
+		return set_error(https, EPERM, "The server cannot be trusted: "
+		    "%s", text);
+	}
+
+	mbedtls_strerror(code, text, sizeof(text));
+	return set_error(https, EIO, "%s: %s", what, text);
+}
+
+static int net_send(void *arg, const unsigned char *data, size_t size)
+{
+	https_t *https = arg;
+
+	if (size > max_send)
+		size = max_send;
+	if (https->conn->conn_reset) {
+		https->net_rc = ECONNRESET;
+		return MBEDTLS_ERR_SSL_CONN_EOF;
+	}
+	https->net_rc = tcp_conn_send(https->conn, data, size);
+	return https->net_rc == EOK ? (int) size : MBEDTLS_ERR_SSL_CONN_EOF;
+}
+
+/** Receive data, but do not wait forever and let the user stop it. */
+static int net_recv(void *arg, unsigned char *data, size_t size)
+{
+	https_t *https = arg;
+	mbedtls_ms_time_t start = mbedtls_ms_time();
+	size_t n;
+	errno_t rc;
+
+	while (true) {
+		if (https->params.cancel != NULL && *https->params.cancel) {
+			https->net_rc = EINTR;
+			return MBEDTLS_ERR_SSL_TIMEOUT;
+		}
+
+		/* Do not bother the service until it says that there is something */
+		rc = https->conn->data_avail ?
+		    tcp_conn_recv(https->conn, data, size, &n) : EAGAIN;
+		if (rc == EOK)
+			return n;
+		if (rc != EAGAIN || https->conn->conn_reset) {
+			https->net_rc = rc != EAGAIN ? rc : ECONNRESET;
+			return MBEDTLS_ERR_SSL_CONN_EOF;
+		}
+
+		if (mbedtls_ms_time() - start >
+		    (mbedtls_ms_time_t) https->params.timeout * 1000) {
+			https->net_rc = ETIMEOUT;
+			return MBEDTLS_ERR_SSL_TIMEOUT;
+		}
+
+		fibril_usleep(poll_usec);
+	}
+}
+
+/** Initialize parameters of a connection. */
+void https_params_init(https_params_t *params)
+{
+	memset(params, 0, sizeof(*params));
+	params->port = 443;
+	params->timeout = default_timeout;
+}
+
+/** Load trusted certificates.
+ *
+ * @param https Connection
+ * @param path Name of file in the PEM format
+ * @return EOK on success or an error code
+ */
+static errno_t load_ca(https_t *https, const char *path)
+{
+	errno_t rc = EOK;
+	size_t size;
+	char *data;
+	FILE *f;
+	long len;
+
+	f = fopen(path, "rb");
+	if (f == NULL) {
+		return set_error(https, ENOENT, "Cannot open file with "
+		    "certificates %s", path);
+	}
+
+	if (fseek(f, 0, SEEK_END) != 0 || (len = ftell(f)) <= 0 ||
+	    len > 4 * 1024 * 1024 || fseek(f, 0, SEEK_SET) != 0) {
+		fclose(f);
+		return set_error(https, EIO, "Cannot read %s", path);
+	}
+
+	size = len;
+	data = malloc(size + 1);
+	if (data == NULL) {
+		fclose(f);
+		return ENOMEM;
+	}
+
+	if (fread(data, 1, size, f) != size) {
+		rc = set_error(https, EIO, "Cannot read %s", path);
+	} else {
+		data[size] = '\0';
+		/* Some may use algorithms we do not have, that is not an error */
+		(void) mbedtls_x509_crt_parse(&https->ca, (uint8_t *) data,
+		    size + 1);
+		if (https->ca.version == 0) {
+			rc = set_error(https, EINVAL,
+			    "There are no certificates in %s", path);
+		}
+	}
+
+	free(data);
+	fclose(f);
+	return rc;
+}
+
+static errno_t https_open(https_t *https)
+{
+	const char *host = https->params.host;
+	const char *msg;
+	inet_ep2_t epp;
+	mbedtls_ms_time_t start;
+	errno_t rc;
+	int ret;
+
+	/* TLS first, there is no point in connecting without it */
+	mbedtls_entropy_init(&https->entropy);
+	mbedtls_ctr_drbg_init(&https->drbg);
+	mbedtls_ssl_init(&https->ssl);
+	mbedtls_ssl_config_init(&https->config);
+	mbedtls_x509_crt_init(&https->ca);
+
+	ret = mbedtls_entropy_add_source(&https->entropy, entropy_poll, NULL,
+	    32, MBEDTLS_ENTROPY_SOURCE_STRONG);
+	if (ret == 0) {
+		ret = mbedtls_ctr_drbg_seed(&https->drbg, mbedtls_entropy_func,
+		    &https->entropy, NULL, 0);
+	}
+	if (ret != 0) {
+		return set_error(https, ENOTSUP, "The processor has no "
+		    "generator of random numbers (RDRAND)");
+	}
+
+	rc = load_ca(https, https->params.ca_file != NULL ?
+	    https->params.ca_file : CA_FILE);
+	if (rc != EOK)
+		return rc;
+
+	ret = mbedtls_ssl_config_defaults(&https->config, MBEDTLS_SSL_IS_CLIENT,
+	    MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+	if (ret == 0) {
+		mbedtls_ssl_conf_authmode(&https->config,
+		    MBEDTLS_SSL_VERIFY_REQUIRED);
+		mbedtls_ssl_conf_ca_chain(&https->config, &https->ca, NULL);
+		mbedtls_ssl_conf_rng(&https->config, mbedtls_ctr_drbg_random,
+		    &https->drbg);
+		ret = mbedtls_ssl_setup(&https->ssl, &https->config);
+	}
+	if (ret == 0)
+		ret = mbedtls_ssl_set_hostname(&https->ssl, host);
+	if (ret != 0)
+		return set_tls_error(https, "Cannot start TLS", ret);
+	mbedtls_ssl_set_bio(&https->ssl, https, net_send, net_recv, NULL);
+
+	inet_ep2_init(&epp);
+	epp.remote.port = https->params.port;
+	rc = inet_host_plookup_one(host, ip_any, &epp.remote.addr, NULL, &msg);
+	if (rc != EOK) {
+		return set_error(https, rc, "Cannot find address of %s, is the "
+		    "network connected?", host);
+	}
+
+	rc = tcp_create(&https->tcp);
+	if (rc == EOK) {
+		rc = tcp_conn_create(https->tcp, &epp, NULL, NULL,
+		    &https->conn);
+	}
+	if (rc != EOK)
+		return set_error(https, rc, "Cannot connect to %s", host);
+
+	start = mbedtls_ms_time();
+	while (!https->conn->connected) {
+		if (https->conn->conn_failed || https->conn->conn_reset) {
+			return set_error(https, EREFUSED, "%s refused the "
+			    "connection", host);
+		}
+		if (https->params.cancel != NULL && *https->params.cancel)
+			return set_error(https, EINTR, "Stopped");
+		if (mbedtls_ms_time() - start > 30000) {
+			return set_error(https, ETIMEOUT, "%s does not answer",
+			    host);
+		}
+		fibril_usleep(poll_usec);
+	}
+
+	ret = mbedtls_ssl_handshake(&https->ssl);
+	if (ret != 0)
+		return set_tls_error(https, "Cannot make secure connection",
+		    ret);
+	return EOK;
+}
+
+/** Connect to a server and verify its certificate.
+ *
+ * @param params Parameters
+ * @param rhttps Place to store pointer to new connection
+ * @param error Buffer for description of the error
+ * @param size Size of the buffer
+ * @return EOK on success or an error code
+ */
+errno_t https_connect(const https_params_t *params, https_t **rhttps,
+    char *error, size_t size)
+{
+	https_t *https;
+	errno_t rc;
+
+	https = calloc(1, sizeof(https_t));
+	if (https == NULL) {
+		(void) snprintf(error, size, "Out of memory");
+		return ENOMEM;
+	}
+
+	https->params = *params;
+	rc = https_open(https);
+	if (rc != EOK) {
+		(void) snprintf(error, size, "%s", https->error[0] != '\0' ?
+		    https->error : str_error(rc));
+		https_close(https);
+		return rc;
+	}
+
+	/* The name does not have to be valid any more */
+	https->params.host = NULL;
+	https->params.ca_file = NULL;
+	*rhttps = https;
+	return EOK;
+}
+
+static errno_t https_write(https_t *https, const void *data, size_t size)
+{
+	const uint8_t *p = data;
+	int ret;
+
+	while (size > 0) {
+		ret = mbedtls_ssl_write(&https->ssl, p, size);
+		if (ret <= 0)
+			return set_tls_error(https, "Cannot send", ret);
+		p += ret;
+		size -= ret;
+	}
+
+	return EOK;
+}
+
+static errno_t ssl_body_read(void *arg, void *data, size_t size, size_t *rn)
+{
+	https_t *https = arg;
+	int ret = mbedtls_ssl_read(&https->ssl, data, size);
+
+	*rn = 0;
+	if (ret == 0 || ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
+		return EOK;
+	if (ret < 0)
+		return set_tls_error(https, "Cannot receive", ret);
+	*rn = ret;
+	return EOK;
+}
+
+/** Send a request and receive headers of the response.
+ *
+ * More requests can be sent over a connection one after another, see
+ * https_reusable().
+ *
+ * @param https Connection
+ * @param method Method
+ * @param target Path including query
+ * @param headers Lines with headers ended by CR LF, must include Host
+ * @param data Body or @c NULL
+ * @param size Size of the body
+ * @param rstatus Place to store status code
+ * @return EOK on success or an error code
+ */
+errno_t https_request(https_t *https, const char *method, const char *target,
+    const char *headers, const void *data, size_t size, int *rstatus)
+{
+	char length[64];
+	char *head;
+	errno_t rc;
+
+	(void) snprintf(length, sizeof(length), "Content-Length: %zu\r\n", size);
+	if (asprintf(&head, "%s %s HTTP/1.1\r\n%s%s"
+	    "Accept-Encoding: identity\r\n\r\n", method,
+	    target, headers, data != NULL ? length : "") < 0)
+		return ENOMEM;
+
+	https->busy = true;
+	rc = https_write(https, head, str_size(head));
+	/* There may be a key in it */
+	mbedtls_platform_zeroize(head, str_size(head));
+	free(head);
+	if (rc == EOK && size > 0)
+		rc = https_write(https, data, size);
+	if (rc != EOK)
+		return rc;
+
+	body_init(&https->body, ssl_body_read, https);
+	rc = body_start(&https->body, false, rstatus);
+	if (rc != EOK && https->error[0] == '\0')
+		(void) set_error(https, rc, "The response is not valid");
+	return rc;
+}
+
+/** Read from the body of the response.
+ *
+ * Returns as soon as there are some data.
+ *
+ * @param https Connection
+ * @param data Buffer
+ * @param size Size of the buffer
+ * @param rn Place to store number of bytes, zero at the end
+ * @return EOK on success or an error code
+ */
+errno_t https_read(https_t *https, void *data, size_t size, size_t *rn)
+{
+	errno_t rc = body_get(&https->body, data, size, rn);
+
+	if (rc != EOK && https->error[0] == '\0')
+		(void) set_error(https, rc, "The response is not complete");
+	return rc;
+}
+
+/** Set what stops operations of the connection. */
+void https_set_cancel(https_t *https, const volatile bool *cancel)
+{
+	https->params.cancel = cancel;
+}
+
+/** Determine if another request can be sent.
+ *
+ * It is possible if the last response was read to its end. The server may
+ * still close the connection at any time.
+ */
+bool https_reusable(https_t *https)
+{
+	return https->error[0] == '\0' && !https->conn->conn_reset &&
+	    (!https->busy || (https->body.done && https->body.keep_alive));
+}
+
+/** Get description of the last error. */
+const char *https_error(https_t *https)
+{
+	return https->error[0] != '\0' ? https->error : "Unknown error";
+}
+
+/** Close the connection.
+ *
+ * @param https Connection or @c NULL
+ */
+void https_close(https_t *https)
+{
+	if (https == NULL)
+		return;
+
+	if (https->conn != NULL) {
+		if (https->net_rc == EOK && https->conn->connected)
+			(void) mbedtls_ssl_close_notify(&https->ssl);
+		tcp_conn_destroy(https->conn);
+	}
+	if (https->tcp != NULL)
+		tcp_destroy(https->tcp);
+
+	mbedtls_ssl_free(&https->ssl);
+	mbedtls_ssl_config_free(&https->config);
+	mbedtls_x509_crt_free(&https->ca);
+	mbedtls_ctr_drbg_free(&https->drbg);
+	mbedtls_entropy_free(&https->entropy);
+	mbedtls_platform_zeroize(https, sizeof(*https));
+	free(https);
+}
+
+/** Compute SHA-256. */
+errno_t https_sha256(const void *data, size_t size, uint8_t *hash)
+{
+	return mbedtls_sha256(data, size, hash, 0) == 0 ? EOK : EIO;
+}
+
+/** Encode data to base64 for URLs, without padding.
+ *
+ * @param data Data
+ * @param size Size of the data
+ * @param str Buffer
+ * @param strsize Size of the buffer
+ * @return Length of the string, zero if it does not fit
+ */
+size_t https_base64url(const void *data, size_t size, char *str,
+    size_t strsize)
+{
+	static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	    "abcdefghijklmnopqrstuvwxyz0123456789-_";
+	const uint8_t *p = data;
+	uint32_t bits = 0;
+	int nbits = 0;
+	size_t n = 0;
+
+	if (strsize <= (size * 4 + 2) / 3)
+		return 0;
+
+	for (size_t i = 0; i < size; i++) {
+		bits = (bits << 8) | p[i];
+		nbits += 8;
+		while (nbits >= 6) {
+			nbits -= 6;
+			str[n++] = digits[(bits >> nbits) & 0x3f];
+		}
+	}
+	if (nbits > 0)
+		str[n++] = digits[(bits << (6 - nbits)) & 0x3f];
+	str[n] = '\0';
+	return n;
+}
+
+/** @}
+ */
