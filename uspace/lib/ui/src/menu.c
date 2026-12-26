@@ -54,7 +54,9 @@
 #include <ui/resource.h>
 #include <ui/window.h>
 #include "../private/menu.h"
+#include "../private/popup.h"
 #include "../private/resource.h"
+#include "../private/window.h"
 
 enum {
 	menu_frame_w = 4,
@@ -215,7 +217,12 @@ errno_t ui_menu_open(ui_menu_t *menu, gfx_rect_t *prect, sysarg_t idev_id)
 	menu->popup = popup;
 	ui_popup_set_cb(popup, &ui_menu_popup_cb, menu);
 
-	return ui_menu_paint(menu, &mpos);
+	/* Frame and entries are presented together */
+	ui_window_begin_paint(popup->window);
+	rc = ui_menu_paint(menu, &mpos);
+	popup->window->valid = true;
+	ui_window_end_paint(popup->window);
+	return rc;
 }
 
 /** Close menu.

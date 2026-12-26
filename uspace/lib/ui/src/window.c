@@ -33,6 +33,7 @@
  * @file Window
  */
 
+#include <assert.h>
 #include <congfx/console.h>
 #include <display.h>
 #include <errno.h>
@@ -123,6 +124,7 @@ static void wnd_sysmenu_eclose(ui_menu_entry_t *, void *);
 
 static void ui_window_invalidate(void *, gfx_rect_t *);
 static void ui_window_update(void *);
+static void ui_window_present(ui_window_t *);
 static errno_t ui_window_cursor_get_pos(void *, gfx_coord2_t *);
 static errno_t ui_window_cursor_set_pos(void *, gfx_coord2_t *);
 static errno_t ui_window_cursor_set_visible(void *, bool);
@@ -388,6 +390,11 @@ errno_t ui_window_create(ui_t *ui, ui_wnd_params_t *params,
 	if (themed)
 		dparams.flags |= wndf_alpha_frame;
 
+#ifndef CONFIG_UI_CS_RENDER
+	/* Controls consist of many drawing operations */
+	dparams.flags |= wndf_explicit_update;
+#endif
+
 	if (ui->display != NULL) {
 		if (params->placement != ui_wnd_place_default) {
 			rc = display_get_info(ui->display, &info);
@@ -516,7 +523,11 @@ errno_t ui_window_create(ui_t *ui, ui_wnd_params_t *params,
 
 	ui_wdecor_set_rect(wdecor, &dparams.rect);
 	ui_wdecor_set_cb(wdecor, &wdecor_cb, (void *) window);
+
+	/* Not presented until there is something inside of the frame */
+	ui_window_begin_paint(window);
 	ui_wdecor_paint(wdecor);
+	ui_window_end_paint(window);
 
 	ui_resource_set_expose_cb(res, ui_window_expose_cb, (void *) window);
 
@@ -841,8 +852,13 @@ errno_t ui_window_size_change(ui_window_t *window, gfx_rect_t *rect,
 
 	window->rect = nrect;
 	ui_wdecor_set_rect(window->wdecor, &nrect);
+
+	/* Application has to paint the inside in the new size first */
+	ui_window_begin_paint(window);
+	window->valid = false;
+	window->dirty_rect = nrect;
 	ui_wdecor_paint(window->wdecor);
-	gfx_update(window->gc);
+	ui_window_end_paint(window);
 
 	/* Application area GC? */
 	if (window->app_gc != NULL) {
@@ -935,7 +951,10 @@ errno_t ui_window_set_caption(ui_window_t *window, const char *caption)
 			return rc;
 	}
 
-	return ui_wdecor_set_caption(window->wdecor, caption);
+	ui_window_begin_paint(window);
+	rc = ui_wdecor_set_caption(window->wdecor, caption);
+	ui_window_end_paint(window);
+	return rc;
 }
 
 /** Get window's containing UI.
@@ -1079,6 +1098,37 @@ errno_t ui_window_paint(ui_window_t *window)
 	return ui_window_send_paint(window);
 }
 
+/** Start painting a picture that consists of several parts.
+ *
+ * What is painted is not going to be presented until ui_window_end_paint()
+ * is called, even if gfx_update() is called in between. Calls can be nested.
+ * It is not necessary to use it in the paint and resize callbacks, where it
+ * is done automatically.
+ *
+ * With server-side rendering this has no effect.
+ *
+ * @param window Window
+ */
+void ui_window_begin_paint(ui_window_t *window)
+{
+	++window->painting;
+}
+
+/** Finish painting a picture and present it.
+ *
+ * Nothing is presented if the window has not been painted entirely since it
+ * was created or resized.
+ *
+ * @param window Window
+ */
+void ui_window_end_paint(ui_window_t *window)
+{
+	assert(window->painting > 0);
+
+	if (--window->painting == 0 && window->valid)
+		ui_window_present(window);
+}
+
 /** Handle window close event. */
 static void dwnd_close_event(void *arg)
 {
@@ -1101,7 +1151,9 @@ static void dwnd_focus_event(void *arg, unsigned nfocus)
 
 	if (window->wdecor != NULL) {
 		ui_wdecor_set_active(window->wdecor, true);
+		ui_window_begin_paint(window);
 		ui_wdecor_paint(window->wdecor);
+		ui_window_end_paint(window);
 	}
 
 	ui_window_send_focus(window, nfocus);
@@ -1171,7 +1223,9 @@ static void dwnd_unfocus_event(void *arg, unsigned nfocus)
 
 	if (window->wdecor != NULL && nfocus == 0) {
 		ui_wdecor_set_active(window->wdecor, false);
+		ui_window_begin_paint(window);
 		ui_wdecor_paint(window->wdecor);
+		ui_window_end_paint(window);
 	}
 
 	ui_window_send_unfocus(window, nfocus);
@@ -1474,10 +1528,18 @@ void ui_window_send_kbd(ui_window_t *window, kbd_event_t *kbd)
  */
 errno_t ui_window_send_paint(ui_window_t *window)
 {
+	errno_t rc;
+
+	ui_window_begin_paint(window);
+
 	if (window->cb != NULL && window->cb->paint != NULL)
-		return window->cb->paint(window, window->arg);
+		rc = window->cb->paint(window, window->arg);
 	else
-		return ui_window_def_paint(window);
+		rc = ui_window_def_paint(window);
+
+	window->valid = true;
+	ui_window_end_paint(window);
+	return rc;
 }
 
 /** Send window position event.
@@ -1511,10 +1573,40 @@ void ui_window_send_unfocus(ui_window_t *window, unsigned nfocus)
  */
 void ui_window_send_resize(ui_window_t *window)
 {
+	ui_window_begin_paint(window);
+
 	if (window->cb != NULL && window->cb->resize != NULL)
 		window->cb->resize(window, window->arg);
 	else
-		return ui_window_def_resize(window);
+		ui_window_def_resize(window);
+
+	ui_window_validate(window);
+	ui_window_end_paint(window);
+}
+
+/** Make sure that window contains a complete picture.
+ *
+ * The window is painted if the application did not do it.
+ *
+ * @param window Window
+ */
+void ui_window_validate(ui_window_t *window)
+{
+	gfx_rect_t rect;
+	gfx_coord2_t pos;
+
+	if (window->valid)
+		return;
+
+	if (window->app_gc != NULL) {
+		/* The application draws to a bitmap, do not paint over it */
+		ui_window_get_app_rect(window, &rect);
+		pos = rect.p0;
+		gfx_rect_rtranslate(&pos, &rect, &rect);
+		ui_window_app_invalidate(window, &rect);
+	} else {
+		(void) ui_window_paint(window);
+	}
 }
 
 /** Default window sysmenu routine.
@@ -1836,19 +1928,34 @@ static void wnd_sysmenu_press_accel(ui_menu_t *sysmenu, void *arg,
 static void ui_window_invalidate(void *arg, gfx_rect_t *rect)
 {
 	ui_window_t *window = (ui_window_t *) arg;
+	gfx_rect_t arect;
 	gfx_rect_t env;
 
 	gfx_rect_envelope(&window->dirty_rect, rect, &env);
 	window->dirty_rect = env;
+
+	/*
+	 * Some applications draw directly to the graphics context instead of
+	 * using ui_window_paint(). Whatever covers the entire application area
+	 * is a complete picture.
+	 */
+	if (!window->valid && window->wdecor != NULL) {
+		ui_window_get_app_rect(window, &arect);
+		if (!gfx_rect_is_empty(&arect) && gfx_rect_is_inside(&arect,
+		    rect))
+			window->valid = true;
+	}
 }
 
-/** Window update callback
+/** Present changed part of the window.
  *
- * @param arg Argument (ui_window_t *)
+ * @param window Window
  */
-static void ui_window_update(void *arg)
+static void ui_window_present(ui_window_t *window)
 {
-	ui_window_t *window = (ui_window_t *) arg;
+	/* Server-side rendering */
+	if (window->bmp == NULL)
+		return;
 
 	if (!gfx_rect_is_empty(&window->dirty_rect)) {
 		(void) gfx_bitmap_render(window->bmp, &window->dirty_rect,
@@ -1859,6 +1966,24 @@ static void ui_window_update(void *arg)
 	window->dirty_rect.p0.y = 0;
 	window->dirty_rect.p1.x = 0;
 	window->dirty_rect.p1.y = 0;
+}
+
+/** Window update callback
+ *
+ * @param arg Argument (ui_window_t *)
+ */
+static void ui_window_update(void *arg)
+{
+	ui_window_t *window = (ui_window_t *) arg;
+
+	/*
+	 * More is going to be painted, or this is just one of the controls,
+	 * for example because its text was set before the window was painted.
+	 */
+	if (window->painting > 0 || !window->valid)
+		return;
+
+	ui_window_present(window);
 }
 
 /** Window cursor get position callback
@@ -1939,10 +2064,14 @@ static void ui_window_app_update(void *arg)
 	ui_window_t *window = (ui_window_t *) arg;
 
 	/*
-	 * Not used since display is updated immediately
-	 * in ui_window_app_invalidate
+	 * Usually the window is updated immediately in
+	 * ui_window_app_invalidate. This is for the first picture if it
+	 * consists of several parts.
 	 */
-	(void) window;
+	if (!window->valid) {
+		window->valid = true;
+		(void) gfx_update(window->res->gc);
+	}
 }
 
 /** Window expose callback. */

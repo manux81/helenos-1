@@ -97,6 +97,13 @@ struct ui_window {
 	gfx_context_t *app_gc;
 	/** Dirty rectangle */
 	gfx_rect_t dirty_rect;
+	/** Greater than zero if the picture is not complete */
+	unsigned painting;
+	/**
+	 * Window contains a complete picture. It does not until it is painted
+	 * for the first time and each time after its size changes.
+	 */
+	bool valid;
 	/** UI resource. Ideally this would be in ui_t. */
 	struct ui_resource *res;
 	/** Window decoration */
@@ -146,6 +153,7 @@ extern void ui_window_send_resize(ui_window_t *);
 extern errno_t ui_window_size_change(ui_window_t *, gfx_rect_t *,
     ui_wnd_sc_op_t);
 extern void ui_window_update_placement(ui_window_t *);
+extern void ui_window_validate(ui_window_t *);
 extern ui_window_t *ui_window_get_active(ui_t *);
 extern ui_window_t *ui_window_first(ui_t *);
 extern ui_window_t *ui_window_next(ui_window_t *);

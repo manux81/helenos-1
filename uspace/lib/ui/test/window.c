@@ -974,6 +974,150 @@ PCUT_TEST(send_resize)
 	ui_destroy(ui);
 }
 
+/** Create window. */
+static void pres_create(ui_t **ui, ui_window_t **window)
+{
+	ui_wnd_params_t params;
+	errno_t rc;
+
+	rc = ui_create_disp(NULL, ui);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	ui_wnd_params_init(&params);
+	params.caption = "Hello";
+	params.rect.p1.x = 100;
+	params.rect.p1.y = 80;
+	rc = ui_window_create(*ui, &params, window);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+}
+
+/** Determine if something was painted that has not been presented. */
+static bool pres_pending(ui_window_t *window)
+{
+	return !gfx_rect_is_empty(&window->dirty_rect);
+}
+
+/** The first thing that is presented is a complete picture */
+PCUT_TEST(present_first)
+{
+	ui_t *ui = NULL;
+	ui_window_t *window = NULL;
+
+	pres_create(&ui, &window);
+
+	/* It only applies to client-side rendering */
+	if (window->mgc != NULL) {
+		/* Frame has been painted, but there is nothing inside */
+		PCUT_ASSERT_TRUE(pres_pending(window));
+		PCUT_ASSERT_ERRNO_VAL(EOK, ui_window_set_caption(window,
+		    "World"));
+		PCUT_ASSERT_TRUE(pres_pending(window));
+
+		/* A control can be painted before the window is */
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_update(window->gc));
+		PCUT_ASSERT_TRUE(pres_pending(window));
+		PCUT_ASSERT_FALSE(window->valid);
+
+		PCUT_ASSERT_ERRNO_VAL(EOK, ui_window_paint(window));
+		PCUT_ASSERT_FALSE(pres_pending(window));
+		PCUT_ASSERT_TRUE(window->valid);
+	}
+
+	ui_window_destroy(window);
+	ui_destroy(ui);
+}
+
+/** Nothing is presented between ui_window_begin/end_paint() */
+PCUT_TEST(present_nested)
+{
+	ui_t *ui = NULL;
+	ui_window_t *window = NULL;
+	gfx_rect_t rect = { { 10, 10 }, { 20, 20 } };
+
+	pres_create(&ui, &window);
+	PCUT_ASSERT_ERRNO_VAL(EOK, ui_window_paint(window));
+
+	if (window->mgc != NULL) {
+		ui_window_begin_paint(window);
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_fill_rect(window->gc, &rect));
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_update(window->gc));
+		ui_window_begin_paint(window);
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_update(window->gc));
+		ui_window_end_paint(window);
+
+		/* Only what changed */
+		PCUT_ASSERT_TRUE(pres_pending(window));
+		PCUT_ASSERT_INT_EQUALS(10, window->dirty_rect.p0.x);
+		PCUT_ASSERT_INT_EQUALS(20, window->dirty_rect.p1.x);
+		ui_window_end_paint(window);
+		PCUT_ASSERT_FALSE(pres_pending(window));
+
+		/* Without them gfx_update() is sufficient */
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_fill_rect(window->gc, &rect));
+		PCUT_ASSERT_TRUE(pres_pending(window));
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_update(window->gc));
+		PCUT_ASSERT_FALSE(pres_pending(window));
+	}
+
+	ui_window_destroy(window);
+	ui_destroy(ui);
+}
+
+/** Application can draw directly instead of using ui_window_paint() */
+PCUT_TEST(present_direct)
+{
+	ui_t *ui = NULL;
+	ui_window_t *window = NULL;
+	gfx_rect_t rect;
+
+	pres_create(&ui, &window);
+
+	if (window->mgc != NULL) {
+		ui_window_get_app_rect(window, &rect);
+
+		/* This is not everything */
+		--rect.p1.x;
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_fill_rect(window->gc, &rect));
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_update(window->gc));
+		PCUT_ASSERT_TRUE(pres_pending(window));
+
+		++rect.p1.x;
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_fill_rect(window->gc, &rect));
+		PCUT_ASSERT_ERRNO_VAL(EOK, gfx_update(window->gc));
+		PCUT_ASSERT_FALSE(pres_pending(window));
+	}
+
+	ui_window_destroy(window);
+	ui_destroy(ui);
+}
+
+/** After resizing the frame is not presented without contents */
+PCUT_TEST(present_resize)
+{
+	ui_t *ui = NULL;
+	ui_window_t *window = NULL;
+	gfx_rect_t rect = { { 0, 0 }, { 120, 90 } };
+
+	pres_create(&ui, &window);
+	PCUT_ASSERT_ERRNO_VAL(EOK, ui_window_paint(window));
+
+	if (window->mgc != NULL) {
+		PCUT_ASSERT_ERRNO_VAL(EOK, ui_window_resize(window, &rect));
+		PCUT_ASSERT_FALSE(window->valid);
+		PCUT_ASSERT_INT_EQUALS(120, window->dirty_rect.p1.x);
+		PCUT_ASSERT_INT_EQUALS(90, window->dirty_rect.p1.y);
+
+		/* Window is painted even if the application does not do it */
+		ui_window_set_cb(window, &dummy_window_cb, NULL);
+		ui_window_send_resize(window);
+		PCUT_ASSERT_TRUE(window->valid);
+		PCUT_ASSERT_FALSE(pres_pending(window));
+	}
+
+	ui_window_destroy(window);
+	ui_destroy(ui);
+}
+
 static void test_window_sysmenu(ui_window_t *window, void *arg, sysarg_t idev_id)
 {
 	test_cb_resp_t *resp = (test_cb_resp_t *) arg;

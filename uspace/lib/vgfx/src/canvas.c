@@ -71,6 +71,27 @@ struct vgfx_canvas {
 errno_t vgfx_canvas_create(gfx_context_t *gc, gfx_rect_t *rect,
     vgfx_fix_t scale, vgfx_canvas_t **rcanvas)
 {
+	return vgfx_canvas_create_mem(gc, rect, scale, NULL, rcanvas);
+}
+
+/** Create canvas which uses existing memory.
+ *
+ * This is much faster for small pictures drawn to a memory GC, because
+ * address space does not have to be allocated for each of them.
+ *
+ * @param gc Graphics context in which the result is shown. It must be able to
+ *           access @a pixels.
+ * @param rect Rectangle in @a gc
+ * @param scale Pixels per logical unit
+ * @param pixels Memory for all pixels, which must exist as long as the canvas,
+ *               or @c NULL to allocate it
+ * @param rcanvas Place to store pointer to new canvas
+ * @return EOK on success, EINVAL if the size is not valid, ENOMEM if out of
+ *         memory or error returned by @a gc
+ */
+errno_t vgfx_canvas_create_mem(gfx_context_t *gc, gfx_rect_t *rect,
+    vgfx_fix_t scale, uint32_t *pixels, vgfx_canvas_t **rcanvas)
+{
 	vgfx_canvas_t *canvas;
 	gfx_bitmap_params_t params;
 	gfx_bitmap_alloc_t alloc;
@@ -93,7 +114,11 @@ errno_t vgfx_canvas_create(gfx_context_t *gc, gfx_rect_t *rect,
 
 	gfx_bitmap_params_init(&params);
 	params.rect.p1 = dims;
-	rc = gfx_bitmap_create(gc, &params, NULL, &canvas->bitmap);
+	alloc.pitch = dims.x * sizeof(uint32_t);
+	alloc.off0 = 0;
+	alloc.pixels = pixels;
+	rc = gfx_bitmap_create(gc, &params, pixels != NULL ? &alloc : NULL,
+	    &canvas->bitmap);
 	if (rc != EOK)
 		goto error;
 
@@ -139,6 +164,20 @@ vgfx_context_t *vgfx_canvas_context(vgfx_canvas_t *canvas)
 	return canvas->ctx;
 }
 
+/** Draw contents of the canvas to its graphics context.
+ *
+ * Use this for a part of a bigger picture. The caller is responsible for
+ * calling gfx_update() after everything is drawn.
+ *
+ * @param canvas Canvas
+ * @param rect Rectangle in pixels relative to the canvas or @c NULL to draw
+ *             everything
+ */
+errno_t vgfx_canvas_render(vgfx_canvas_t *canvas, gfx_rect_t *rect)
+{
+	return gfx_bitmap_render(canvas->bitmap, rect, &canvas->pos);
+}
+
 /** Show contents of the canvas.
  *
  * @param canvas Canvas
@@ -147,7 +186,7 @@ vgfx_context_t *vgfx_canvas_context(vgfx_canvas_t *canvas)
  */
 errno_t vgfx_canvas_present(vgfx_canvas_t *canvas, gfx_rect_t *rect)
 {
-	errno_t rc = gfx_bitmap_render(canvas->bitmap, rect, &canvas->pos);
+	errno_t rc = vgfx_canvas_render(canvas, rect);
 
 	if (rc != EOK)
 		return rc;

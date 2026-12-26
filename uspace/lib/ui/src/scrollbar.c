@@ -485,8 +485,11 @@ errno_t ui_scrollbar_paint_gfx(ui_scrollbar_t *scrollbar)
 	ui_scrollbar_get_geom(scrollbar, &geom);
 
 	if (resource->themed) {
-		return ui_paint_thin_sbar(resource->gc, &scrollbar->rect,
+		rc = ui_paint_thin_sbar(resource->gc, &scrollbar->rect,
 		    &geom.thumb_rect, scrollbar->thumb_held);
+		if (rc != EOK)
+			return rc;
+		return gfx_update(resource->gc);
 	}
 
 	/* Paint scrollbar frame */

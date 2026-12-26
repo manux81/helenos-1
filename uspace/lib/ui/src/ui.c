@@ -448,6 +448,17 @@ void ui_run(ui_t *ui)
 			}
 		} else {
 			fibril_usleep(100000);
+
+			/*
+			 * Normally windows have been painted by now, but
+			 * otherwise they would never be shown.
+			 */
+			fibril_mutex_lock(&ui->lock);
+			list_foreach(ui->windows, lwindows, ui_window_t,
+			    window) {
+				ui_window_validate(window);
+			}
+			fibril_mutex_unlock(&ui->lock);
 		}
 	}
 }

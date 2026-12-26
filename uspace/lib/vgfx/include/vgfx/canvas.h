@@ -39,14 +39,18 @@
 #include <errno.h>
 #include <gfx/context.h>
 #include <gfx/coord.h>
+#include <stdint.h>
 #include <types/vgfx/canvas.h>
 #include <types/vgfx/context.h>
 #include <types/vgfx/fix.h>
 
 extern errno_t vgfx_canvas_create(gfx_context_t *, gfx_rect_t *, vgfx_fix_t,
     vgfx_canvas_t **);
+extern errno_t vgfx_canvas_create_mem(gfx_context_t *, gfx_rect_t *, vgfx_fix_t,
+    uint32_t *, vgfx_canvas_t **);
 extern void vgfx_canvas_destroy(vgfx_canvas_t *);
 extern vgfx_context_t *vgfx_canvas_context(vgfx_canvas_t *);
+extern errno_t vgfx_canvas_render(vgfx_canvas_t *, gfx_rect_t *);
 extern errno_t vgfx_canvas_present(vgfx_canvas_t *, gfx_rect_t *);
 
 #endif

@@ -35,13 +35,48 @@
 
 #include <errno.h>
 #include <gfx/coord.h>
+#include <stdlib.h>
 #include <ui/vector.h>
 #include <vgfx/canvas.h>
 #include <vgfx/context.h>
 #include <vgfx/fix.h>
 #include <vgfx/path.h>
 
+/** Create canvas for a control.
+ *
+ * @param gc Graphics context
+ * @param rect Rectangle
+ * @param canvas Place to store pointer to canvas
+ * @param pixels Place to store pointer that has to be freed after the canvas
+ *               is destroyed
+ * @return EOK on success or an error code
+ */
+static errno_t canvas_create(gfx_context_t *gc, gfx_rect_t *rect,
+    vgfx_canvas_t **canvas, uint32_t **pixels)
+{
+	errno_t rc;
+
+	*pixels = NULL;
+#ifdef CONFIG_UI_CS_RENDER
+	gfx_coord2_t dims;
+
+	/* Controls are drawn to a memory GC */
+	gfx_rect_dims(rect, &dims);
+	if (dims.x <= 0 || dims.y <= 0)
+		return EINVAL;
+	*pixels = malloc((size_t) dims.x * dims.y * sizeof(uint32_t));
+	if (*pixels == NULL)
+		return ENOMEM;
+#endif
+	rc = vgfx_canvas_create_mem(gc, rect, vgfx_fix_one, *pixels, canvas);
+	if (rc != EOK)
+		free(*pixels);
+	return rc;
+}
+
 /** Paint box with round corners.
+ *
+ * The caller has to call gfx_update() afterwards.
  *
  * @param gc Graphics context
  * @param rect Rectangle, its corners get the background color
@@ -52,6 +87,7 @@ errno_t ui_paint_round_box(gfx_context_t *gc, gfx_rect_t *rect,
     const ui_round_box_t *box)
 {
 	vgfx_canvas_t *canvas;
+	uint32_t *pixels;
 	vgfx_context_t *ctx;
 	vgfx_path_t *path = NULL;
 	vgfx_paint_t paint;
@@ -59,7 +95,7 @@ errno_t ui_paint_round_box(gfx_context_t *gc, gfx_rect_t *rect,
 	errno_t rc;
 
 	gfx_rect_dims(rect, &dims);
-	rc = vgfx_canvas_create(gc, rect, vgfx_fix_one, &canvas);
+	rc = canvas_create(gc, rect, &canvas, &pixels);
 	if (rc != EOK)
 		return rc;
 
@@ -100,14 +136,17 @@ errno_t ui_paint_round_box(gfx_context_t *gc, gfx_rect_t *rect,
 	if (rc != EOK)
 		goto finish;
 
-	rc = vgfx_canvas_present(canvas, NULL);
+	rc = vgfx_canvas_render(canvas, NULL);
 finish:
 	vgfx_path_destroy(path);
 	vgfx_canvas_destroy(canvas);
+	free(pixels);
 	return rc;
 }
 
 /** Paint scrollbar without buttons and with a round thumb.
+ *
+ * The caller has to call gfx_update() afterwards.
  *
  * @param gc Graphics context
  * @param rect Rectangle of the scrollbar
@@ -121,6 +160,7 @@ errno_t ui_paint_thin_sbar(gfx_context_t *gc, gfx_rect_t *rect,
 	/* The thumb gets wider while it is held */
 	const gfx_coord_t pad = held ? 3 : 4;
 	vgfx_canvas_t *canvas;
+	uint32_t *pixels;
 	vgfx_context_t *ctx;
 	vgfx_path_t *path = NULL;
 	gfx_coord2_t dims;
@@ -128,7 +168,7 @@ errno_t ui_paint_thin_sbar(gfx_context_t *gc, gfx_rect_t *rect,
 	errno_t rc;
 
 	gfx_rect_dims(rect, &dims);
-	rc = vgfx_canvas_create(gc, rect, vgfx_fix_one, &canvas);
+	rc = canvas_create(gc, rect, &canvas, &pixels);
 	if (rc != EOK)
 		return rc;
 
@@ -172,10 +212,11 @@ errno_t ui_paint_thin_sbar(gfx_context_t *gc, gfx_rect_t *rect,
 			goto finish;
 	}
 
-	rc = vgfx_canvas_present(canvas, NULL);
+	rc = vgfx_canvas_render(canvas, NULL);
 finish:
 	vgfx_path_destroy(path);
 	vgfx_canvas_destroy(canvas);
+	free(pixels);
 	return rc;
 }
 
