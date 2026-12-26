@@ -1112,7 +1112,7 @@ end
 
 function Canvas:mouse(e)
 	if e.kind == "down" and self.can_focus then self:grab_focus() end
-	call(self.on_mouse, e)
+	return call(self.on_mouse, e)
 end
 
 function Canvas:key(e)
@@ -1254,11 +1254,11 @@ function Window:on_event_mouse(e)
 	if target then
 		local x, y = target:place()
 		e.x, e.y = e.x - x, e.y - y
-		if e.kind ~= "move" or e.scroll or target.on_mouse or
-		    target.items or target.rows then
+		local result = target:mouse(e)
+		if e.kind ~= "move" or e.scroll or target.on_mouse and
+		    result ~= false or target.items or target.rows then
 			self.dirty = true
 		end
-		target:mouse(e)
 	elseif self.on_mouse then
 		call(self.on_mouse, e)
 	end

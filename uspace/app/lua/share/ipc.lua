@@ -38,6 +38,11 @@ local ABOUT = {
 	usbhid = "USB keyboard and mouse", i8042 = "keyboard and mouse"
 }
 
+-- Drivers which only wait until somebody uses the mouse or the keyboard
+local WAITS_FOR_USER = { usbhid = true, usbhub = true, input = true,
+	ps2mouse = true, xtkbd = true }
+local EVERY = 2 -- seconds
+
 local win = ui.window { title = "IPC Inspector", width = 920, height = 600,
 	resizable = true, icon = "ipc" }
 
@@ -50,7 +55,7 @@ local paused = false
 local selected		-- number of a task
 local over		-- number of a task under the mouse
 local verdict, reason, state = "Measuring...",
-	"The first result will be here in two seconds.", C.dim
+	"The first result will be here in a moment.", C.dim
 
 -- Texts ------------------------------------------------------------------------
 
@@ -116,10 +121,12 @@ local function measure()
 		local calls = math.max(l.calls - old.calls, 0)
 		local wait = math.max(l.wait - old.wait, 0)
 		local last = links[key]
+		local from = new_tasks[l.from]
 		local each = calls > 0 and wait / calls or 0
 		-- Something like "tell me when a key is pressed" takes long, but
 		-- nobody is slowed down by it
-		local events = each > 0.25 and calls / dt < 4
+		local events = each > 0.25 and calls / dt < 4 or
+			from and WAITS_FOR_USER[from.name] and each > 0.002
 		if events then calls, wait = 0, 0 end
 		local link = { from = l.from, to = l.to,
 			rate = smooth(last and last.rate, calls / dt),
@@ -127,7 +134,7 @@ local function measure()
 			events = events }
 		link.wait = link.rate > 0.01 and link.load / link.rate or 0
 		if link.rate > 0.05 and new_tasks[l.from] and new_tasks[l.to] and
-		    l.from ~= l.to then
+		    l.from ~= l.to and l.from ~= ME and l.to ~= ME then
 			new_links[key] = link
 		end
 	end
@@ -164,21 +171,19 @@ local function analyze()
 	problems = {}
 	local most = 0
 	for _, l in pairs(links) do
-		if l.from ~= ME and l.to ~= ME then
-			most = math.max(most, l.load)
-			if l.load >= 0.15 then
-				problems[#problems + 1] = { color = color_of(l),
-					weight = l.load, link = l, task = l.to,
-					title = name(l.from) .. " waits for " .. name(l.to),
-					text = milliseconds(l.wait) .. " for each of " ..
-						count(l.rate) .. " calls a second" }
-			elseif l.rate >= 3000 then
-				problems[#problems + 1] = { color = WARN, link = l,
-					weight = 0.1, task = l.from,
-					title = name(l.from) .. " asks " .. name(l.to) ..
-						" too often",
-					text = count(l.rate) .. " small calls a second" }
-			end
+		most = math.max(most, l.load)
+		if l.load >= 0.15 then
+			problems[#problems + 1] = { color = color_of(l),
+				weight = l.load, link = l, task = l.to,
+				title = name(l.from) .. " waits for " .. name(l.to),
+				text = milliseconds(l.wait) .. " for each of " ..
+					count(l.rate) .. " calls a second" }
+		elseif l.rate >= 3000 then
+			problems[#problems + 1] = { color = WARN, link = l,
+				weight = 0.1, task = l.from,
+				title = name(l.from) .. " asks " .. name(l.to) ..
+					" too often",
+				text = count(l.rate) .. " small calls a second" }
 		end
 	end
 	for id, t in pairs(tasks) do
@@ -191,7 +196,7 @@ local function analyze()
 	end
 	table.sort(problems, function(a, b) return a.weight > b.weight end)
 	history[#history + 1] = math.min(most, 1)
-	if #history > 90 then table.remove(history, 1) end
+	if #history > 90 / EVERY then table.remove(history, 1) end
 
 	local p = problems[1]
 	if not p then
@@ -236,7 +241,7 @@ win:canvas { x = 0, y = 0, w = 0, h = 92, on_draw = function(g, w)
 	if #history > 1 then
 		local points = {}
 		for i, v in ipairs(history) do
-			points[#points + 1] = x0 + cw - (#history - i) * cw / 89
+			points[#points + 1] = x0 + cw - (#history - i) * cw / (90 / EVERY - 1)
 			points[#points + 1] = y0 + ch - 4 - v * (ch - 8)
 		end
 		g:part(x0, y0, cw, ch):lines((function()
@@ -284,6 +289,7 @@ win:canvas { x = 0, y = 92, w = 320, h = -52,
 			local p = problems[(e.y - 38) // (CARD + 8) + 1]
 			selected = p and p.task ~= selected and p.task or nil
 		end
+		return e.kind ~= "move"
 	end }
 
 -- Right: map of who asks and who answers ----------------------------------------------
@@ -401,8 +407,7 @@ local function draw_map(g, w, h)
 		local cpu = tasks[n.id].cpu
 		g:box(n.x, n.y, bw, box_h, 8, on and C.select or C.raised)
 		g:frame(n.x, n.y, bw, box_h, 8, on and C.accent or C.line)
-		g:text(n.x + 12, math.floor(n.y + 4), name(n.id) ..
-			(n.id == ME and " (this window)" or ""), C.text, 13, "sans",
+		g:text(n.x + 12, math.floor(n.y + 4), name(n.id), C.text, 13, "sans",
 			bw - 24)
 		g:text(n.x + 12, math.floor(n.y + 20), text, color, 11, "sans",
 			bw - 24)
@@ -435,10 +440,12 @@ win:canvas { x = 320, y = 92, w = 0, h = -52, on_draw = draw_map,
 				hit = p.id
 			end
 		end
+		local same = over == hit
 		over = hit
 		if e.kind == "down" then
 			selected = hit ~= selected and hit or nil
 		end
+		return not (same and e.kind == "move")
 	end }
 
 -- Bottom: explanation and buttons ---------------------------------------------------
@@ -481,5 +488,5 @@ local function step()
 end
 
 step()
-ui.timer(1, step)
+ui.timer(EVERY, step)
 ui.run()

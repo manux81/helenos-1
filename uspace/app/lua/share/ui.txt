@@ -72,6 +72,8 @@ win:table { columns, rows, editable, deletable, hint, selected,
 win:editor { text, readonly, numbers, size, font = "sans" | "mono", on_change }
     editor:get_text(), editor:set_text(text), editor.modified
 win:canvas { on_draw(g, w, h), on_mouse(event), on_key(event) }
+    When the mouse has only moved and nothing should be drawn again,
+    on_mouse can return false.
 
 Functions of a window: win:close(), win:size(), win:set_title(text),
 win:set_focus(control).
