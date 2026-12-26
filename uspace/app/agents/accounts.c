@@ -58,18 +58,30 @@
 account_t accounts[acct_count] = {
 	[acct_chatgpt] = { .label = "ChatGPT" },
 	[acct_openai] = { .label = "OpenAI API" },
-	[acct_claude] = { .label = "Claude API" }
+	[acct_claude] = { .label = "Claude API" },
+	[acct_zen] = { .label = "OpenCode Zen" },
+	[acct_go] = { .label = "OpenCode Go" },
+	[acct_openrouter] = { .label = "OpenRouter" },
+	[acct_other] = { .label = "Other server" }
 };
 
 acct_id_t account_current = acct_chatgpt;
 unsigned agent_changes;
 
 static const char *const names[acct_count] = {
-	"chatgpt", "openai", "claude"
+	"chatgpt", "openai", "claude", "opencode", "opencode-go", "openrouter",
+	"other"
 };
 
 static const char *const hosts[acct_count] = {
-	"api.openai.com", "api.openai.com", "api.anthropic.com"
+	"api.openai.com", "api.openai.com", "api.anthropic.com",
+	"opencode.ai", "opencode.ai", "openrouter.ai", NULL
+};
+
+static const char *const protocols[] = {
+	[proto_responses] = "responses",
+	[proto_messages] = "messages",
+	[proto_chat] = "chat"
 };
 
 static char *dir;
@@ -86,6 +98,18 @@ void set_str(char **dest, const char *src)
 		free(*dest);
 	}
 	*dest = str;
+}
+
+/** Replace a model.
+ *
+ * @param dest Model
+ * @param src New one or @c NULL
+ */
+void set_model(model_t *dest, const model_t *src)
+{
+	set_str(&dest->name, src != NULL ? src->name : NULL);
+	set_str(&dest->path, src != NULL ? src->path : NULL);
+	dest->proto = src != NULL ? src->proto : proto_responses;
 }
 
 /** Try to use a directory for our files. */
@@ -213,6 +237,24 @@ static json_t *read_accounts(const char *suffix)
 	return root;
 }
 
+/** Load the selected model. */
+static void load_model(acct_id_t id, const json_t *item)
+{
+	model_t *model = &accounts[id].model;
+	const char *proto = json_str(item, "protocol");
+
+	set_str(&model->name, json_str(item, "model"));
+	set_str(&model->path, json_str(item, "path"));
+	/* Files from older versions have only the name */
+	if (model->path == NULL)
+		set_str(&model->path, "/v1");
+	model->proto = id == acct_claude ? proto_messages : proto_responses;
+	for (size_t i = 0; i < sizeof(protocols) / sizeof(protocols[0]); i++) {
+		if (str_cmp(proto, protocols[i]) == 0)
+			model->proto = i;
+	}
+}
+
 /** Load accounts from the file. */
 static void load_file(void)
 {
@@ -236,7 +278,7 @@ static void load_file(void)
 		if (item == NULL)
 			continue;
 		set_str(&acct->key, json_str(item, "key"));
-		set_str(&acct->model, json_str(item, "model"));
+		load_model(i, item);
 		set_str(&acct->user, json_str(item, "user"));
 		set_str(&acct->refresh, json_str(item, "refresh"));
 		set_str(&acct->client_id, json_str(item, "client_id"));
@@ -244,6 +286,8 @@ static void load_file(void)
 		if (json_str(item, "host")[0] != '\0')
 			set_str(&acct->host, json_str(item, "host"));
 		acct->port = json_int(item, "port", 443);
+		set_str(&acct->base, json_str(item, "base"));
+		acct->plain = json_true(item, "plain");
 		acct->expires = json_int(item, "expires", 0);
 	}
 	json_free(root);
@@ -322,9 +366,17 @@ bool accounts_save(void)
 		save_str(&sb, "refresh", acct->refresh);
 		save_str(&sb, "client_id", acct->client_id);
 		save_str(&sb, "user", acct->user);
-		save_str(&sb, "model", acct->model);
+		if (acct->model.name != NULL) {
+			save_str(&sb, "model", acct->model.name);
+			save_str(&sb, "path", acct->model.path);
+			save_str(&sb, "protocol", protocols[acct->model.proto]);
+		}
+		save_str(&sb, "base", acct->base);
+		if (acct->plain)
+			strbuf_add(&sb, ",\n\t\t\"plain\": true");
 		save_str(&sb, "ca_file", acct->ca_file);
-		if (str_cmp(acct->host, hosts[i]) != 0)
+		if (acct->host != NULL && (hosts[i] == NULL ||
+		    str_cmp(acct->host, hosts[i]) != 0))
 			save_str(&sb, "host", acct->host);
 		if (acct->port != 443)
 			strbuf_printf(&sb, ",\n\t\t\"port\": %u", acct->port);
@@ -347,7 +399,9 @@ finish:
 
 bool account_ready(acct_id_t id)
 {
-	return accounts[id].key != NULL;
+	/* Local servers usually do not want any key */
+	return accounts[id].key != NULL ||
+	    (id == acct_other && accounts[id].host != NULL);
 }
 
 bool account_any(void)
@@ -370,10 +424,84 @@ void account_select(acct_id_t id)
 void account_set_key(acct_id_t id, const char *key)
 {
 	set_str(&accounts[id].key, key);
-	set_str(&accounts[id].model, NULL);
+	set_model(&accounts[id].model, NULL);
+	api_forget(id);
 	account_current = id;
 	models_request(id);
 	(void) accounts_save();
+}
+
+/** Set address of the server chosen by the user.
+ *
+ * @param url Address like http://10.0.2.2:11434/v1
+ * @return @c false if it is not valid
+ */
+bool account_set_server(const char *url)
+{
+	account_t *acct = &accounts[acct_other];
+	const char *slash;
+	const char *colon;
+	unsigned port = 0;
+	bool plain = false;
+	char host[128];
+	char path[128];
+	size_t len;
+
+	if (str_lcmp(url, "http://", 7) == 0) {
+		plain = true;
+		url += 7;
+	} else if (str_lcmp(url, "https://", 8) == 0) {
+		url += 8;
+	}
+
+	/* It becomes a part of requests */
+	for (const char *p = url; *p != '\0'; p++) {
+		if (*p <= ' ' || *p > '~' || *p == '@' || *p == '?' ||
+		    *p == '#')
+			return false;
+	}
+
+	slash = str_chr(url, '/');
+	len = slash != NULL ? (size_t) (slash - url) : str_size(url);
+	colon = str_chr(url, ':');
+	if (colon != NULL && (size_t) (colon - url) < len) {
+		for (const char *p = colon + 1; p < url + len; p++) {
+			if (*p < '0' || *p > '9')
+				return false;
+			port = port * 10 + (*p - '0');
+			if (port > 65535)
+				return false;
+		}
+		if (port == 0)
+			return false;
+		len = colon - url;
+	}
+	if (len == 0 || len >= sizeof(host))
+		return false;
+	memcpy(host, url, len);
+	host[len] = '\0';
+
+	if (slash == NULL || slash[1] == '\0')
+		slash = "/v1";
+	len = str_size(slash);
+	while (slash[len - 1] == '/')
+		len--;
+	if (len >= sizeof(path))
+		return false;
+	memcpy(path, slash, len);
+	path[len] = '\0';
+
+	/* The key belongs to the old server */
+	set_str(&acct->key, NULL);
+	set_str(&acct->host, host);
+	set_str(&acct->base, path);
+	acct->port = port != 0 ? port : plain ? 80 : 443;
+	acct->plain = plain;
+	set_model(&acct->model, NULL);
+	api_forget(acct_other);
+	models_request(acct_other);
+	(void) accounts_save();
+	return true;
 }
 
 /** Forget keys of the account. */
@@ -382,8 +510,11 @@ void account_forget(acct_id_t id)
 	set_str(&accounts[id].key, NULL);
 	set_str(&accounts[id].refresh, NULL);
 	set_str(&accounts[id].user, NULL);
-	set_str(&accounts[id].model, NULL);
+	set_model(&accounts[id].model, NULL);
 	accounts[id].expires = 0;
+	if (id == acct_other)
+		set_str(&accounts[id].host, NULL);
+	api_forget(id);
 	(void) accounts_save();
 }
 

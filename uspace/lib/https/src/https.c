@@ -304,6 +304,17 @@ static void net_close(tcp_t *tcp, tcp_conn_t *conn)
 	tcp_destroy(tcp);
 }
 
+/** Determine if the address belongs to this computer or to a local network. */
+static bool is_private(const inet_addr_t *addr)
+{
+	addr32_t v4;
+
+	if (inet_addr_get(addr, &v4, NULL) != ip_v4)
+		return false;
+	return (v4 >> 24) == 10 || (v4 >> 24) == 127 ||
+	    (v4 >> 20) == ((172 << 4) | 1) || (v4 >> 16) == ((192 << 8) | 168);
+}
+
 /** Connect to a server using the given version of IP.
  *
  * @param https Connection
@@ -324,6 +335,10 @@ static errno_t net_connect(https_t *https, const char *host, ip_ver_t ver)
 	if (rc != EOK) {
 		return set_error(https, rc, "Cannot find address of %s, is the "
 		    "network connected?", host);
+	}
+	if (https->params.plain && !is_private(&epp.remote.addr)) {
+		return set_error(https, EPERM, "%s is not in the local "
+		    "network, use https", host);
 	}
 
 	rc = tcp_create(&https->tcp);
@@ -364,18 +379,11 @@ error:
 	return rc;
 }
 
-static errno_t https_open(https_t *https)
+/** Prepare everything needed for TLS. */
+static errno_t tls_setup(https_t *https)
 {
-	const char *host = https->params.host;
 	errno_t rc;
 	int ret;
-
-	/* TLS first, there is no point in connecting without it */
-	mbedtls_entropy_init(&https->entropy);
-	mbedtls_ctr_drbg_init(&https->drbg);
-	mbedtls_ssl_init(&https->ssl);
-	mbedtls_ssl_config_init(&https->config);
-	mbedtls_x509_crt_init(&https->ca);
 
 	ret = mbedtls_entropy_add_source(&https->entropy, entropy_poll, NULL,
 	    32, MBEDTLS_ENTROPY_SOURCE_STRONG);
@@ -404,10 +412,31 @@ static errno_t https_open(https_t *https)
 		ret = mbedtls_ssl_setup(&https->ssl, &https->config);
 	}
 	if (ret == 0)
-		ret = mbedtls_ssl_set_hostname(&https->ssl, host);
+		ret = mbedtls_ssl_set_hostname(&https->ssl, https->params.host);
 	if (ret != 0)
 		return set_tls_error(https, "Cannot start TLS", ret);
 	mbedtls_ssl_set_bio(&https->ssl, https, net_send, net_recv, NULL);
+	return EOK;
+}
+
+static errno_t https_open(https_t *https)
+{
+	const char *host = https->params.host;
+	errno_t rc;
+	int ret;
+
+	mbedtls_entropy_init(&https->entropy);
+	mbedtls_ctr_drbg_init(&https->drbg);
+	mbedtls_ssl_init(&https->ssl);
+	mbedtls_ssl_config_init(&https->config);
+	mbedtls_x509_crt_init(&https->ca);
+
+	/* TLS first, there is no point in connecting without it */
+	if (!https->params.plain) {
+		rc = tls_setup(https);
+		if (rc != EOK)
+			return rc;
+	}
 
 	/* A server may have an IPv6 address even if we have no such network */
 	rc = net_connect(https, host, ip_v4);
@@ -423,6 +452,8 @@ static errno_t https_open(https_t *https)
 		return rc;
 	}
 	https->error[0] = '\0';
+	if (https->params.plain)
+		return EOK;
 
 	ret = mbedtls_ssl_handshake(&https->ssl);
 	if (ret != 0)
@@ -473,7 +504,8 @@ static errno_t https_write(https_t *https, const void *data, size_t size)
 	int ret;
 
 	while (size > 0) {
-		ret = mbedtls_ssl_write(&https->ssl, p, size);
+		ret = https->params.plain ? net_send(https, p, size) :
+		    mbedtls_ssl_write(&https->ssl, p, size);
 		if (ret <= 0)
 			return set_tls_error(https, "Cannot send", ret);
 		p += ret;
@@ -486,7 +518,8 @@ static errno_t https_write(https_t *https, const void *data, size_t size)
 static errno_t ssl_body_read(void *arg, void *data, size_t size, size_t *rn)
 {
 	https_t *https = arg;
-	int ret = mbedtls_ssl_read(&https->ssl, data, size);
+	int ret = https->params.plain ? net_recv(https, data, size) :
+	    mbedtls_ssl_read(&https->ssl, data, size);
 
 	*rn = 0;
 	if (ret == 0 || ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
@@ -593,7 +626,8 @@ void https_close(https_t *https)
 		return;
 
 	if (https->conn != NULL) {
-		if (https->net_rc == EOK && https->conn->connected)
+		if (https->net_rc == EOK && https->conn->connected &&
+		    !https->params.plain)
 			(void) mbedtls_ssl_close_notify(&https->ssl);
 	}
 	net_close(https->tcp, https->conn);

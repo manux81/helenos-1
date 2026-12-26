@@ -32,9 +32,10 @@
 /**
  * @file Services which run models
  *
- * OpenAI is used by the Responses API and Claude by the Messages API, both
- * stream their answers as server-sent events. Nothing is stored on servers
- * of OpenAI, the whole conversation is sent each time.
+ * OpenAI is used by the Responses API, Claude by the Messages API and most
+ * other models by the Chat Completions API. All of them stream their answers
+ * as server-sent events. Nothing is stored on servers of OpenAI, the whole
+ * conversation is sent each time.
  */
 
 #include <errno.h>
@@ -63,7 +64,29 @@ enum {
 	max_tokens = 16000
 };
 
-/** Part of an answer of Claude */
+/** Service */
+typedef struct {
+	/** Path of the list of models */
+	const char *models;
+	/** Path before names of requests if the list does not contain it */
+	const char *path;
+	proto_t proto;
+} service_t;
+
+static const service_t services[acct_count] = {
+	[acct_chatgpt] = { "/v1/models", "/v1", proto_responses },
+	[acct_openai] = { "/v1/models", "/v1", proto_responses },
+	[acct_claude] = { "/v1/models?limit=100", "/v1", proto_messages },
+	[acct_zen] = { "/inference/v1/models", "/inference/openai/v1",
+	    proto_chat },
+	[acct_go] = { "/inference/go/v1/models", "/inference/go/openai/v1",
+	    proto_chat },
+	[acct_openrouter] = { "/api/v1/models?supported_parameters=tools",
+	    "/api/v1", proto_chat },
+	[acct_other] = { NULL, NULL, proto_chat }
+};
+
+/** Part of an answer of Claude, or a call in Chat Completions */
 typedef struct {
 	enum {
 		block_other,
@@ -77,6 +100,8 @@ typedef struct {
 	strbuf_t raw;
 	char *id;
 	char *name;
+	/** Number of the call given by the service */
+	long index;
 } block_t;
 
 /** Answer being received */
@@ -84,18 +109,23 @@ typedef struct {
 	turn_t *turn;
 	text_cb_t text_cb;
 	void *arg;
-	bool claude;
+	proto_t proto;
 	bool completed;
 	bool failed;
 	block_t blocks[max_blocks];
 	int nblocks;
 	char stop_reason[32];
+	/* Only for Chat Completions */
+	strbuf_t content;
+	strbuf_t reasoning;
+	/** Other form of the reasoning, items separated by commas */
+	strbuf_t details;
+	/** The service calls the reasoning reasoning_content */
+	bool long_name;
 } stream_t;
 
-bool api_is_claude(acct_id_t id)
-{
-	return id == acct_claude;
-}
+/** Number of the last call without an identifier */
+static unsigned call_number;
 
 static void turn_error(turn_t *turn, const char *what, const char *message)
 {
@@ -111,10 +141,16 @@ static void next_item(strbuf_t *sb)
 }
 
 /** Add a message of the user to the history. */
-void api_add_user(acct_id_t id, strbuf_t *history, const char *text)
+void api_add_user(proto_t proto, strbuf_t *history, const char *text)
 {
 	next_item(history);
-	if (api_is_claude(id)) {
+	if (proto == proto_chat) {
+		strbuf_add(history, "{\"role\":\"user\",\"content\":");
+		strbuf_json(history, text);
+		strbuf_add(history, "}");
+		return;
+	}
+	if (proto == proto_messages) {
 		strbuf_add(history, "{\"role\":\"user\",\"content\":"
 		    "[{\"type\":\"text\",\"text\":");
 	} else {
@@ -127,17 +163,17 @@ void api_add_user(acct_id_t id, strbuf_t *history, const char *text)
 
 /** Add results of tools to the history.
  *
- * @param id Account
+ * @param proto Protocol
  * @param history History
  * @param calls Calls of tools
  * @param results Texts returned by them
  * @param failed Which of them have failed
  * @param n Number of calls
  */
-void api_add_results(acct_id_t id, strbuf_t *history, const call_t *calls,
+void api_add_results(proto_t proto, strbuf_t *history, const call_t *calls,
     char *const *results, const bool *failed, int n)
 {
-	bool claude = api_is_claude(id);
+	bool claude = proto == proto_messages;
 
 	if (claude) {
 		next_item(history);
@@ -153,6 +189,12 @@ void api_add_results(acct_id_t id, strbuf_t *history, const call_t *calls,
 			strbuf_json(history, calls[i].id);
 			if (failed[i])
 				strbuf_add(history, ",\"is_error\":true");
+			strbuf_add(history, ",\"content\":");
+		} else if (proto == proto_chat) {
+			next_item(history);
+			strbuf_add(history, "{\"role\":\"tool\","
+			    "\"tool_call_id\":");
+			strbuf_json(history, calls[i].id);
 			strbuf_add(history, ",\"content\":");
 		} else {
 			next_item(history);
@@ -401,6 +443,166 @@ static void claude_event(stream_t *s, json_t *event)
 	}
 }
 
+/** Add a piece of a call to the answer.
+ *
+ * The index tells which call it is, but some servers do not send it or send
+ * always the same one with different identifiers.
+ */
+static void chat_call(stream_t *s, const json_t *piece)
+{
+	const json_t *function = json_get(piece, "function");
+	const char *id = json_str(piece, "id");
+	const char *name = json_str(function, "name");
+	long index = json_int(piece, "index", -1);
+	block_t *b = NULL;
+
+	if (index < 0 && id[0] == '\0' && name[0] == '\0')
+		index = s->nblocks > 0 ? s->blocks[s->nblocks - 1].index : -1;
+	for (int i = s->nblocks - 1; i >= 0 && index >= 0; i--) {
+		if (s->blocks[i].index == index) {
+			b = &s->blocks[i];
+			break;
+		}
+	}
+	if (b != NULL && id[0] != '\0' && b->id != NULL &&
+	    str_cmp(b->id, id) != 0)
+		b = NULL;
+
+	if (b == NULL) {
+		if (s->nblocks >= max_calls) {
+			turn_error(s->turn, "Too many tools at once", "");
+			s->failed = true;
+			return;
+		}
+		b = &s->blocks[s->nblocks];
+		b->type = block_tool;
+		b->index = index >= 0 ? index : s->nblocks;
+		s->nblocks++;
+	}
+	if (b->id == NULL && id[0] != '\0')
+		b->id = text_dup(id);
+	if (b->name == NULL && name[0] != '\0')
+		b->name = text_dup(name);
+	strbuf_add(&b->text, json_str(function, "arguments"));
+}
+
+/** Add the whole answer of a Chat Completions model to the history. */
+static void chat_finish(stream_t *s)
+{
+	strbuf_t *sb = &s->turn->items;
+
+	if (s->failed || s->completed)
+		return;
+	s->completed = true;
+	if (str_cmp(s->stop_reason, "length") == 0) {
+		turn_error(s->turn, "The answer is too long", "");
+		s->failed = true;
+		return;
+	}
+	if (str_cmp(s->stop_reason, "content_filter") == 0)
+		show_text(s, "\n(The service stopped the answer.)");
+	if (s->content.len == 0 && s->nblocks == 0)
+		return;
+
+	strbuf_add(sb, "{\"role\":\"assistant\",\"content\":");
+	if (s->content.len > 0)
+		strbuf_json(sb, s->content.str);
+	else
+		strbuf_add(sb, "null");
+
+	/* Models which think need it back in the way they have sent it */
+	if (s->details.len > 0) {
+		strbuf_printf(sb, ",\"reasoning_details\":[%s]",
+		    s->details.str);
+	} else if (s->reasoning.len > 0) {
+		strbuf_add(sb, s->long_name ? ",\"reasoning_content\":" :
+		    ",\"reasoning\":");
+		strbuf_json(sb, s->reasoning.str);
+	}
+
+	for (int i = 0; i < s->nblocks; i++) {
+		block_t *b = &s->blocks[i];
+		json_t *args = json_parse(strbuf_get(&b->text));
+		char id[24];
+
+		/* It goes to the history, so it must be valid */
+		if (args == NULL) {
+			strbuf_clear(&b->text);
+			strbuf_add(&b->text, "{}");
+		}
+		json_free(args);
+		if (b->id == NULL) {
+			(void) snprintf(id, sizeof(id), "call_%u",
+			    ++call_number);
+			b->id = text_dup(id);
+		}
+		if (b->id == NULL || b->name == NULL) {
+			turn_error(s->turn, "The answer is not valid", "");
+			s->failed = true;
+			return;
+		}
+
+		strbuf_add(sb, i == 0 ? ",\"tool_calls\":[" : ",");
+		strbuf_add(sb, "{\"type\":\"function\",\"id\":");
+		strbuf_json(sb, b->id);
+		strbuf_add(sb, ",\"function\":{\"name\":");
+		strbuf_json(sb, b->name);
+		strbuf_add(sb, ",\"arguments\":");
+		strbuf_json(sb, strbuf_get(&b->text));
+		strbuf_add(sb, "}}");
+		add_call(s->turn, b->id, b->name, strbuf_get(&b->text));
+	}
+	strbuf_add(sb, s->nblocks > 0 ? "]}" : "}");
+}
+
+/** Process event of the Chat Completions API. */
+static void chat_event(stream_t *s, json_t *event)
+{
+	json_t *error = json_get(event, "error");
+	json_t *choices = json_get(event, "choices");
+	json_t *choice = choices != NULL ? choices->child : NULL;
+	json_t *delta = json_get(choice, "delta");
+	json_t *list;
+	const char *text;
+
+	if (error == NULL || error->type == json_null)
+		error = json_get(choice, "error");
+	if (error != NULL && error->type != json_null) {
+		text = json_str(error, "message");
+		turn_error(s->turn, "The service has failed", text[0] != '\0' ?
+		    text : json_str(event, "error"));
+		s->failed = true;
+		return;
+	}
+
+	text = json_str(delta, "content");
+	strbuf_add(&s->content, text);
+	show_text(s, text);
+
+	text = json_str(delta, "reasoning_content");
+	if (text[0] != '\0')
+		s->long_name = true;
+	else
+		text = json_str(delta, "reasoning");
+	strbuf_add(&s->reasoning, text);
+
+	list = json_get(delta, "reasoning_details");
+	for (json_t *i = list != NULL ? list->child : NULL; i != NULL;
+	    i = i->next) {
+		next_item(&s->details);
+		json_write(i, &s->details);
+	}
+
+	list = json_get(delta, "tool_calls");
+	for (json_t *i = list != NULL ? list->child : NULL; i != NULL &&
+	    !s->failed; i = i->next)
+		chat_call(s, i);
+
+	text = json_str(choice, "finish_reason");
+	if (text[0] != '\0')
+		str_cpy(s->stop_reason, sizeof(s->stop_reason), text);
+}
+
 /** Process a line of the stream of events. */
 static void stream_line(stream_t *s, const char *line)
 {
@@ -412,17 +614,35 @@ static void stream_line(stream_t *s, const char *line)
 	line += 5;
 	while (*line == ' ')
 		line++;
+	if (s->proto == proto_chat && str_cmp(line, "[DONE]") == 0)
+		chat_finish(s);
 	if (*line != '{')
 		return;
 
 	event = json_parse(line);
 	if (event == NULL)
 		return;
-	if (s->claude)
+	if (s->proto == proto_messages)
 		claude_event(s, event);
+	else if (s->proto == proto_chat)
+		chat_event(s, event);
 	else
 		openai_event(s, event);
 	json_free(event);
+}
+
+/** Lists of models, ended by an empty name */
+static model_t *models[acct_count];
+static char models_message[acct_count][160];
+static bool models_busy[acct_count];
+/** Changes when the account does */
+static unsigned models_version[acct_count];
+
+static void models_free(model_t *list)
+{
+	for (int i = 0; list != NULL && list[i].name != NULL; i++)
+		set_model(&list[i], NULL);
+	free(list);
 }
 
 /** Connections which can be used again. Making a new one is slow. */
@@ -449,19 +669,40 @@ static void finish_with(acct_id_t id, https_t *https)
 	}
 }
 
-static errno_t connect_to(const char *host, unsigned port, const char *ca,
-    const bool *cancel, https_t **rhttps, char *error, size_t size)
+/** Do not use the old connection, the server or the key is different. */
+void api_forget(acct_id_t id)
+{
+	https_close(idle[id]);
+	idle[id] = NULL;
+	models_free(models[id]);
+	models[id] = NULL;
+	models_version[id]++;
+	models_message[id][0] = '\0';
+}
+
+static errno_t connect_to(const char *host, unsigned port, bool plain,
+    const char *ca, const bool *cancel, https_t **rhttps, char *error,
+    size_t size)
 {
 	https_params_t params;
+	char *name = text_dup(host);
+	char *file = ca != NULL ? text_dup(ca) : NULL;
+	errno_t rc;
 
+	/* The account may be changed while we are connecting */
 	https_params_init(&params);
-	params.host = host;
+	params.host = name;
 	params.port = port;
-	params.ca_file = ca;
+	params.plain = plain;
+	params.ca_file = file;
 	params.cancel = cancel;
 	/* Models may think for a long time without sending anything */
 	params.timeout = 300;
-	return https_connect(&params, rhttps, error, size);
+	rc = name != NULL && (ca == NULL || file != NULL) ?
+	    https_connect(&params, rhttps, error, size) : ENOMEM;
+	free(name);
+	free(file);
+	return rc;
 }
 
 /** Read a short response. */
@@ -493,6 +734,9 @@ static void describe_error(int status, const char *text, turn_t *turn)
 	if (message[0] == '\0')
 		message = json_str(root, "error");
 
+	if (message[0] == '\0')
+		message = json_str(root, "message");
+
 	(void) snprintf(what, sizeof(what), status == 401 ?
 	    "The account was not accepted" : status == 429 ?
 	    "Limit of the account was reached" : "Error %d", status);
@@ -502,16 +746,21 @@ static void describe_error(int status, const char *text, turn_t *turn)
 	json_free(root);
 }
 
-static void add_auth(acct_id_t id, strbuf_t *headers)
+static void add_auth(acct_id_t id, proto_t proto, strbuf_t *headers)
 {
 	account_t *acct = &accounts[id];
 
-	strbuf_printf(headers, "Host: %s\r\nUser-Agent: HelenOS-agents/0.1\r\n",
-	    acct->host);
-	if (api_is_claude(id)) {
-		strbuf_printf(headers, "x-api-key: %s\r\n"
-		    "anthropic-version: 2023-06-01\r\n", acct->key);
-	} else {
+	strbuf_printf(headers, "Host: %s", acct->host);
+	if (acct->port != (acct->plain ? 80 : 443))
+		strbuf_printf(headers, ":%u", acct->port);
+	strbuf_add(headers, "\r\nUser-Agent: HelenOS-agents/0.1\r\n");
+	if (proto == proto_messages)
+		strbuf_add(headers, "anthropic-version: 2023-06-01\r\n");
+	if (acct->key == NULL)
+		return;
+	if (proto == proto_messages)
+		strbuf_printf(headers, "x-api-key: %s\r\n", acct->key);
+	if (id != acct_claude) {
 		strbuf_printf(headers, "Authorization: Bearer %s\r\n",
 		    acct->key);
 	}
@@ -528,6 +777,8 @@ static void free_secret(strbuf_t *sb)
 /** Let the model answer.
  *
  * @param id Account
+ * @param model Model
+ * @param session Random name of the conversation
  * @param instructions Instructions for the model
  * @param tools Descriptions of tools, JSON array
  * @param history Items of the conversation
@@ -537,12 +788,17 @@ static void free_secret(strbuf_t *sb)
  * @param turn Answer, has to be freed by turn_free()
  * @return EOK on success or an error code
  */
-errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
-    const char *history, text_cb_t text_cb, void *arg, const bool *cancel,
-    turn_t *turn)
+errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
+    const char *instructions, const char *tools, const char *history,
+    text_cb_t text_cb, void *arg, const bool *cancel, turn_t *turn)
 {
 	account_t *acct = &accounts[id];
-	bool claude = api_is_claude(id);
+	static const char *const names[] = {
+		[proto_responses] = "responses",
+		[proto_messages] = "messages",
+		[proto_chat] = "chat/completions"
+	};
+	strbuf_t target = { 0 };
 	strbuf_t headers = { 0 };
 	strbuf_t body = { 0 };
 	strbuf_t line = { 0 };
@@ -554,7 +810,7 @@ errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
 	errno_t rc;
 
 	memset(turn, 0, sizeof(*turn));
-	if (acct->key == NULL || acct->model == NULL) {
+	if (!account_ready(id) || model->name == NULL) {
 		turn_error(turn, "The account is not connected", "");
 		return EINVAL;
 	}
@@ -564,8 +820,13 @@ errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
 		return rc;
 
 	strbuf_add(&body, "{\"model\":");
-	strbuf_json(&body, acct->model);
-	if (claude) {
+	strbuf_json(&body, model->name);
+	if (model->proto == proto_chat) {
+		strbuf_add(&body, ",\"stream\":true,\"messages\":["
+		    "{\"role\":\"system\",\"content\":");
+		strbuf_json(&body, instructions);
+		strbuf_add(&body, "},");
+	} else if (model->proto == proto_messages) {
 		strbuf_printf(&body, ",\"max_tokens\":%d,\"stream\":true,"
 		    "\"system\":[{\"type\":\"text\",\"text\":", max_tokens);
 		strbuf_json(&body, instructions);
@@ -583,11 +844,15 @@ errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
 	strbuf_add(&body, tools);
 	strbuf_add(&body, "}");
 
-	add_auth(id, &headers);
+	strbuf_printf(&target, "%s/%s", model->path, names[model->proto]);
+	add_auth(id, model->proto, &headers);
+	if ((id == acct_zen || id == acct_go) && session[0] != '\0')
+		strbuf_printf(&headers, "x-opencode-session: %s\r\n", session);
 	strbuf_add(&headers, "Content-Type: application/json\r\n"
 	    "Accept: text/event-stream\r\n");
 	s = calloc(1, sizeof(stream_t));
-	if (s == NULL || body.failed || headers.failed) {
+	if (s == NULL || body.failed || headers.failed ||
+	    target.failed) {
 		turn_error(turn, "Out of memory", "");
 		rc = ENOMEM;
 		goto finish;
@@ -599,20 +864,20 @@ errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
 	rc = EIO;
 	if (https != NULL && https_reusable(https)) {
 		https_set_cancel(https, cancel);
-		rc = https_request(https, "POST", claude ? "/v1/messages" :
-		    "/v1/responses", headers.str, body.str, body.len, &status);
+		rc = https_request(https, "POST", target.str,
+		    headers.str, body.str, body.len, &status);
 	}
 	if (rc != EOK && !*cancel) {
 		https_close(https);
 		https = NULL;
-		rc = connect_to(acct->host, acct->port, acct->ca_file, cancel,
-		    &https, turn->error, sizeof(turn->error));
+		rc = connect_to(acct->host, acct->port, acct->plain,
+		    acct->ca_file, cancel, &https, turn->error, sizeof(turn->error));
 		if (rc != EOK) {
 			turn->temporary = rc == ETIMEOUT || rc == ECONNRESET;
 			goto finish;
 		}
-		rc = https_request(https, "POST", claude ? "/v1/messages" :
-		    "/v1/responses", headers.str, body.str, body.len, &status);
+		rc = https_request(https, "POST", target.str,
+		    headers.str, body.str, body.len, &status);
 	}
 	if (rc != EOK) {
 		turn_error(turn, https_error(https), "");
@@ -630,7 +895,7 @@ errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
 	s->turn = turn;
 	s->text_cb = text_cb;
 	s->arg = arg;
-	s->claude = claude;
+	s->proto = model->proto;
 
 	while (!s->completed && !s->failed) {
 		rc = https_read(https, buf, sizeof(buf), &n);
@@ -639,8 +904,13 @@ errno_t api_turn(acct_id_t id, const char *instructions, const char *tools,
 			turn->temporary = rc != EINTR;
 			goto finish;
 		}
-		if (n == 0)
+		if (n == 0) {
+			/* Not all servers send the mark of the end */
+			if (s->stop_reason[0] != '\0' &&
+			    s->proto == proto_chat)
+				chat_finish(s);
 			break;
+		}
 
 		for (size_t i = 0, start = 0; i < n; i++) {
 			if (buf[i] != '\n') {
@@ -683,9 +953,13 @@ finish:
 	else
 		https_close(https);
 	free_secret(&headers);
+	strbuf_free(&target);
 	strbuf_free(&body);
 	strbuf_free(&line);
 	if (s != NULL) {
+		strbuf_free(&s->content);
+		strbuf_free(&s->reasoning);
+		strbuf_free(&s->details);
 		for (int i = 0; i < s->nblocks; i++) {
 			strbuf_free(&s->blocks[i].text);
 			strbuf_free(&s->blocks[i].signature);
@@ -702,30 +976,19 @@ finish:
  * Names of models
  */
 
-static char **models[acct_count];
-static char models_message[160];
-static bool models_busy[acct_count];
-
-static void models_free(char **list)
-{
-	for (int i = 0; list != NULL && list[i] != NULL; i++)
-		free(list[i]);
-	free(list);
-}
-
-char **models_get(acct_id_t id)
+model_t *models_get(acct_id_t id)
 {
 	return models[id];
 }
 
-const char *models_error(void)
+const char *models_error(acct_id_t id)
 {
-	return models_message;
+	return models_message[id];
 }
 
-void model_select(acct_id_t id, const char *name)
+void model_select(acct_id_t id, const model_t *model)
 {
-	set_str(&accounts[id].model, name);
+	set_model(&accounts[id].model, model);
 	(void) accounts_save();
 }
 
@@ -746,6 +1009,14 @@ static bool model_usable(acct_id_t id, json_t *item, const char *name)
 		return visibility[0] == '\0' ||
 		    str_cmp(visibility, "list") == 0;
 	}
+	if (id == acct_zen || id == acct_go) {
+		size_t len = str_size(name);
+
+		/* Free models may be used only by OpenCode itself */
+		if (str_cmp(name, "big-pickle") == 0 || (len > 5 &&
+		    str_cmp(name + len - 5, "-free") == 0))
+			return false;
+	}
 	if (id == acct_openai) {
 		for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
 			if (str_str(name, others[i]) != NULL)
@@ -755,24 +1026,97 @@ static bool model_usable(acct_id_t id, json_t *item, const char *name)
 	return true;
 }
 
+/** Find out how to use a model of OpenCode.
+ *
+ * The list says which protocols the model understands and their addresses.
+ *
+ * @param id Account
+ * @param item Model from the list
+ * @param rproto Place to store the protocol
+ * @return Path, or @c NULL if we cannot use the model
+ */
+static const char *model_path(acct_id_t id, const json_t *item, proto_t *rproto)
+{
+	static const struct {
+		const char *name;
+		proto_t proto;
+	} known[] = {
+		{ "chat-completions", proto_chat },
+		{ "messages", proto_messages },
+		{ "responses", proto_responses }
+	};
+	const char *best = json_str(item, "recommended_api");
+	const char *type = json_str(item, "type");
+	const json_t *api = json_get(item, "api");
+	const json_t *tools = json_get(json_get(item, "capabilities"), "tools");
+	const char *path = NULL;
+
+	*rproto = services[id].proto;
+	if (api == NULL || api->type != json_object)
+		return services[id].path;
+	if ((type[0] != '\0' && str_cmp(type, "chat") != 0) ||
+	    (tools != NULL && !json_true(tools, "supported")))
+		return NULL;
+
+	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+		const char *url = json_str(json_get(api, known[i].name),
+		    "base_url");
+		size_t len = str_size(accounts[id].host);
+
+		/* The key must not go anywhere else */
+		if (str_lcmp(url, "https://", 8) != 0 ||
+		    str_lcmp(url + 8, accounts[id].host, len) != 0 ||
+		    url[8 + len] != '/')
+			continue;
+		if (path == NULL || str_cmp(best, known[i].name) == 0) {
+			path = url + 8 + len;
+			*rproto = known[i].proto;
+		}
+	}
+	for (const char *p = path; p != NULL && *p != '\0'; p++) {
+		if (*p <= ' ' || *p > '~')
+			return NULL;
+	}
+	return path;
+}
+
 /** Choose a model if none was selected.
  *
  * The first one is the newest. Claude is paid by use, so prefer the one in
- * the middle, user can choose another.
+ * the middle, user can choose another. Services with models of many companies
+ * have no obvious choice, so the user has to do it.
  */
 static void choose_model(acct_id_t id)
 {
-	const char *best = models[id][0];
+	const model_t *list = models[id];
+	const model_t *best = &list[0];
 
-	if (accounts[id].model != NULL || best == NULL)
+	if (accounts[id].model.name != NULL || best->name == NULL)
 		return;
-	for (int i = 0; id == acct_claude && models[id][i] != NULL; i++) {
-		if (str_str(models[id][i], "sonnet") != NULL) {
-			best = models[id][i];
+	if (id == acct_zen || id == acct_go || id == acct_openrouter ||
+	    (id == acct_other && list[1].name != NULL))
+		return;
+	for (int i = 0; id == acct_claude && list[i].name != NULL; i++) {
+		if (str_str(list[i].name, "sonnet") != NULL) {
+			best = &list[i];
 			break;
 		}
 	}
 	model_select(id, best);
+}
+
+/** Sort a list which mixes models of many companies by names. */
+static void sort_models(model_t *list, int count)
+{
+	for (int i = 1; i < count; i++) {
+		model_t model = list[i];
+		int pos = i;
+
+		for (; pos > 0 && str_cmp(list[pos - 1].name, model.name) > 0;
+		    pos--)
+			list[pos] = list[pos - 1];
+		list[pos] = model;
+	}
 }
 
 static errno_t models_load(acct_id_t id)
@@ -785,7 +1129,8 @@ static errno_t models_load(acct_id_t id)
 	json_t *root = NULL;
 	json_t *list;
 	long *created = NULL;
-	char **result = NULL;
+	model_t *result = NULL;
+	strbuf_t target = { 0 };
 	int count = 0;
 	int status;
 	errno_t rc;
@@ -794,13 +1139,20 @@ static errno_t models_load(acct_id_t id)
 	if (rc != EOK)
 		goto finish;
 
-	add_auth(id, &headers);
-	rc = connect_to(acct->host, acct->port, acct->ca_file, NULL, &https,
-	    turn.error, sizeof(turn.error));
+	if (services[id].models != NULL)
+		strbuf_add(&target, services[id].models);
+	else
+		strbuf_printf(&target, "%s/models", acct->base);
+	add_auth(id, services[id].proto, &headers);
+	if (target.failed || headers.failed) {
+		rc = ENOMEM;
+		goto finish;
+	}
+	rc = connect_to(acct->host, acct->port, acct->plain, acct->ca_file,
+	    NULL, &https, turn.error, sizeof(turn.error));
 	if (rc != EOK)
 		goto finish;
-	rc = https_request(https, "GET", api_is_claude(id) ?
-	    "/v1/models?limit=100" : "/v1/models", headers.str, NULL, 0,
+	rc = https_request(https, "GET", target.str, headers.str, NULL, 0,
 	    &status);
 	if (rc == EOK) {
 		do {
@@ -830,7 +1182,7 @@ static errno_t models_load(acct_id_t id)
 	for (json_t *item = list != NULL ? list->child : NULL; item != NULL;
 	    item = item->next)
 		count++;
-	result = calloc(count + 1, sizeof(char *));
+	result = calloc(count + 1, sizeof(model_t));
 	created = calloc(count + 1, sizeof(long));
 	if (result == NULL || created == NULL) {
 		rc = ENOMEM;
@@ -842,12 +1194,29 @@ static errno_t models_load(acct_id_t id)
 	    item = item->next) {
 		const char *name = json_str(item, "slug");
 		long when = json_int(item, "created", 0);
+		const char *path;
+		model_t model = { 0 };
 		int pos;
 
 		if (name[0] == '\0')
 			name = json_str(item, "id");
 		if (!model_usable(id, item, name))
 			continue;
+		if (id == acct_other) {
+			path = acct->base;
+			model.proto = services[id].proto;
+		} else {
+			path = model_path(id, item, &model.proto);
+		}
+		if (path == NULL)
+			continue;
+		model.name = text_dup(name);
+		model.path = text_dup(path);
+		if (model.name == NULL || model.path == NULL) {
+			set_model(&model, NULL);
+			rc = ENOMEM;
+			goto finish;
+		}
 
 		/* From the newest one, if the service does not sort them */
 		for (pos = count; pos > 0 && created[pos - 1] < when; pos--) {
@@ -855,10 +1224,12 @@ static errno_t models_load(acct_id_t id)
 			result[pos] = result[pos - 1];
 		}
 		created[pos] = when;
-		result[pos] = text_dup(name);
+		result[pos] = model;
 		count++;
 	}
 
+	if (id == acct_openrouter || id == acct_zen || id == acct_go)
+		sort_models(result, count);
 	if (count == 0) {
 		turn_error(&turn, "The account has no models", "");
 		rc = ENOENT;
@@ -871,13 +1242,14 @@ static errno_t models_load(acct_id_t id)
 	choose_model(id);
 finish:
 	if (rc != EOK) {
-		str_cpy(models_message, sizeof(models_message),
+		str_cpy(models_message[id], sizeof(models_message[id]),
 		    turn.error[0] != '\0' ? turn.error : "Out of memory");
 	} else {
-		models_message[0] = '\0';
+		models_message[id][0] = '\0';
 	}
 	https_close(https);
 	free_secret(&headers);
+	strbuf_free(&target);
 	strbuf_free(&text);
 	json_free(root);
 	free(created);
@@ -889,7 +1261,12 @@ static errno_t models_fibril(void *arg)
 {
 	acct_id_t id = (acct_id_t) (uintptr_t) arg;
 
-	(void) models_load(id);
+	unsigned version;
+
+	do {
+		version = models_version[id];
+		(void) models_load(id);
+	} while (version != models_version[id] && account_ready(id));
 	models_busy[id] = false;
 	agent_changes++;
 	return EOK;
@@ -899,9 +1276,9 @@ void models_request(acct_id_t id)
 {
 	fid_t fid;
 
-	if (models_busy[id] || accounts[id].key == NULL)
+	if (models_busy[id] || !account_ready(id))
 		return;
-	models_message[0] = '\0';
+	models_message[id][0] = '\0';
 	fid = fibril_create(models_fibril, (void *) (uintptr_t) id);
 	if (fid != 0) {
 		models_busy[id] = true;
@@ -1016,8 +1393,8 @@ static errno_t oauth_post(account_t *acct, strbuf_t *form, const char *nonce,
 	bool test = acct->ca_file != NULL;
 	const char *host = test ? acct->host : AUTH_HOST;
 
-	rc = connect_to(host, test ? acct->port : 443, acct->ca_file, NULL,
-	    &https, error, size);
+	rc = connect_to(host, test ? acct->port : 443, false, acct->ca_file,
+	    NULL, &https, error, size);
 	if (rc != EOK)
 		goto finish;
 

@@ -36,6 +36,7 @@
  * conversations, questions of agents and accounts.
  */
 
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -62,7 +63,8 @@ enum {
 	pad = 16,
 
 	max_hits = 64,
-	max_shown_models = 200
+	max_shown_models = 1000,
+	row_h = 36
 };
 
 typedef enum {
@@ -127,6 +129,9 @@ static acct_id_t models_of;
 /** Account whose key is being entered */
 static acct_id_t key_of;
 static bool key_visible;
+/** Address of the server is being entered, the key comes after it */
+static bool key_server;
+static bool key_wrong;
 /** Distance from the end of the conversation or from the start of a list */
 static int scroll;
 static int scroll_max;
@@ -191,7 +196,7 @@ static void prompt_draw(void)
 {
 	gfx_context_t *ctx = prompt.ctx;
 	const char *hint = account_any() ? "What would you like to do?" :
-	    "Connect ChatGPT or Claude to start";
+	    "Connect an AI account to start";
 	const char *label = accounts[account_current].label;
 	bool ready = account_ready(account_current);
 	bool focused = prompt.window->focused;
@@ -259,6 +264,8 @@ static void draw_header(area_t *a, const char *title, bool back)
 {
 	int x = a->x + pad;
 
+	/* Things scrolled below the header cannot be clicked */
+	add_hit(&panel, a->x, a->y, a->w, header_h, act_none, NULL);
 	draw_rectangle(panel.ctx, a->x, a->y, a->w, header_h, COLOR(FACE));
 	draw_rectangle(panel.ctx, a->x, a->y + header_h - 1, a->w, 1,
 	    COLOR(LINE));
@@ -559,57 +566,13 @@ static void draw_chat(area_t *a)
 	    act_send, NULL);
 }
 
-static void draw_accounts(area_t *a)
+/** Draw state of signing in.
+ *
+ * @return Height
+ */
+static int draw_login(int x, int y, int w)
 {
-	static const char *const about[acct_count] = {
-		"Uses your subscription",
-		"API key, paid by use",
-		"API key, paid by use"
-	};
-	int x = a->x + pad;
-	int w = a->w - 2 * pad;
-	int y = a->y + header_h;
-
-	scroll_max = 0;
-	for (int i = 0; i < acct_count; i++) {
-		account_t *acct = &accounts[i];
-		bool ready = account_ready(i);
-		bool current = ready && (int) account_current == i;
-		const char *text = !ready ? about[i] : acct->model != NULL ?
-		    acct->model : models_error()[0] != '\0' ? models_error() :
-		    "Checking the account...";
-
-		title_text(panel.ctx, 13, x, y + 26, w, acct->label,
-		    COLOR(TEXT));
-		text_draw_fit(panel.ctx, toaru_font_sans, 12, x, y + 45, w,
-		    text, ready && acct->model == NULL &&
-		    models_error()[0] != '\0' ? COLOR_BAD : COLOR(TEXT_DIM));
-		if (current) {
-			(void) text_draw(panel.ctx, toaru_font_sans, 12,
-			    x + w - text_width(toaru_font_sans, 12, "In use",
-			    -1), y + 26, "In use", -1, COLOR(ACCENT));
-		}
-		if (ready) {
-			int bx = x;
-
-			if (!current) {
-				button(&panel, bx, y + 56, 70, "Use", false,
-				    act_use, (void *) (long) i);
-				bx += 78;
-			}
-			button(&panel, bx, y + 56, 80, "Model", false,
-			    act_models, (void *) (long) i);
-			button(&panel, bx + 88, y + 56, 90, "Disconnect",
-			    false, act_forget, (void *) (long) i);
-		} else {
-			button(&panel, x + w - 100, y + 16, 100, i ==
-			    acct_chatgpt ? "Sign in" : "Enter key", false,
-			    i == acct_chatgpt ? act_connect : act_key,
-			    (void *) (long) i);
-		}
-		y += ready ? 100 : 60;
-		draw_rectangle(panel.ctx, x, y - 1, w, 1, COLOR(LINE));
-	}
+	int start = y;
 
 	if (login.active) {
 		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 28,
@@ -633,21 +596,95 @@ static void draw_accounts(area_t *a)
 			draw_lines(login.message, lines, toaru_font_sans, 13,
 			    x, y + 24, 18, login.failed ? COLOR_BAD :
 			    COLOR_GOOD, false);
-			y += lines->count * 18;
+			y += lines->count * 18 + 14;
 			free(lines);
 		}
 	}
-	if (!accounts_persistent()) {
-		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 34,
-		    "No disk is mounted: accounts will be", -1, COLOR(TEXT_DIM));
-		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 50,
-		    "forgotten when the system restarts.", -1, COLOR(TEXT_DIM));
+	if (y > start) {
+		y += 6;
+		draw_rectangle(panel.ctx, x, y - 1, w, 1, COLOR(LINE));
 	}
+	return y - start;
+}
+
+static void draw_accounts(area_t *a)
+{
+	static const char *const about[acct_count] = {
+		[acct_chatgpt] = "Uses your subscription",
+		[acct_openai] = "API key, paid by use",
+		[acct_claude] = "API key, paid by use",
+		[acct_zen] = "Models of many companies, paid by use",
+		[acct_go] = "Open models, uses your subscription",
+		[acct_openrouter] = "Models of many companies, paid by use",
+		[acct_other] = "Ollama, LM Studio and others"
+	};
+	int x = a->x + pad;
+	int w = a->w - 2 * pad;
+	int top = a->y + header_h;
+	int bottom = a->y + a->h - (login.active ? footer_h : 0);
+	int y = top - scroll;
+
+	clip_body(a, top, bottom - top);
+	y += draw_login(x, y, w);
+	for (int i = 0; i < acct_count; i++) {
+		account_t *acct = &accounts[i];
+		bool ready = account_ready(i);
+		bool current = ready && (int) account_current == i;
+		bool wrong = ready && acct->model.name == NULL &&
+		    models_error(i)[0] != '\0';
+		const char *text = !ready ? about[i] : wrong ?
+		    models_error(i) : acct->model.name != NULL ?
+		    acct->model.name : models_get(i) != NULL ?
+		    "Choose a model" : "Checking the account...";
+
+		title_text(panel.ctx, 13, x, y + 26, w - 110, acct->label,
+		    COLOR(TEXT));
+		text_draw_fit(panel.ctx, toaru_font_sans, 12, x, y + 45,
+		    ready ? w : w - 110, text, wrong ? COLOR_BAD :
+		    COLOR(TEXT_DIM));
+		if (current) {
+			(void) text_draw(panel.ctx, toaru_font_sans, 12,
+			    x + w - text_width(toaru_font_sans, 12, "In use",
+			    -1), y + 26, "In use", -1, COLOR(ACCENT));
+		}
+		if (ready) {
+			int bx = x;
+
+			if (!current) {
+				button(&panel, bx, y + 56, 70, "Use", false,
+				    act_use, (void *) (long) i);
+				bx += 78;
+			}
+			button(&panel, bx, y + 56, 80, "Model", false,
+			    act_models, (void *) (long) i);
+			button(&panel, bx + 88, y + 56, 90, "Disconnect",
+			    false, act_forget, (void *) (long) i);
+		} else {
+			button(&panel, x + w - 100, y + 16, 100, i ==
+			    acct_chatgpt ? "Sign in" : i == acct_other ?
+			    "Connect" : "Enter key", false,
+			    i == acct_chatgpt ? act_connect : act_key,
+			    (void *) (long) i);
+		}
+		y += ready ? 100 : 60;
+		draw_rectangle(panel.ctx, x, y - 1, w, 1, COLOR(LINE));
+	}
+
+	if (!accounts_persistent()) {
+		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 24,
+		    "No disk is mounted: accounts will be", -1, COLOR(TEXT_DIM));
+		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 40,
+		    "forgotten when the system restarts.", -1, COLOR(TEXT_DIM));
+		y += 52;
+	}
+	gfx_no_clip(panel.ctx);
+	scroll_max = y + scroll - bottom;
 
 	draw_header(a, "Accounts", true);
 	if (login.active) {
-		button(&panel, x, a->y + a->h - footer_h + 12, w, "Cancel",
-		    false, act_cancel, NULL);
+		add_hit(&panel, a->x, bottom, a->w, footer_h, act_none, NULL);
+		button(&panel, x, bottom + 12, w, "Cancel", false, act_cancel,
+		    NULL);
 	}
 }
 
@@ -656,35 +693,58 @@ static void draw_key(area_t *a)
 {
 	static const char *const where[acct_count] = {
 		[acct_openai] = "platform.openai.com",
-		[acct_claude] = "platform.claude.com"
+		[acct_claude] = "platform.claude.com",
+		[acct_zen] = "opencode.ai",
+		[acct_go] = "opencode.ai",
+		[acct_openrouter] = "openrouter.ai"
 	};
 	static field_t hidden;
+	char text[96];
+	const char *first = text;
+	const char *second = "and type it here. Ctrl+V pastes a text.";
 	int x = a->x + pad;
 	int w = a->w - 2 * pad;
 	int y = a->y + header_h;
-	char text[96];
+	bool visible = key_visible || key_server;
 
 	scroll_max = 0;
-	snprintf(text, sizeof(text), "Get a key at %s", where[key_of]);
-	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 30, text, -1,
+	if (key_server) {
+		first = "Address of a server compatible with OpenAI";
+		second = "10.0.2.2 is the computer which runs QEMU.";
+	} else if (key_of == acct_other) {
+		first = "Key, leave it empty if the server wants none";
+		second = "Ctrl+V pastes a text.";
+	} else {
+		snprintf(text, sizeof(text), "Get a key at %s", where[key_of]);
+	}
+	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 30, first, -1,
 	    COLOR(TEXT));
-	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 50,
-	    "and type it here. Ctrl+V pastes a text.", -1, COLOR(TEXT_DIM));
+	(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 50, second, -1,
+	    COLOR(TEXT_DIM));
 
 	toaru_vec_box(panel.ctx, x, y + 66, w, 38, 8, COLOR(PAPER),
 	    COLOR(PAPER));
 	toaru_vec_outline(panel.ctx, x + 0.5f, y + 66.5f, w - 1, 37, 8, 1,
 	    panel.window->focused ? COLOR(ACCENT) : COLOR(BUTTON_BORDER));
-	if (!key_visible) {
+	if (!visible) {
 		hidden.len = panel.field.len < 1200 ? panel.field.len : 1200;
 		hidden.cursor = panel.field.cursor < hidden.len ?
 		    panel.field.cursor : hidden.len;
 		memset(hidden.text, '*', hidden.len);
 		hidden.text[hidden.len] = '\0';
 	}
-	field_draw(panel.ctx, key_visible ? &panel.field : &hidden, x + 12,
-	    y + 90, w - 24, "Key", panel.window->focused);
+	field_draw(panel.ctx, visible ? &panel.field : &hidden, x + 12,
+	    y + 90, w - 24, key_server ? "http://10.0.2.2:11434/v1" : "Key", panel.window->focused);
 
+	if (key_server) {
+		(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124,
+		    key_wrong ? "The address is not valid" :
+		    "http works only in the local network", -1, key_wrong ?
+		    COLOR_BAD : COLOR(TEXT_DIM));
+		button(&panel, x, y + 142, w, "Next", true, act_save, NULL);
+		draw_header(a, accounts[key_of].label, true);
+		return;
+	}
 	snprintf(text, sizeof(text), "%d characters", panel.field.len);
 	(void) text_draw(panel.ctx, toaru_font_sans, 12, x, y + 124, text, -1,
 	    COLOR(TEXT_DIM));
@@ -695,42 +755,78 @@ static void draw_key(area_t *a)
 	draw_header(a, accounts[key_of].label, true);
 }
 
+/** Determine if the name contains the text, case does not matter. */
+static bool matches(const char *name, const char *text)
+{
+	do {
+		const char *a = name;
+		const char *b = text;
+
+		while (*b != '\0' && tolower((unsigned char) *a) ==
+		    tolower((unsigned char) *b)) {
+			a++;
+			b++;
+		}
+		if (*b == '\0')
+			return true;
+	} while (*name++ != '\0');
+	return false;
+}
+
 static void draw_models(area_t *a)
 {
-	char **names = models_get(models_of);
-	int top = a->y + header_h;
+	const account_t *acct = &accounts[models_of];
+	model_t *list = models_get(models_of);
+	int top = a->y + header_h + 54;
+	int height = a->h - header_h - 54;
 	int y = top - scroll;
 	int count = 0;
 
-	clip_body(a, top, a->h - header_h);
-	for (; names != NULL && names[count] != NULL &&
-	    count < max_shown_models; count++, y += 36) {
-		bool current = accounts[models_of].model != NULL &&
-		    strcmp(accounts[models_of].model, names[count]) == 0;
+	clip_body(a, top, height);
+	for (int i = 0; list != NULL && list[i].name != NULL &&
+	    count < max_shown_models; i++) {
+		bool current = acct->model.name != NULL &&
+		    strcmp(acct->model.name, list[i].name) == 0;
 
-		if (y + 36 <= top || y >= a->y + a->h)
+		if (!matches(list[i].name, panel.field.text))
+			continue;
+		count++;
+		y += row_h;
+		if (y <= top || y - row_h >= top + height)
 			continue;
 		if (hovered(&panel)) {
-			draw_rectangle(panel.ctx, a->x, y, a->w, 36,
+			draw_rectangle(panel.ctx, a->x, y - row_h, a->w, row_h,
 			    COLOR(RAISED));
 		}
 		text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
-		    y + 23, a->w - 2 * pad - 24, names[count], COLOR(TEXT));
+		    y - 13, a->w - 2 * pad - 24, list[i].name, COLOR(TEXT));
 		if (current) {
 			(void) toaru_vec_icon(panel.ctx, "check", a->x + a->w -
-			    pad - 18, y + 9, 18, COLOR(ACCENT));
+			    pad - 18, y - 27, 18, COLOR(ACCENT));
 		}
-		add_hit(&panel, a->x, y < top ? top : y, a->w, y < top ?
-		    y + 36 - top : 36, act_model, names[count]);
+		add_hit(&panel, a->x, y - row_h, a->w, row_h, act_model,
+		    (void *) (long) i);
 	}
-	if (names == NULL) {
+	if (count == 0) {
 		text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
-		    top + 30, a->w - 2 * pad, models_error()[0] != '\0' ?
-		    models_error() : "Loading...", COLOR(TEXT_DIM));
+		    top + 24, a->w - 2 * pad, list != NULL ?
+		    "No model has this in its name" :
+		    models_error(models_of)[0] != '\0' ?
+		    models_error(models_of) : "Loading...", COLOR(TEXT_DIM));
 	}
 	gfx_no_clip(panel.ctx);
-	scroll_max = count * 36 - (a->h - header_h);
-	draw_header(a, "Models", true);
+	scroll_max = count * row_h - height;
+
+	/* Lists of some services have hundreds of models */
+	add_hit(&panel, a->x, a->y + header_h, a->w, 54, act_none, NULL);
+	toaru_vec_box(panel.ctx, a->x + 10, a->y + header_h + 8, a->w - 20, 38,
+	    8, COLOR(PAPER), COLOR(PAPER));
+	toaru_vec_outline(panel.ctx, a->x + 10.5f, a->y + header_h + 8.5f,
+	    a->w - 21, 37, 8, 1, panel.window->focused ? COLOR(ACCENT) :
+	    COLOR(BUTTON_BORDER));
+	field_draw(panel.ctx, &panel.field, a->x + 22, a->y + header_h + 32,
+	    a->w - 44, "Search", panel.window->focused);
+	draw_header(a, acct->label, true);
 }
 
 static void panel_draw(void)
@@ -820,7 +916,9 @@ static void show(view_t next)
 	if (next != view)
 		scroll = 0;
 	/* Do not leave a key in the field for replies */
-	if (view == view_key && next != view)
+	if ((view == view_key || next == view_models) && next != view)
+		field_clear(&panel.field);
+	if (view == view_models && next != view)
 		field_clear(&panel.field);
 	view = next;
 	if (next != view_accounts && login.active)
@@ -875,10 +973,24 @@ static void save_key(void)
 	while (panel.field.len > 0 &&
 	    panel.field.text[panel.field.len - 1] == ' ')
 		panel.field.text[--panel.field.len] = '\0';
-	if (*key == '\0')
+	if (key_server) {
+		key_wrong = !account_set_server(key);
+		if (!key_wrong) {
+			key_server = false;
+			field_clear(&panel.field);
+		}
+		return;
+	}
+	if (*key == '\0' && key_of != acct_other)
 		return;
 	account_set_key(key_of, key);
-	show(view_accounts);
+	/* These services have too many models to choose one for the user */
+	if (key_of >= acct_zen) {
+		models_of = key_of;
+		show(view_models);
+	} else {
+		show(view_accounts);
+	}
 }
 
 static void send_reply(void)
@@ -902,6 +1014,20 @@ static void answer(answer_t what)
 	if (view == view_chat && asked_by == shown && (what == answer_deny ||
 	    ms > 600 || ms < 0))
 		chat_answer(shown, what);
+}
+
+/** Use a model from the list, which may have been loaded again meanwhile. */
+static void select_model(long index)
+{
+	const model_t *list = models_get(models_of);
+
+	for (long i = 0; list != NULL && list[i].name != NULL; i++) {
+		if (i == index) {
+			model_select(models_of, &list[i]);
+			show(view_accounts);
+			return;
+		}
+	}
 }
 
 static void do_action(surface_t *s, const hit_t *hit)
@@ -944,6 +1070,8 @@ static void do_action(surface_t *s, const hit_t *hit)
 		show(view_key);
 		key_of = id;
 		key_visible = false;
+		key_server = id == acct_other;
+		key_wrong = false;
 		field_clear(&panel.field);
 		break;
 	case act_show:
@@ -954,6 +1082,7 @@ static void do_action(surface_t *s, const hit_t *hit)
 		break;
 	case act_connect:
 		(void) login_start();
+		scroll = 0;
 		break;
 	case act_cancel:
 		login.message[0] = '\0';
@@ -971,8 +1100,7 @@ static void do_action(surface_t *s, const hit_t *hit)
 		show(view_models);
 		break;
 	case act_model:
-		model_select(models_of, hit->arg);
-		show(view_accounts);
+		select_model((long) hit->arg);
 		break;
 	default:
 		break;
@@ -1065,7 +1193,10 @@ static bool on_key(surface_t *s, key_event_t *ke)
 		default:
 			break;
 		}
-		if (view != view_key && (view != view_chat ||
+		if (view == view_models)
+			scroll = 0;
+		if (view != view_key && view != view_models &&
+		    (view != view_chat ||
 		    shown->state == chat_asking))
 			return false;
 	}
@@ -1192,7 +1323,7 @@ int main(int argc, char *argv[])
 	prompt_draw();
 
 	for (int i = 0; i < acct_count; i++) {
-		if (account_ready(i) && accounts[i].model == NULL)
+		if (account_ready(i) && accounts[i].model.name == NULL)
 			models_request(i);
 	}
 

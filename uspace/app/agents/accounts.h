@@ -40,6 +40,7 @@
 #include "agent.h"
 
 extern void set_str(char **, const char *);
+extern void set_model(model_t *, const model_t *);
 extern errno_t account_refresh(acct_id_t, char *, size_t);
 extern const char *accounts_host_id(void);
 extern const char *accounts_path(void);

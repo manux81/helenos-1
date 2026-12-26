@@ -35,6 +35,7 @@
 
 #include <errno.h>
 #include <fibril.h>
+#include <https/https.h>
 #include <mem.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -244,8 +245,8 @@ static errno_t get_turn(chat_t *chat, const char *tools, turn_t *turn)
 
 	for (int i = 1;; i++) {
 		set_status(chat, chat_working, "Thinking");
-		rc = api_turn(chat->account, instructions, tools,
-		    strbuf_get(history), on_text, chat, &chat->cancel, turn);
+		rc = api_turn(chat->account, &chat->model, chat->session,
+		    instructions, tools, strbuf_get(history), on_text, chat, &chat->cancel, turn);
 		if (rc == EOK || chat->cancel || !turn->temporary ||
 		    turn->started || i >= max_attempts)
 			return rc;
@@ -269,7 +270,7 @@ static void work(chat_t *chat)
 	turn_t turn;
 	errno_t rc;
 
-	tools_describe(api_is_claude(chat->account), &tools);
+	tools_describe(chat->model.proto, &tools);
 
 	for (int i = 0; i < max_turns; i++) {
 		rc = get_turn(chat, strbuf_get(&tools), &turn);
@@ -310,7 +311,7 @@ static void work(chat_t *chat)
 				    &results[j]);
 			texts[j] = results[j].str;
 		}
-		api_add_results(chat->account, history, turn.calls, texts,
+		api_add_results(chat->model.proto, history, turn.calls, texts,
 		    failed, turn.ncalls);
 		for (int j = 0; j < turn.ncalls; j++)
 			strbuf_free(&results[j]);
@@ -336,24 +337,51 @@ finish:
 	strbuf_free(&tools);
 }
 
+/** Determine which model is going to answer.
+ *
+ * History in one protocol cannot be sent by another one, then the
+ * conversation stays with its model.
+ */
+static void use_model(chat_t *chat)
+{
+	const model_t *model = &accounts[chat->account].model;
+	strbuf_t *history = chat->engine;
+
+	if (model->name != NULL && (history->len == 0 ||
+	    chat->model.proto == model->proto))
+		set_model(&chat->model, model);
+}
+
 static errno_t chat_fibril(void *arg)
 {
 	chat_t *chat = arg;
+	account_t *acct = &accounts[chat->account];
 
 	/* The model may not be known yet if the account is new */
-	if (accounts[chat->account].model == NULL) {
+	if (acct->model.name == NULL && chat->model.name == NULL) {
 		set_status(chat, chat_working, "Connecting");
 		models_request(chat->account);
-		while (accounts[chat->account].model == NULL &&
-		    models_error()[0] == '\0' && !chat->cancel)
+		while (acct->model.name == NULL && !chat->cancel &&
+		    models_get(chat->account) == NULL &&
+		    models_error(chat->account)[0] == '\0')
 			fibril_usleep(50000);
-		if (accounts[chat->account].model == NULL) {
+		if (acct->model.name == NULL) {
 			(void) add_item(chat, role_error, chat->cancel ?
-			    "Stopped" : models_error());
-			set_status(chat, chat_failed, "Cannot connect");
+			    "Stopped" : models_error(chat->account)[0] != '\0' ?
+			    models_error(chat->account) :
+			    "Choose a model in Accounts first.");
+			set_status(chat, chat_failed, "No model");
+			free(chat->pending);
+			chat->pending = NULL;
 			return EOK;
 		}
 	}
+
+	use_model(chat);
+	/* The previous message may have no answer because of an error */
+	api_add_user(chat->model.proto, chat->engine, chat->pending);
+	free(chat->pending);
+	chat->pending = NULL;
 
 	work(chat);
 	return EOK;
@@ -361,15 +389,18 @@ static errno_t chat_fibril(void *arg)
 
 static bool chat_run(chat_t *chat, const char *text)
 {
-	strbuf_t *history = chat->engine;
 	fid_t fid;
 
-	fid = fibril_create(chat_fibril, chat);
-	if (fid == 0)
+	chat->pending = text_dup(text);
+	if (chat->pending == NULL)
 		return false;
+	fid = fibril_create(chat_fibril, chat);
+	if (fid == 0) {
+		free(chat->pending);
+		chat->pending = NULL;
+		return false;
+	}
 
-	/* The previous message may have no answer because of an error */
-	api_add_user(chat->account, history, text);
 	(void) add_item(chat, role_user, text);
 	chat->cancel = false;
 	chat->steps = 0;
@@ -377,6 +408,19 @@ static bool chat_run(chat_t *chat, const char *text)
 	set_status(chat, chat_working, "Thinking");
 	fibril_add_ready(fid);
 	return true;
+}
+
+/** Make a random name of the conversation. */
+static void make_session(chat_t *chat)
+{
+	uint8_t b[16];
+
+	if (https_random(b, sizeof(b)) != EOK)
+		return;
+	for (size_t i = 0; i < sizeof(b); i++) {
+		(void) snprintf(chat->session + 2 * i,
+		    sizeof(chat->session) - 2 * i, "%02x", b[i]);
+	}
 }
 
 /** Start a conversation.
@@ -394,6 +438,7 @@ chat_t *chat_start(acct_id_t account, const char *text)
 		return NULL;
 	chat->engine = calloc(1, sizeof(strbuf_t));
 	chat->account = account;
+	make_session(chat);
 	end = str_chr(text, '\n');
 	chat->title = end != NULL ? str_ndup(text, end - text) : text_dup(text);
 	if (chat->engine == NULL || chat->title == NULL ||

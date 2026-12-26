@@ -33,7 +33,8 @@
  * @file Client of HTTP over TLS
  *
  * Certificates of servers are always verified. There is no way to turn it
- * off, only a file with other trusted certificates can be given.
+ * off, only a file with other trusted certificates can be given. HTTP without
+ * TLS can be used only for servers in the local network.
  */
 
 #ifndef _HTTPS_HTTPS_H
@@ -56,6 +57,8 @@ typedef struct {
 	/** Host name, must be the same as in the certificate */
 	const char *host;
 	uint16_t port;
+	/** Do not use TLS, only for private addresses */
+	bool plain;
 	/** File with trusted certificates (PEM) or @c NULL for the system one */
 	const char *ca_file;
 	/** Seconds without data after which the connection fails */

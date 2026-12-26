@@ -49,21 +49,51 @@ typedef enum {
 	acct_openai,
 	/** Claude API key */
 	acct_claude,
+	/** OpenCode Zen, paid by use */
+	acct_zen,
+	/** Subscription OpenCode Go */
+	acct_go,
+	/** OpenRouter */
+	acct_openrouter,
+	/** Server compatible with OpenAI chosen by the user, may be local */
+	acct_other,
 	acct_count
 } acct_id_t;
+
+/** Protocol for communication with a model */
+typedef enum {
+	/** Responses API of OpenAI */
+	proto_responses,
+	/** Messages API of Anthropic */
+	proto_messages,
+	/** Chat Completions API, supported by most other services */
+	proto_chat
+} proto_t;
+
+/** Model of a service */
+typedef struct {
+	char *name;
+	/** Path on the server before the name of the request */
+	char *path;
+	proto_t proto;
+} model_t;
 
 /** Account */
 typedef struct {
 	const char *label;
 	/** Key of the API or access token, @c NULL if not signed in */
 	char *key;
-	/** Selected model, @c NULL if not known yet */
-	char *model;
+	/** Selected model, its name is @c NULL if not known yet */
+	model_t model;
 	/** E-mail address or @c NULL */
 	char *user;
-	/** Address of the server */
+	/** Address of the server, @c NULL if not known yet */
 	char *host;
 	unsigned port;
+	/** Path of the API, only for a server chosen by the user */
+	char *base;
+	/** Do not use TLS, possible only in the local network */
+	bool plain;
 	/** File with other trusted certificates or @c NULL */
 	char *ca_file;
 	/* Only for signing in by a browser */
@@ -110,6 +140,10 @@ typedef enum {
 typedef struct chat {
 	struct chat *next;
 	acct_id_t account;
+	/** Model in use */
+	model_t model;
+	/** Random name of the conversation for services which want it */
+	char session[40];
 	char *title;
 	/** What is being done now */
 	char status[96];
@@ -126,6 +160,8 @@ typedef struct chat {
 	/** Changes do not have to be allowed in this conversation */
 	bool always;
 	bool cancel;
+	/** Message of the user which is not in the history yet */
+	char *pending;
 	/** Private data of the engine */
 	void *engine;
 } chat_t;
@@ -155,6 +191,8 @@ extern void account_forget(acct_id_t);
 extern bool account_any(void);
 /** Set key of an API and check it */
 extern void account_set_key(acct_id_t, const char *);
+/** Set address of the server chosen by the user */
+extern bool account_set_server(const char *);
 
 extern chat_t *chat_list(void);
 extern chat_t *chat_start(acct_id_t, const char *);
@@ -164,10 +202,10 @@ extern void chat_answer(chat_t *, answer_t);
 
 /** Get names of models of the account in the background */
 extern void models_request(acct_id_t);
-/** State of the list: names ended by NULL or NULL if it is not known */
-extern char **models_get(acct_id_t);
-extern const char *models_error(void);
-extern void model_select(acct_id_t, const char *);
+/** State of the list: ended by an empty name or NULL if it is not known */
+extern model_t *models_get(acct_id_t);
+extern const char *models_error(acct_id_t);
+extern void model_select(acct_id_t, const model_t *);
 
 /** Get text from the clipboard, freed by free(), NULL if there is none */
 extern char *clipboard_text(void);

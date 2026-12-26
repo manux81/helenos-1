@@ -39,6 +39,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "agent.h"
 #include "json.h"
 #include "strbuf.h"
 
@@ -54,7 +55,7 @@ typedef struct {
 
 extern void file_sync(const char *);
 extern errno_t file_store(const char *, const char *, size_t);
-extern void tools_describe(bool, strbuf_t *);
+extern void tools_describe(proto_t, strbuf_t *);
 extern bool tool_plan(const char *, const json_t *, tool_plan_t *, strbuf_t *);
 extern bool tool_run(const char *, const json_t *, const bool *, strbuf_t *);
 

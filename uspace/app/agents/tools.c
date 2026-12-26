@@ -151,27 +151,30 @@ static const struct {
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 /** Describe one tool in the way the service wants. */
-static void describe(bool claude, strbuf_t *sb, const char *name,
+static void describe(proto_t proto, strbuf_t *sb, const char *name,
     const char *text, const char *properties, const char *required)
 {
 	if (sb->len > 1)
 		strbuf_add(sb, ",");
-	strbuf_add(sb, claude ? "{" : "{\"type\":\"function\",\"strict\":true,");
+	strbuf_add(sb, proto == proto_messages ? "{" : proto == proto_chat ?
+	    "{\"type\":\"function\",\"function\":{" :
+	    "{\"type\":\"function\",\"strict\":true,");
 	strbuf_printf(sb, "\"name\":\"%s\",\"description\":", name);
 	strbuf_json(sb, text);
 	strbuf_printf(sb, ",\"%s\":{\"type\":\"object\",\"properties\":{%s},"
-	    "\"required\":[%s],\"additionalProperties\":false}}",
-	    claude ? "input_schema" : "parameters", properties, required);
+	    "\"required\":[%s],\"additionalProperties\":false}}%s",
+	    proto == proto_messages ? "input_schema" : "parameters",
+	    properties, required, proto == proto_chat ? "}" : "");
 }
 
 /** Get descriptions of all tools as a JSON array. */
-void tools_describe(bool claude, strbuf_t *sb)
+void tools_describe(proto_t proto, strbuf_t *sb)
 {
 	strbuf_t names = { 0 };
 
 	strbuf_add(sb, "[");
 	for (size_t i = 0; i < COUNT(tools); i++) {
-		describe(claude, sb, tools[i].name, tools[i].text,
+		describe(proto, sb, tools[i].name, tools[i].text,
 		    tools[i].properties, tools[i].required);
 	}
 
@@ -181,7 +184,7 @@ void tools_describe(bool claude, strbuf_t *sb)
 		    apps[i].name);
 	strbuf_add(&names, "]},\"file\":{\"type\":\"string\",\"description\":"
 	    "\"File or directory to open, empty if there is none\"}");
-	describe(claude, sb, "open_app", "Open an application on the desktop "
+	describe(proto, sb, "open_app", "Open an application on the desktop "
 	    "of the user.", strbuf_get(&names), "\"app\",\"file\"");
 	strbuf_free(&names);
 	strbuf_add(sb, "]");

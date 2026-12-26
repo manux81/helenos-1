@@ -69,12 +69,12 @@ typedef struct {
 /** Called with pieces of text */
 typedef void (*text_cb_t)(void *, const char *);
 
-extern bool api_is_claude(acct_id_t);
-extern void api_add_user(acct_id_t, strbuf_t *, const char *);
-extern void api_add_results(acct_id_t, strbuf_t *, const call_t *,
+extern void api_add_user(proto_t, strbuf_t *, const char *);
+extern void api_add_results(proto_t, strbuf_t *, const call_t *,
     char *const *, const bool *, int);
-extern errno_t api_turn(acct_id_t, const char *, const char *, const char *,
-    text_cb_t, void *, const bool *, turn_t *);
+extern errno_t api_turn(acct_id_t, const model_t *, const char *, const char *,
+    const char *, const char *, text_cb_t, void *, const bool *, turn_t *);
+extern void api_forget(acct_id_t);
 extern void turn_free(turn_t *);
 
 extern errno_t oauth_exchange(account_t *, const char *, const char *,
