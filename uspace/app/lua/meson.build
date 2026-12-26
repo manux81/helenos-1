@@ -12,6 +12,7 @@ installed_data += [
 	{ 'src': 'share/ui.lua', 'name': 'ui.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/ui.txt', 'name': 'ui.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/apps.lua', 'name': 'apps.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/commands.txt', 'name': 'commands.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/ipc.lua', 'name': 'ipc.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/examples/calculator.lua', 'name': 'calculator.lua', 'dir': '/usr/share/lua/examples' },

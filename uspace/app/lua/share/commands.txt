@@ -1,0 +1,31 @@
+Commands for the terminal
+=========================
+
+A command is a program in Lua 5.4 without a window. It is saved as
+<volume>/Commands/name.lua and the shell finds it by its name.
+
+arg[1], arg[2]... are arguments, they are always texts or nil. Use tonumber().
+print() and io.write() write to the terminal. It has 80 columns and shows
+UTF-8, also box drawing and blocks. End by itself, do not wait for the user.
+When something is wrong, print a short message and call os.exit(1).
+If arg[1] is "--help", print how to use the command.
+
+Everything from Lua works: io.open(), string, table, math, os.time(),
+os.date(), os.execute("ls /app"). There is no io.popen().
+
+local core = require "helenos.core"
+
+core.statistics() returns what the system has counted since its start:
+    time                     seconds
+    cpus                     number of processors
+    busy, idle               cycles of all processors
+    memory, memory_used      bytes of memory in the computer
+    tasks                    list of { id, name, cycles, memory in bytes }
+    links                    list of { from, to, calls, wait in seconds },
+                             from and to are numbers of tasks
+core.list_dir(path)          list of { name, dir, size }, or nil and a message
+core.time()                  seconds from start of the system
+core.sleep(seconds)
+
+To measure how fast something changes, call core.statistics() twice with
+core.sleep(1) between them.

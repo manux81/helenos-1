@@ -35,9 +35,11 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fibril.h>
 #include <lauxlib.h>
 #include <lua.h>
 #include <stats.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <str_error.h>
 #include <time.h>
@@ -115,10 +117,23 @@ static void set_number(lua_State *L, const char *name, double value)
 	lua_setfield(L, -2, name);
 }
 
+/** sleep(seconds) */
+static int system_sleep(lua_State *L)
+{
+	lua_Number seconds = luaL_checknumber(L, 1);
+
+	luaL_argcheck(L, seconds >= 0 && seconds <= 3600, 1,
+	    "must be 0 to 3600");
+	(void) fflush(stdout);
+	fibril_usleep((usec_t) (seconds * 1000000));
+	return 0;
+}
+
 /** statistics(): what tasks do and how long they wait for each other
  *
  * All values only grow, the difference of two calls says what has happened
- * meanwhile. Returns { time, busy, idle, tasks, links }, where tasks are
+ * meanwhile. Returns { time, cpus, busy, idle, memory,
+ * memory_used, tasks, links }, where tasks are
  * { id, name, cycles, memory } and links { from, to, calls, wait }. Time is in
  * seconds.
  */
@@ -129,6 +144,7 @@ static int system_statistics(lua_State *L)
 	stats_cpu_t *cpus;
 	stats_task_t *tasks;
 	stats_ipcc_t *links;
+	stats_physmem_t *memory;
 	double busy = 0;
 	double idle = 0;
 
@@ -145,6 +161,14 @@ static int system_statistics(lua_State *L)
 	free(cpus);
 	set_number(L, "busy", busy);
 	set_number(L, "idle", idle);
+
+	memory = stats_get_physmem();
+	if (memory != NULL) {
+		/* The total has also addresses without any memory */
+		set_number(L, "memory", (double) memory->used + memory->free);
+		set_number(L, "memory_used", memory->used);
+	}
+	free(memory);
 
 	lua_newtable(L);
 	tasks = stats_get_tasks(&count);
@@ -195,6 +219,7 @@ static const luaL_Reg functions[] = {
 	{ "list_dir", system_list_dir },
 	{ "make_dir", system_make_dir },
 	{ "sync", system_sync },
+	{ "sleep", system_sleep },
 	{ "statistics", system_statistics },
 	{ "task_id", system_task_id },
 	{ NULL, NULL }
