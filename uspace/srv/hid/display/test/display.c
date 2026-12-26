@@ -823,4 +823,50 @@ PCUT_TEST(display_crop_max_rect_right)
 	PCUT_ASSERT_INT_EQUALS(40, mrect.p1.y);
 }
 
+/** Panel floating near the left side leaves the same gap on both sides */
+PCUT_TEST(display_crop_floating_left)
+{
+	gfx_rect_t arect = { { 10, 60 }, { 74, 340 } };
+	gfx_rect_t mrect = { { 0, 32 }, { 1024, 768 } };
+
+	ds_display_crop_floating(&arect, &mrect);
+
+	PCUT_ASSERT_INT_EQUALS(84, mrect.p0.x);
+	PCUT_ASSERT_INT_EQUALS(32, mrect.p0.y);
+	PCUT_ASSERT_INT_EQUALS(1024, mrect.p1.x);
+	PCUT_ASSERT_INT_EQUALS(768, mrect.p1.y);
+}
+
+/** Panel floating near the right side */
+PCUT_TEST(display_crop_floating_right)
+{
+	gfx_rect_t arect = { { 950, 60 }, { 1014, 340 } };
+	gfx_rect_t mrect = { { 0, 32 }, { 1024, 768 } };
+
+	ds_display_crop_floating(&arect, &mrect);
+
+	PCUT_ASSERT_INT_EQUALS(0, mrect.p0.x);
+	PCUT_ASSERT_INT_EQUALS(940, mrect.p1.x);
+}
+
+/** Window in the middle, wide window or one along an edge has no effect */
+PCUT_TEST(display_crop_floating_none)
+{
+	gfx_rect_t arect[] = {
+		{ { 400, 60 }, { 464, 340 } },
+		{ { 10, 60 }, { 474, 90 } },
+		{ { 0, 0 }, { 1024, 32 } }
+	};
+
+	for (size_t i = 0; i < sizeof(arect) / sizeof(arect[0]); i++) {
+		gfx_rect_t mrect = { { 0, 32 }, { 1024, 768 } };
+
+		ds_display_crop_floating(&arect[i], &mrect);
+		PCUT_ASSERT_INT_EQUALS(0, mrect.p0.x);
+		PCUT_ASSERT_INT_EQUALS(32, mrect.p0.y);
+		PCUT_ASSERT_INT_EQUALS(1024, mrect.p1.x);
+		PCUT_ASSERT_INT_EQUALS(768, mrect.p1.y);
+	}
+}
+
 PCUT_EXPORT(display);

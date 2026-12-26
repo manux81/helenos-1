@@ -1092,6 +1092,17 @@ void ds_display_update_max_rect(ds_display_t *display)
 		wnd = ds_display_next_window(wnd);
 	}
 
+	/* Floating panels are considered after the ones along edges */
+	wnd = ds_display_first_window(display);
+	while (wnd != NULL) {
+		if ((wnd->flags & wndf_avoid) != 0) {
+			gfx_rect_translate(&wnd->dpos, &wnd->rect, &drect);
+			ds_display_crop_floating(&drect, &max_rect);
+		}
+
+		wnd = ds_display_next_window(wnd);
+	}
+
 	/* Update the maximize rectangle */
 	display->max_rect = max_rect;
 }
@@ -1125,6 +1136,38 @@ void ds_display_crop_max_rect(gfx_rect_t *arect, gfx_rect_t *mrect)
 		/* Cropp off right part */
 		mrect->p1.x = arect->p0.x;
 	}
+}
+
+/** Crop maximize rectangle to avoid a panel floating near its side.
+ *
+ * If the avoid rectangle @a arect is a tall panel which does not touch the
+ * top or the bottom and is close to the left or right side of @a mrect,
+ * maximized windows will be next to it, with the same gap as is between
+ * the panel and the side.
+ *
+ * @param arect Avoid rectangle
+ * @param mrect Maximize rectangle to be modified
+ */
+void ds_display_crop_floating(gfx_rect_t *arect, gfx_rect_t *mrect)
+{
+	const gfx_coord_t max_gap = 32;
+	gfx_coord_t left = arect->p0.x - mrect->p0.x;
+	gfx_coord_t right = mrect->p1.x - arect->p1.x;
+
+	/* Must be a tall panel inside the rectangle */
+	if (left < 0 || right < 0 || arect->p0.y <= mrect->p0.y ||
+	    arect->p1.y >= mrect->p1.y ||
+	    arect->p1.y - arect->p0.y <= arect->p1.x - arect->p0.x)
+		return;
+
+	/* Must not take more than a quarter of the width */
+	if (arect->p1.x - arect->p0.x > (mrect->p1.x - mrect->p0.x) / 4)
+		return;
+
+	if (left <= right && left <= max_gap)
+		mrect->p0.x = arect->p1.x + left;
+	else if (right < left && right <= max_gap)
+		mrect->p1.x = arect->p0.x - right;
 }
 
 /** Get unbuffered GC.
