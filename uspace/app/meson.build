@@ -57,6 +57,7 @@ apps = [
 	'hbench',
 	'hello',
 	'inet',
+	'ipc-inspector',
 	'init',
 	'kill',
 	'killall',

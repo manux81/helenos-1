@@ -57,6 +57,7 @@ extern errno_t loc_service_get_id(const char *, service_id_t *,
     unsigned int);
 extern errno_t loc_service_get_name(service_id_t, char **);
 extern errno_t loc_service_get_server_name(service_id_t, char **);
+extern errno_t loc_service_get_server_task(service_id_t, task_id_t *);
 extern errno_t loc_namespace_get_id(const char *, service_id_t *,
     unsigned int);
 extern errno_t loc_category_get_id(const char *, category_id_t *,

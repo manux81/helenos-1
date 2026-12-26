@@ -446,6 +446,23 @@ errno_t loc_service_get_server_name(service_id_t svc_id, char **name)
 	return loc_get_name_internal(LOC_SERVICE_GET_SERVER_NAME, svc_id, name);
 }
 
+/** Obtain the task ID of the actual registering supplier. */
+errno_t loc_service_get_server_task(service_id_t svc_id, task_id_t *id)
+{
+	async_exch_t *exch = loc_exchange_begin();
+	if (exch == NULL)
+		return EIO;
+
+	sysarg_t lo, hi;
+	errno_t rc = async_req_1_2(exch, LOC_SERVICE_GET_SERVER_TASK,
+	    svc_id, &lo, &hi);
+	loc_exchange_end(exch);
+	if (rc == EOK)
+		*id = ((uint64_t) hi << 32) | (uint32_t) lo;
+
+	return rc;
+}
+
 errno_t loc_namespace_get_id(const char *name, service_id_t *handle,
     unsigned int flags)
 {

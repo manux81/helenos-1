@@ -353,6 +353,8 @@ static loc_server_t *loc_server_register(void)
 		return NULL;
 	}
 
+	server->task_id = icall.task_id;
+
 	/*
 	 * Get server name
 	 */
@@ -699,6 +701,23 @@ static void loc_service_get_server_name(ipc_call_t *icall)
 	fibril_mutex_unlock(&services_list_mutex);
 
 	async_answer_0(icall, retval);
+}
+
+/** Return the registered supplier task, not a name-based guess. */
+static void loc_service_get_server_task(ipc_call_t *icall)
+{
+	fibril_mutex_lock(&services_list_mutex);
+	loc_service_t *svc = loc_service_find_id(ipc_get_arg1(icall));
+	if (svc == NULL || svc->server == NULL) {
+		errno_t rc = svc == NULL ? ENOENT : EINVAL;
+		fibril_mutex_unlock(&services_list_mutex);
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	task_id_t id = svc->server->task_id;
+	fibril_mutex_unlock(&services_list_mutex);
+	async_answer_2(icall, EOK, (uint32_t) id, (uint32_t) (id >> 32));
 }
 
 /** Connect client to the service.
@@ -1490,6 +1509,9 @@ static void loc_connection_consumer(ipc_call_t *icall, void *arg)
 			break;
 		case LOC_SERVICE_GET_SERVER_NAME:
 			loc_service_get_server_name(&call);
+			break;
+		case LOC_SERVICE_GET_SERVER_TASK:
+			loc_service_get_server_task(&call);
 			break;
 		case LOC_NAMESPACE_GET_ID:
 			loc_namespace_get_id(&call);

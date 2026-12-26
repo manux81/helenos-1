@@ -28,6 +28,9 @@
 
 #include <errno.h>
 #include <loc.h>
+#include <stats.h>
+#include <stdlib.h>
+#include <task.h>
 #include <pcut/pcut.h>
 
 PCUT_INIT;
@@ -42,6 +45,7 @@ PCUT_TEST(server_register)
 	service_id_t svca, svcb;
 	char *na, *nb;
 	char *sna, *snb;
+	task_id_t owner;
 
 	rc = loc_server_register("test-a", &sa);
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
@@ -75,8 +79,34 @@ PCUT_TEST(server_register)
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
 	PCUT_ASSERT_STR_EQUALS("test-b", snb);
 
+	/* Both services must resolve to the actual registering task. */
+	rc = loc_service_get_server_task(svca, &owner);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	PCUT_ASSERT_TRUE(owner == task_get_id());
+
+	rc = loc_service_get_server_task(svcb, &owner);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	PCUT_ASSERT_TRUE(owner == task_get_id());
+
+	/* In particular, IPC enumeration may not return uninitialized
+	 * phone slots. All connected phones have nonzero task IDs. */
+	size_t count;
+	stats_ipcc_t *edges = stats_get_ipccs(&count);
+	PCUT_ASSERT_NOT_NULL(edges);
+	bool self_seen = false;
+	for (size_t i = 0; i < count; ++i) {
+		PCUT_ASSERT_TRUE(edges[i].caller != 0 && edges[i].callee != 0);
+		if (edges[i].caller == owner || edges[i].callee == owner)
+			self_seen = true;
+	}
+	free(edges);
+	PCUT_ASSERT_TRUE(self_seen);
+
 	rc = loc_service_unregister(sa, svca);
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	rc = loc_service_get_server_task(svca, &owner);
+	PCUT_ASSERT_ERRNO_VAL(ENOENT, rc);
+
 	rc = loc_service_unregister(sb, svcb);
 	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
 

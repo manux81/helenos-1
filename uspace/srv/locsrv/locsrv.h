@@ -58,6 +58,9 @@ typedef struct {
 	/** Server name */
 	char *name;
 
+	/** Task which registered this supplier */
+	task_id_t task_id;
+
 	/** Fibril mutex for list of services owned by this server */
 	fibril_mutex_t services_mutex;
 } loc_server_t;

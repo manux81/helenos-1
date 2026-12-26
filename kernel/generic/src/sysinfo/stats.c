@@ -485,6 +485,10 @@ static void *get_stats_ipccs(struct sysinfo_item *item, size_t *size,
 
 	irq_spinlock_unlock(&tasks_lock, true);
 
+	/* Only initialized, connected endpoints may be exposed to userspace. */
+	if (!dry_run)
+		*size = state.i * sizeof(stats_ipcc_t);
+
 	return ((void *) state.data);
 }
 
