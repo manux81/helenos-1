@@ -45,6 +45,7 @@
 #include <io/pixel.h>
 #include <io/pixelmap.h>
 #include <memgfx/memgc.h>
+#include <stdbool.h>
 
 typedef sysarg_t ds_wnd_id_t;
 
@@ -92,6 +93,19 @@ typedef struct ds_window {
 	gfx_bitmap_t *bitmap;
 	/** Pixel map for accessing the window bitmap */
 	pixelmap_t pixelmap;
+	/** The first picture was presented, until then the window is not shown */
+	bool presented;
+	/**
+	 * Last picture presented before the window was resized or @c NULL.
+	 * It is shown until the client presents a picture of the new size.
+	 */
+	gfx_bitmap_t *old_bitmap;
+	/** Bounding rectangle of @c old_bitmap */
+	gfx_rect_t old_rect;
+	/** Display position of @c old_bitmap */
+	gfx_coord2_t old_dpos;
+	/** What changed since last update (with wndf_explicit_update) */
+	gfx_rect_t dirty_rect;
 	/** Current drawing color */
 	pixel_t color;
 	/** Cursor set by client */

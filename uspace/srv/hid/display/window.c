@@ -54,6 +54,7 @@
 static void ds_window_invalidate_cb(void *, gfx_rect_t *);
 static void ds_window_update_cb(void *);
 static void ds_window_get_preview_rect(ds_window_t *, gfx_rect_t *);
+static void ds_window_get_shown_rect(ds_window_t *, gfx_rect_t *);
 
 static mem_gc_cb_t ds_window_mem_gc_cb = {
 	.invalidate = ds_window_invalidate_cb,
@@ -182,7 +183,10 @@ errno_t ds_window_create(ds_client_t *client, display_wnd_params_t *params,
 	if ((params->flags & wndf_avoid) != 0)
 		ds_display_update_max_rect(wnd->display);
 
-	(void) ds_display_paint(wnd->display, NULL);
+	/*
+	 * The bitmap does not contain anything meaningful yet. The window is
+	 * going to be shown when the client presents the first picture.
+	 */
 
 	*rwnd = wnd;
 	return EOK;
@@ -209,8 +213,10 @@ error:
 void ds_window_destroy(ds_window_t *wnd)
 {
 	ds_display_t *disp;
+	gfx_rect_t rect;
 
 	disp = wnd->display;
+	ds_window_get_shown_rect(wnd, &rect);
 
 	ds_window_unfocus(wnd);
 
@@ -224,11 +230,14 @@ void ds_window_destroy(ds_window_t *wnd)
 
 	if (wnd->bitmap != NULL)
 		gfx_bitmap_destroy(wnd->bitmap);
+	if (wnd->old_bitmap != NULL)
+		gfx_bitmap_destroy(wnd->old_bitmap);
 
 	free(wnd->caption);
 	free(wnd);
 
-	(void) ds_display_paint(disp, NULL);
+	if (!gfx_rect_is_empty(&rect))
+		(void) ds_display_paint(disp, &rect);
 }
 
 /** Bring window to top.
@@ -237,8 +246,12 @@ void ds_window_destroy(ds_window_t *wnd)
  */
 void ds_window_bring_to_top(ds_window_t *wnd)
 {
+	gfx_rect_t rect;
+
 	ds_display_window_to_top(wnd);
-	(void) ds_display_paint(wnd->display, NULL);
+	ds_window_get_shown_rect(wnd, &rect);
+	if (!gfx_rect_is_empty(&rect))
+		(void) ds_display_paint(wnd->display, &rect);
 }
 
 /** Get generic graphic context from window.
@@ -258,7 +271,82 @@ gfx_context_t *ds_window_get_ctx(ds_window_t *wnd)
  */
 bool ds_window_is_visible(ds_window_t *wnd)
 {
-	return (wnd->flags & wndf_minimized) == 0;
+	if ((wnd->flags & wndf_minimized) != 0)
+		return false;
+
+	/* There is no bitmap in unit tests without display device */
+	return wnd->presented || wnd->bitmap == NULL;
+}
+
+/** Get rectangle on the display where the window is shown.
+ *
+ * @param wnd Window
+ * @param rect Place to store rectangle, it is empty if the window is not
+ *             visible
+ */
+static void ds_window_get_shown_rect(ds_window_t *wnd, gfx_rect_t *rect)
+{
+	if (!ds_window_is_visible(wnd)) {
+		rect->p0.x = 0;
+		rect->p0.y = 0;
+		rect->p1.x = 0;
+		rect->p1.y = 0;
+	} else if (wnd->old_bitmap != NULL) {
+		gfx_rect_translate(&wnd->old_dpos, &wnd->old_rect, rect);
+	} else {
+		gfx_rect_translate(&wnd->dpos, &wnd->rect, rect);
+	}
+}
+
+/** Repaint display after the place where the window is shown changed.
+ *
+ * @param wnd Window
+ * @param before Where the window was shown before
+ * @return EOK on success or an error code
+ */
+static errno_t ds_window_repaint_change(ds_window_t *wnd, gfx_rect_t *before)
+{
+	gfx_rect_t after;
+	gfx_rect_t env;
+
+	ds_window_get_shown_rect(wnd, &after);
+	gfx_rect_envelope(before, &after, &env);
+	if (gfx_rect_is_empty(&env))
+		return EOK;
+
+	return ds_display_paint(wnd->display, &env);
+}
+
+/** Show what the client has drawn.
+ *
+ * The first picture makes a new window visible. The first picture after the
+ * window was resized replaces the last picture of the old size, together with
+ * the position of the window.
+ *
+ * @param wnd Window
+ * @param rect Rectangle that changed
+ */
+static void ds_window_present(ds_window_t *wnd, gfx_rect_t *rect)
+{
+	gfx_rect_t before;
+	gfx_rect_t drect;
+
+	if (wnd->presented && wnd->old_bitmap == NULL) {
+		if (!ds_window_is_visible(wnd))
+			return;
+		gfx_rect_translate(&wnd->dpos, rect, &drect);
+		(void) ds_display_paint(wnd->display, &drect);
+		return;
+	}
+
+	ds_window_get_shown_rect(wnd, &before);
+	wnd->presented = true;
+	if (wnd->old_bitmap != NULL) {
+		gfx_bitmap_destroy(wnd->old_bitmap);
+		wnd->old_bitmap = NULL;
+	}
+
+	(void) ds_window_repaint_change(wnd, &before);
 }
 
 /** Determine if window is fully transparent at a position.
@@ -276,6 +364,10 @@ bool ds_window_is_transparent(ds_window_t *wnd, gfx_coord2_t *pos)
 	if ((wnd->flags & wndf_alpha) == 0 || wnd->bitmap == NULL)
 		return false;
 
+	/* There is nothing in the bitmap of the new size yet */
+	if (wnd->old_bitmap != NULL)
+		return false;
+
 	return (pixelmap_get_pixel(&wnd->pixelmap, x, y) >> 24) == 0;
 }
 
@@ -287,21 +379,31 @@ bool ds_window_is_transparent(ds_window_t *wnd, gfx_coord2_t *pos)
  */
 errno_t ds_window_paint(ds_window_t *wnd, gfx_rect_t *rect)
 {
+	gfx_bitmap_t *bitmap = wnd->bitmap;
+	gfx_coord2_t *dpos = &wnd->dpos;
+	gfx_rect_t *wrect = &wnd->rect;
 	gfx_rect_t srect;
 	gfx_rect_t *brect;
 	gfx_rect_t crect;
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG2, "ds_window_paint");
 
+	/* Is there no picture of the new size yet? */
+	if (wnd->old_bitmap != NULL) {
+		bitmap = wnd->old_bitmap;
+		dpos = &wnd->old_dpos;
+		wrect = &wnd->old_rect;
+	}
+
 	/* Skip painting the window if not visible */
 	if (!ds_window_is_visible(wnd))
 		return EOK;
 
 	if (rect != NULL) {
-		gfx_rect_rtranslate(&wnd->dpos, rect, &srect);
+		gfx_rect_rtranslate(dpos, rect, &srect);
 
 		/* Determine if we have anything to do */
-		gfx_rect_clip(&srect, &wnd->rect, &crect);
+		gfx_rect_clip(&srect, wrect, &crect);
 		if (gfx_rect_is_empty(&crect))
 			return EOK;
 
@@ -311,10 +413,10 @@ errno_t ds_window_paint(ds_window_t *wnd, gfx_rect_t *rect)
 	}
 
 	/* This can happen in unit tests */
-	if (wnd->bitmap == NULL)
+	if (bitmap == NULL)
 		return EOK;
 
-	return gfx_bitmap_render(wnd->bitmap, brect, &wnd->dpos);
+	return gfx_bitmap_render(bitmap, brect, dpos);
 }
 
 /** Get the preview rectangle for a window.
@@ -528,11 +630,12 @@ static void ds_window_finish_move(ds_window_t *wnd, gfx_coord2_t *pos)
 
 	ds_window_get_preview_rect(wnd, &old_rect);
 
-	wnd->dpos = nwpos;
 	wnd->state = dsw_idle;
 	wnd->orig_pos_id = 0;
 
-	(void) ds_display_paint(wnd->display, NULL);
+	ds_window_move(wnd, &nwpos);
+	if (!gfx_rect_is_empty(&old_rect))
+		(void) ds_display_paint(wnd->display, &old_rect);
 }
 
 /** Update window position when moving by mouse drag.
@@ -556,18 +659,10 @@ static void ds_window_update_move(ds_window_t *wnd, gfx_coord2_t *pos)
 
 	if (wnd->bitmap != NULL &&
 	    (wnd->display->flags & df_disp_double_buf) != 0) {
-		gfx_rect_t new_rect;
-		gfx_rect_t env;
-
 		/* Painting is flicker-free, move the window itself */
-		gfx_rect_translate(&wnd->dpos, &wnd->rect, &old_rect);
-		gfx_rect_translate(&nwpos, &wnd->rect, &new_rect);
-		gfx_rect_envelope(&old_rect, &new_rect, &env);
-
 		wnd->orig_pos = *pos;
-		wnd->dpos = nwpos;
 		wnd->preview_pos = nwpos;
-		(void) ds_display_paint(wnd->display, &env);
+		ds_window_move(wnd, &nwpos);
 		return;
 	}
 
@@ -622,6 +717,7 @@ static void ds_window_finish_resize(ds_window_t *wnd, gfx_coord2_t *pos)
 {
 	gfx_coord2_t dresize;
 	gfx_rect_t nrect;
+	gfx_rect_t old_rect;
 	ds_seat_t *seat;
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "ds_window_finish_resize (%d, %d)",
@@ -633,6 +729,7 @@ static void ds_window_finish_resize(ds_window_t *wnd, gfx_coord2_t *pos)
 	/* Compute new rectangle */
 	ds_window_calc_resize(wnd, &dresize, &nrect);
 
+	ds_window_get_preview_rect(wnd, &old_rect);
 	wnd->state = dsw_idle;
 	ds_client_post_resize_event(wnd->client, wnd, &nrect);
 
@@ -643,7 +740,8 @@ static void ds_window_finish_resize(ds_window_t *wnd, gfx_coord2_t *pos)
 
 	wnd->orig_pos_id = 0;
 
-	(void) ds_display_paint(wnd->display, NULL);
+	/* Remove the preview */
+	(void) ds_window_repaint_preview(wnd, &old_rect);
 }
 
 /** Update window position when resizing by mouse drag.
@@ -857,8 +955,17 @@ void ds_window_move_req(ds_window_t *wnd, gfx_coord2_t *pos, sysarg_t pos_id)
  */
 void ds_window_move(ds_window_t *wnd, gfx_coord2_t *dpos)
 {
+	gfx_rect_t before;
+	gfx_coord2_t delta;
+
+	ds_window_get_shown_rect(wnd, &before);
+
+	/* The last picture of the old size has to move too */
+	gfx_coord2_subtract(dpos, &wnd->dpos, &delta);
+	gfx_coord2_add(&wnd->old_dpos, &delta, &wnd->old_dpos);
 	wnd->dpos = *dpos;
-	(void) ds_display_paint(wnd->display, NULL);
+
+	(void) ds_window_repaint_change(wnd, &before);
 }
 
 /** Get window position.
@@ -952,10 +1059,23 @@ errno_t ds_window_resize(ds_window_t *wnd, gfx_coord2_t *offs,
 		npixelmap.height = dims.y;
 		npixelmap.data = alloc.pixels;
 
-		/* TODO: Transfer contents within overlap */
-
-		if (wnd->bitmap != NULL)
+		/*
+		 * The new bitmap does not contain anything meaningful yet.
+		 * Show the last picture until the client presents a new one.
+		 * There can already be an older one if the client has not
+		 * drawn anything since the last time.
+		 */
+		if (wnd->bitmap != NULL && wnd->presented &&
+		    wnd->old_bitmap == NULL) {
+			wnd->old_bitmap = wnd->bitmap;
+			wnd->old_rect = wnd->rect;
+			wnd->old_dpos = wnd->dpos;
+		} else if (wnd->bitmap != NULL) {
 			gfx_bitmap_destroy(wnd->bitmap);
+		}
+
+		/* Rectangles in the old bitmap have no meaning in the new one */
+		wnd->dirty_rect.p1 = wnd->dirty_rect.p0;
 
 		wnd->bitmap = nbitmap;
 		wnd->pixelmap = npixelmap;
@@ -972,7 +1092,6 @@ errno_t ds_window_resize(ds_window_t *wnd, gfx_coord2_t *offs,
 	if ((wnd->flags & wndf_avoid) != 0)
 		ds_display_update_max_rect(wnd->display);
 
-	(void) ds_display_paint(wnd->display, NULL);
 	return EOK;
 }
 
@@ -983,14 +1102,17 @@ errno_t ds_window_resize(ds_window_t *wnd, gfx_coord2_t *offs,
  */
 errno_t ds_window_minimize(ds_window_t *wnd)
 {
+	gfx_rect_t before;
+
 	/* If already minimized, do nothing and return success. */
 	if ((wnd->flags & wndf_minimized) != 0)
 		return EOK;
 
 	ds_window_unfocus(wnd);
 
+	ds_window_get_shown_rect(wnd, &before);
 	wnd->flags |= wndf_minimized;
-	(void) ds_display_paint(wnd->display, NULL);
+	(void) ds_window_repaint_change(wnd, &before);
 	return EOK;
 }
 
@@ -1001,12 +1123,15 @@ errno_t ds_window_minimize(ds_window_t *wnd)
  */
 errno_t ds_window_unminimize(ds_window_t *wnd)
 {
+	gfx_rect_t before;
+
 	/* If not minimized, do nothing and return success. */
 	if ((wnd->flags & wndf_minimized) == 0)
 		return EOK;
 
+	ds_window_get_shown_rect(wnd, &before);
 	wnd->flags &= ~wndf_minimized;
-	(void) ds_display_paint(wnd->display, NULL);
+	(void) ds_window_repaint_change(wnd, &before);
 	return EOK;
 }
 
@@ -1298,13 +1423,18 @@ bool ds_window_orig_seat(ds_window_t *wnd, sysarg_t idev_id)
 static void ds_window_invalidate_cb(void *arg, gfx_rect_t *rect)
 {
 	ds_window_t *wnd = (ds_window_t *)arg;
-	gfx_rect_t drect;
+	gfx_rect_t env;
 
-	/* Repaint the corresponding part of the display */
-
-	gfx_rect_translate(&wnd->dpos, rect, &drect);
 	ds_display_lock(wnd->display);
-	(void) ds_display_paint(wnd->display, &drect);
+
+	if ((wnd->flags & wndf_explicit_update) != 0) {
+		/* Wait until the picture is complete */
+		gfx_rect_envelope(&wnd->dirty_rect, rect, &env);
+		wnd->dirty_rect = env;
+	} else {
+		ds_window_present(wnd, rect);
+	}
+
 	ds_display_unlock(wnd->display);
 }
 
@@ -1315,8 +1445,20 @@ static void ds_window_invalidate_cb(void *arg, gfx_rect_t *rect)
 static void ds_window_update_cb(void *arg)
 {
 	ds_window_t *wnd = (ds_window_t *)arg;
+	gfx_rect_t rect;
 
-	(void) wnd;
+	/* Otherwise everything was already presented */
+	if ((wnd->flags & wndf_explicit_update) == 0)
+		return;
+
+	ds_display_lock(wnd->display);
+
+	rect = wnd->dirty_rect;
+	wnd->dirty_rect.p1 = wnd->dirty_rect.p0;
+	if (!gfx_rect_is_empty(&rect))
+		ds_window_present(wnd, &rect);
+
+	ds_display_unlock(wnd->display);
 }
 
 /** @}

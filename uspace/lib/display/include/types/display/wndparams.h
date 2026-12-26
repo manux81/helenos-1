@@ -64,7 +64,13 @@ typedef enum {
 	 */
 	wndf_alpha = 0x200,
 	/** Like wndf_alpha, but only for the border drawn by libui */
-	wndf_alpha_frame = 0x400
+	wndf_alpha_frame = 0x400,
+	/**
+	 * Drawing becomes visible only when the client calls gfx_update(). Use
+	 * it if one picture consists of more than one drawing operation.
+	 * Without this flag each operation is visible immediately.
+	 */
+	wndf_explicit_update = 0x800
 } display_wnd_flags_t;
 
 /** Parameters for a new window.
