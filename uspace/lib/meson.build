@@ -80,6 +80,7 @@ libs = [
 	'ipctest',
 	'label',
 	'math',
+	'lua',
 	'mbedtls',
 	'https',
 	'minix',
