@@ -60,6 +60,11 @@ static const char instructions[] =
     "POSIX shell. Programs are in /app, configuration is in /cfg, disks are "
     "mounted in /vol, /tmp is in memory. If you do not know what a program "
     "does, try it with --help.\n"
+    "- When the user wants an application, a tool with a window, a calculator, "
+    "a list, a game and so on, make it by create_app. First read "
+    "/usr/share/lua/ui.txt and /usr/share/lua/examples/shopping.lua. Save data "
+    "of the user by ui.save, use its language and the usual formats of its "
+    "country. Read the result and fix problems yourself.\n"
     "- Look before you answer questions about this computer.\n"
     "- Do what was asked and nothing more. Say plainly when something failed "
     "or cannot be done here.\n"
@@ -246,7 +251,8 @@ static errno_t get_turn(chat_t *chat, const char *tools, turn_t *turn)
 	for (int i = 1;; i++) {
 		set_status(chat, chat_working, "Thinking");
 		rc = api_turn(chat->account, &chat->model, chat->session,
-		    instructions, tools, strbuf_get(history), on_text, chat, &chat->cancel, turn);
+		    instructions, tools, strbuf_get(history), on_text, chat,
+		    &chat->cancel, turn);
 		if (rc == EOK || chat->cancel || !turn->temporary ||
 		    turn->started || i >= max_attempts)
 			return rc;

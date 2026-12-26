@@ -49,6 +49,7 @@
 #include <time.h>
 #include <vfs/vfs.h>
 #include "accounts.h"
+#include "apps.h"
 #include "tools.h"
 
 enum {
@@ -70,9 +71,12 @@ static const struct {
 	bool file;
 	/** Runs in the terminal */
 	bool terminal;
+	/** Program in Lua or @c NULL */
+	const char *script;
 } apps[] = {
 	{ "task_manager", "/app/taskmgr", false, false },
-	{ "ipc_inspector", "/app/ipc-inspector", false, false },
+	{ "ipc_inspector", "/app/lua", false, false,
+	    "/usr/share/lua/ipc.lua" },
 	{ "disk_utility", "/app/diskutil", false, false },
 	{ "calculator", "/app/calculator", false, false },
 	{ "files", "/app/toaru/file-browser", true, false },
@@ -130,6 +134,27 @@ static const struct {
 		"\"path\":{\"type\":\"string\"},\"old_text\":{\"type\":"
 		    "\"string\"},\"new_text\":{\"type\":\"string\"}",
 		"\"path\",\"old_text\",\"new_text\""
+	},
+	{
+		"create_app",
+		"Create an application with a window for the user, or replace "
+		    "it by a new version. It is a program in Lua, it is "
+		    "installed in the menu Applications and started. The result "
+		    "says if it has failed or which controls overlap or do not "
+		    "fit. The user is asked to allow it. Read "
+		    "/usr/share/lua/ui.txt before the first use.",
+		"\"name\":{\"type\":\"string\",\"description\":\"Short name in "
+		    "the language of the user\"},\"icon\":{\"type\":\"string\","
+		    "\"description\":\"Name of an icon from ui.txt\"},\"code\":"
+		    "{\"type\":\"string\",\"description\":\"The whole "
+		    "program\"}",
+		"\"name\",\"icon\",\"code\""
+	},
+	{
+		"open_installed_app",
+		"Open an application created by create_app.",
+		"\"name\":{\"type\":\"string\"}",
+		"\"name\""
 	},
 	{
 		"run_command",
@@ -443,6 +468,24 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 		    "Edit %s", path);
 		add_limited(&plan->detail, json_str(args, "old_text"), "- ");
 		add_limited(&plan->detail, json_str(args, "new_text"), "+ ");
+	} else if (str_cmp(name, "create_app") == 0) {
+		const char *app = json_str(args, "name");
+
+		/* Do not ask the user about something that cannot be done */
+		path = app_path(app, out);
+		if (path == NULL || !app_check(json_str(args, "code"), out)) {
+			ok = false;
+		} else {
+			plan->ask = true;
+			(void) snprintf(plan->summary, sizeof(plan->summary),
+			    "%s application %s", vfs_stat_path(path, &stat) ==
+			    EOK ? "Update" : "Create", app);
+			strbuf_printf(&plan->detail, "%s\n", path);
+			add_limited(&plan->detail, json_str(args, "code"), "+ ");
+		}
+	} else if (str_cmp(name, "open_installed_app") == 0) {
+		(void) snprintf(plan->summary, sizeof(plan->summary),
+		    "Opening %s", json_str(args, "name"));
 	} else if (str_cmp(name, "run_command") == 0) {
 		plan->ask = true;
 		(void) snprintf(plan->summary, sizeof(plan->summary),
@@ -760,6 +803,8 @@ static bool open_app(const char *name, const char *file, strbuf_t *out)
 			argv[n++] = "-c";
 		}
 		argv[n++] = apps[i].path;
+		if (apps[i].script != NULL)
+			argv[n++] = apps[i].script;
 		if (path != NULL)
 			argv[n++] = path;
 		argv[n] = NULL;
@@ -794,6 +839,11 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 	if (str_cmp(name, "open_app") == 0)
 		return open_app(json_str(args, "app"), json_str(args, "file"),
 		    out);
+	if (str_cmp(name, "create_app") == 0)
+		return app_create(json_str(args, "name"), json_str(args, "icon"),
+		    json_str(args, "code"), cancel, out);
+	if (str_cmp(name, "open_installed_app") == 0)
+		return app_open(json_str(args, "name"), out);
 	if (str_cmp(name, "run_command") == 0)
 		return run_command(json_str(args, "command"), cancel, out);
 

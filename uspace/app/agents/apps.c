@@ -1,0 +1,341 @@
+/*
+ * Copyright (c) 2026 Manuele Conti
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * - Redistributions of source code must retain the above copyright
+ *   notice, this list of conditions and the following disclaimer.
+ * - Redistributions in binary form must reproduce the above copyright
+ *   notice, this list of conditions and the following disclaimer in the
+ *   documentation and/or other materials provided with the distribution.
+ * - The name of the author may not be used to endorse or promote products
+ *   derived from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+/** @addtogroup agents
+ * @{
+ */
+/**
+ * @file Applications made by agents
+ *
+ * They are programs in Lua in the directory Apps of the disk with accounts.
+ * The desktop finds them there and shows them in its menu.
+ */
+
+#include <errno.h>
+#include <fibril.h>
+#include <lauxlib.h>
+#include <lua.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <str.h>
+#include <str_error.h>
+#include <task.h>
+#include <vfs/vfs.h>
+#include "accounts.h"
+#include "agent.h"
+#include "apps.h"
+#include "tools.h"
+
+#define LUA "/app/lua"
+
+enum {
+	max_name = 40,
+	max_running = 8,
+	max_output = 6000,
+	/** How long to wait for problems, in steps of 100 ms */
+	test_steps = 120,
+	/** Errors may come a moment after the window */
+	settle_steps = 12
+};
+
+/** Application which was started to try it */
+typedef struct {
+	/** NULL if the slot is free */
+	char *path;
+	task_id_t id;
+	task_wait_t wait;
+	bool done;
+} running_t;
+
+static running_t running[max_running];
+
+static errno_t wait_fibril(void *arg)
+{
+	running_t *app = arg;
+	task_exit_t texit;
+	int retval;
+
+	(void) task_wait(&app->wait, &texit, &retval);
+	app->done = true;
+	return EOK;
+}
+
+/** Stop the previous version of an application. */
+static void stop_app(const char *path)
+{
+	for (int i = 0; i < max_running; i++) {
+		running_t *app = &running[i];
+
+		if (app->path == NULL)
+			continue;
+		if (str_cmp(app->path, path) == 0 && !app->done) {
+			(void) task_kill(app->id);
+			for (int j = 0; j < 30 && !app->done; j++)
+				fibril_usleep(100000);
+		}
+		if (app->done) {
+			free(app->path);
+			app->path = NULL;
+		}
+	}
+}
+
+/** Get path of an application.
+ *
+ * @param name Name given by the agent
+ * @param out Message for the agent if it is not possible
+ * @return New string or @c NULL
+ */
+char *app_path(const char *name, strbuf_t *out)
+{
+	const char *end = str_rchr(accounts_path(), '/');
+	size_t len = str_size(name);
+	char *dir;
+	char *path = NULL;
+	vfs_stat_t stat;
+
+	if (len == 0 || str_length(name) > max_name || name[0] == ' ' ||
+	    name[0] == '.' || name[len - 1] == ' ') {
+		strbuf_printf(out, "The name must have 1 to %d characters.",
+		    max_name);
+		return NULL;
+	}
+	for (const char *c = name; *c != '\0'; c++) {
+		if ((unsigned char) *c < ' ' ||
+		    str_chr(",[]\"/\\:*?<>|", *c) != NULL) {
+			strbuf_printf(out, "The name cannot have the character "
+			    "%c.", *c);
+			return NULL;
+		}
+	}
+
+	if (!accounts_persistent() || end == NULL) {
+		strbuf_add(out, "There is no disk where applications could be "
+		    "installed.");
+		return NULL;
+	}
+	if (asprintf(&dir, "%.*s/Apps", (int) (end - accounts_path()),
+	    accounts_path()) < 0)
+		return NULL;
+	if (vfs_stat_path(dir, &stat) != EOK)
+		(void) vfs_link_path(dir, KIND_DIRECTORY, NULL);
+	if (asprintf(&path, "%s/%s.lua", dir, name) < 0)
+		path = NULL;
+	free(dir);
+	return path;
+}
+
+/** Check syntax of a program.
+ *
+ * @param code Program in Lua
+ * @param out Message for the agent if there is an error
+ */
+bool app_check(const char *code, strbuf_t *out)
+{
+	lua_State *L = luaL_newstate();
+	bool ok;
+
+	if (L == NULL)
+		return true;
+	ok = luaL_loadbufferx(L, code, str_size(code), "=app", "t") == LUA_OK;
+	if (!ok) {
+		strbuf_printf(out, "The program has an error, nothing was "
+		    "saved: %s", lua_tostring(L, -1));
+	}
+	lua_close(L);
+	return ok;
+}
+
+static void read_output(const char *path, strbuf_t *sb)
+{
+	char buf[1024];
+	size_t n;
+	FILE *f = fopen(path, "r");
+
+	if (f == NULL)
+		return;
+	while (sb->len < max_output && (n = fread(buf, 1, sizeof(buf), f)) > 0)
+		strbuf_add_bytes(sb, buf, n);
+	fclose(f);
+}
+
+/** Start an application and look for its problems.
+ *
+ * @return @c false if it has failed
+ */
+static bool try_app(const char *path, const bool *cancel, strbuf_t *out)
+{
+	static unsigned counter;
+	strbuf_t output = { 0 };
+	running_t *app = NULL;
+	char *log;
+	bool error = false;
+	bool window = false;
+	bool finished = false;
+	int settle = 0;
+	errno_t rc;
+	fid_t fid;
+
+	for (int i = 0; i < max_running && app == NULL; i++) {
+		if (running[i].path == NULL)
+			app = &running[i];
+	}
+	if (app == NULL) {
+		strbuf_add(out, "It was saved, but not started: too many "
+		    "applications are running.");
+		return true;
+	}
+	if (asprintf(&log, "/tmp/app-%llu-%u.txt",
+	    (unsigned long long) task_get_id(), counter++) < 0)
+		return false;
+
+	const char *argv[] = { LUA, "-g", "-t", "-o", log, path, NULL };
+
+	rc = task_spawnv(&app->id, &app->wait, LUA, argv);
+	if (rc != EOK) {
+		strbuf_printf(out, "Cannot start it: %s", str_error(rc));
+		free(log);
+		return false;
+	}
+	app->path = text_dup(path);
+	app->done = false;
+	fid = fibril_create(wait_fibril, app);
+	if (fid != 0)
+		fibril_add_ready(fid);
+
+	for (int i = 0; i < test_steps && settle < settle_steps && !error &&
+	    !finished && !*cancel; i++) {
+		fibril_usleep(100000);
+		strbuf_clear(&output);
+		read_output(log, &output);
+		error = str_str(strbuf_get(&output), "[Error]") != NULL;
+		finished = app->done ||
+		    str_str(strbuf_get(&output), "[Finished]") != NULL;
+		window = str_str(strbuf_get(&output), "[Window]") != NULL;
+		settle += window ? 1 : 0;
+	}
+
+	if (error) {
+		/* It only shows the error to the user */
+		stop_app(path);
+		strbuf_add(out, "It was saved, but it has failed. Fix it and "
+		    "call create_app again:\n");
+	} else if (finished && !window) {
+		strbuf_add(out, "It was saved and ended without opening a "
+		    "window. Its output:\n");
+	} else if (str_str(strbuf_get(&output), "[Layout]") != NULL) {
+		strbuf_add(out, "It was installed and works, but its layout has "
+		    "problems. Fix them and call create_app again:\n");
+	} else {
+		strbuf_add(out, "It was installed, it is open now and it is in "
+		    "the menu Applications. Its output:\n");
+	}
+	strbuf_add(out, strbuf_get(&output));
+	strbuf_free(&output);
+	(void) vfs_unlink_path(log);
+	free(log);
+	return !error;
+}
+
+/** Install an application and try it.
+ *
+ * @param name Name shown to the user
+ * @param icon Name of its icon
+ * @param code Program in Lua
+ * @param cancel Set to true to stop it
+ * @param out Result for the agent
+ */
+bool app_create(const char *name, const char *icon, const char *code,
+    const bool *cancel, strbuf_t *out)
+{
+	strbuf_t text = { 0 };
+	char *path;
+	bool ok = false;
+	errno_t rc;
+
+	if (!app_check(code, out))
+		return false;
+	path = app_path(name, out);
+	if (path == NULL)
+		return false;
+
+	/* The agent may send back what it has read from the file */
+	if (str_lcmp(code, "--[[ App: ", 10) == 0) {
+		const char *end = str_str(code, "]]");
+
+		code = end != NULL ? end + 2 : code;
+		while (*code == ' ')
+			code++;
+	}
+	for (const char *c = icon; *c != '\0'; c++) {
+		if ((*c < 'a' || *c > 'z') && *c != '-')
+			icon = "applications-generic";
+	}
+
+	/* The first line stays the first one, so numbers in errors are right */
+	strbuf_printf(&text, "--[[ App: %s, Icon: %s ]] ", name,
+	    icon[0] != '\0' ? icon : "applications-generic");
+	strbuf_add(&text, code);
+	stop_app(path);
+	rc = text.failed ? ENOMEM : file_store(path, strbuf_get(&text), text.len);
+	strbuf_free(&text);
+	if (rc != EOK) {
+		strbuf_printf(out, "Cannot write %s: %s", path, str_error(rc));
+	} else {
+		strbuf_printf(out, "File: %s\n", path);
+		ok = try_app(path, cancel, out);
+	}
+	free(path);
+	return ok;
+}
+
+/** Open an installed application. */
+bool app_open(const char *name, strbuf_t *out)
+{
+	char *path = app_path(name, out);
+	vfs_stat_t stat;
+	errno_t rc;
+
+	if (path == NULL)
+		return false;
+	if (vfs_stat_path(path, &stat) != EOK) {
+		strbuf_add(out, "There is no such application.");
+		free(path);
+		return false;
+	}
+
+	const char *argv[] = { LUA, "-g", path, NULL };
+
+	rc = task_spawnv(NULL, NULL, LUA, argv);
+	free(path);
+	strbuf_add(out, rc == EOK ? "It was opened." : str_error(rc));
+	return rc == EOK;
+}
+
+/** @}
+ */

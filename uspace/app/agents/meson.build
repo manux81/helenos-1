@@ -1,8 +1,9 @@
-deps = [ 'clipboard', 'https', 'inet', 'math', 'toaru' ]
+deps = [ 'clipboard', 'https', 'inet', 'lua', 'math', 'toaru' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
 	'accounts.c',
 	'api.c',
+	'apps.c',
 	'chat.c',
 	'json.c',
 	'login.c',
