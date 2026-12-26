@@ -25,6 +25,9 @@
 #include <toaru/markup_text.h>
 
 #include <toaru/menu.h>
+#ifdef TOARU_HELENOS
+#include <toaru/vector.h>
+#endif
 
 #define MENU_ENTRY_HEIGHT 20
 #define MENU_BACKGROUND rgb(239,238,232)
@@ -80,6 +83,9 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 
 	/* Background gradient */
 	if (!_menu_is_disabled(self) && _self->hilight) {
+#ifdef TOARU_HELENOS
+		toaru_vec_box(ctx, 3, offset, _self->width - 6, _self->height, 5, 0xff5da3ec, 0xff2f7fd6);
+#else
 		draw_line(ctx, 1, _self->width-2, offset, offset, HILIGHT_BORDER_TOP);
 		draw_line(ctx, 1, _self->width-2, offset + _self->height - 1, offset + _self->height - 1, HILIGHT_BORDER_BOTTOM);
 		for (int i = 1; i < self->height-1; ++i) {
@@ -89,6 +95,7 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 			uint32_t c = interp_colors(HILIGHT_GRADIENT_TOP, HILIGHT_GRADIENT_BOTTOM, thing);
 			draw_line(ctx, 1, self->width-2, offset + i, offset + i, c);
 		}
+#endif
 	}
 
 	/* Icon */
@@ -715,8 +722,10 @@ static void _menu_redraw(yutani_window_t * menu_window, yutani_t * yctx, struct 
 	/* Window background */
 	if (menu->flags & MENU_FLAG_BUBBLE) {
 		draw_fill(ctx, rgba(0,0,0,0));
+#ifndef TOARU_HELENOS
 		draw_rounded_rectangle(ctx, 0, 6, ctx->width, ctx->height - 6, 6, rgb(109,111,112));
 		draw_rounded_rectangle(ctx, 1, 7, ctx->width-2, ctx->height - 8, 5, MENU_BACKGROUND);
+#endif
 
 		/* Figure out where to draw the tail */
 		int tail_left = 0;
@@ -731,11 +740,15 @@ static void _menu_redraw(yutani_window_t * menu_window, yutani_t * yctx, struct 
 		} else if (menu->flags & MENU_FLAG_BUBBLE_CENTER) {
 			tail_left = ctx->width / 2;
 		}
+#ifdef TOARU_HELENOS
+		toaru_vec_bubble(ctx, tail_left);
+#else
 		for (int i = 1; i < 7; ++i) {
 			draw_line(ctx, tail_left - i, tail_left + i, i, i, MENU_BACKGROUND);
 		}
 		draw_line_aa(ctx, tail_left - 6, tail_left, 6, 0, rgb(109,111,112), 0.5);
 		draw_line_aa(ctx, tail_left + 6, tail_left, 6, 0, rgb(109,111,112), 0.5);
+#endif
 	} else {
 		draw_fill(ctx, MENU_BACKGROUND);
 

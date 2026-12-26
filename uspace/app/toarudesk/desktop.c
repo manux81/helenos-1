@@ -22,6 +22,7 @@
 #include <toaru/icon_cache.h>
 #include <toaru/menu.h>
 #include <toaru/text.h>
+#include <toaru/vector.h>
 #include <toaru/yutani.h>
 
 #define WALLPAPER     "/usr/share/wallpaper.jpg"
@@ -110,9 +111,9 @@ static int task_at(int x)
 static void highlight(int x, int w, bool active, bool hover)
 {
 	if (active || hover) {
-		draw_rounded_rectangle(panel_ctx, x + 2, 3, w - 4,
-		    PANEL_HEIGHT - 6, 8, premultiply(rgba(255, 255, 255,
-		    active ? 70 : 30)));
+		toaru_vec_box(panel_ctx, x + 3, 3, w - 6, PANEL_HEIGHT - 6, 7,
+		    active ? 0x70ffffff : 0x38ffffff,
+		    active ? 0x40ffffff : 0x18ffffff);
 	}
 }
 
@@ -139,27 +140,23 @@ static void panel_draw(void)
 		    tw - 4, PANEL_HEIGHT - 1);
 
 		if (tasks[i].focused) {
-			struct gradient_definition bg = {
-				PANEL_HEIGHT - 2, 0,
-				rgb(93, 163, 236), rgb(56, 137, 220)
-			};
-			draw_rounded_rectangle_pattern(sub, 0, 1, sub->width,
-			    sub->height - 1, 3, gfx_vertical_gradient_pattern,
-			    &bg);
+			toaru_vec_box(sub, 1, 2, sub->width - 2, PANEL_HEIGHT - 5,
+			    7, 0xff6db1f7, 0xff2a76cf);
+			toaru_vec_outline(sub, 1.5f, 2.5f, sub->width - 3,
+			    PANEL_HEIGHT - 6, 6.5f, 1, 0x50ffffff);
 		} else if (i == task_hover) {
-			draw_rounded_rectangle(sub, 0, 1, sub->width,
-			    sub->height - 1, 3,
-			    premultiply(rgba(255, 255, 255, 30)));
+			toaru_vec_box(sub, 1, 2, sub->width - 2, PANEL_HEIGHT - 5,
+			    7, 0x40ffffff, 0x1cffffff);
 		}
 
 		if (tw > 90) {
 			draw_sprite_scaled_alpha(sub, task_icon(tasks[i].title),
-			    sub->width - 50, 0, 48, 48,
+			    sub->width - 26, 4, 18, 18,
 			    tasks[i].focused ? 1.0 : 0.7);
 		}
 		char *s = tt_ellipsify(tasks[i].title, 14, font,
-		    tw > 90 ? tw - 58 : tw - 12, NULL);
-		tt_draw_string_shadow(sub, font, s, 14, 6, 4, white,
+		    tw > 90 ? tw - 42 : tw - 18, NULL);
+		tt_draw_string_shadow(sub, font, s, 14, 9, 4, white,
 		    rgb(0, 0, 0), 2);
 		free(s);
 		free(sub);
@@ -328,8 +325,10 @@ static int background_load(void)
 	gfx_context_t *pctx = init_graphics_sprite(panel_bg);
 	blur_context_box(pctx, 20);
 	blur_context_box(pctx, 20);
-	draw_rounded_rectangle(pctx, 0, 0, pctx->width, pctx->height, 0,
-	    premultiply(rgba(0, 0, 0, 110)));
+	toaru_vec_box(pctx, 0, 0, pctx->width, PANEL_HEIGHT, 0, 0x50000000,
+	    0x90000000);
+	toaru_vec_box(pctx, 0, PANEL_HEIGHT - 1, pctx->width, 1, 0, 0x30ffffff,
+	    0x30ffffff);
 	free(pctx);
 	free(ctx);
 	return 0;

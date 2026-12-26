@@ -20,6 +20,10 @@
 #include <toaru/decorations.h>
 #include <toaru/text.h>
 #include <toaru/icon_cache.h>
+#ifdef TOARU_HELENOS
+#include <toaru/frame.h>
+#include <toaru/vector.h>
+#endif
 
 #define TTK_FANCY_PATH "/usr/share/ttk/fancy/"
 
@@ -134,18 +138,24 @@ static int get_bounds_fancy(yutani_window_t * window, struct decor_bounds * boun
 
 static void render_decorations_fancy(yutani_window_t * window, gfx_context_t * ctx, char * title, int decors_active) {
 	int width = window->width;
+#ifndef TOARU_HELENOS
 	int height = window->height;
+#endif
 
 	struct decor_bounds bounds;
 	get_bounds_fancy(window, &bounds);
 
+	decors_active = (decors_active == DECOR_INACTIVE) ? INACTIVE : ACTIVE;
+
+#ifdef TOARU_HELENOS
+	toaru_vec_frame(ctx, bounds.top_height, bounds.left_width, decors_active == ACTIVE,
+		!!(window->decorator_flags & DECOR_FLAG_TILED));
+#else
 	for (int j = 0; j < (int)bounds.top_height; ++j) {
 		for (int i = 0; i < width; ++i) {
 			GFX(ctx,i,j) = 0;
 		}
 	}
-
-	decors_active = (decors_active == DECOR_INACTIVE) ? INACTIVE : ACTIVE;
 
 	if ((window->decorator_flags & DECOR_FLAG_TILED)) {
 		for (int i = 0; i < width; ++i) {
@@ -209,6 +219,8 @@ static void render_decorations_fancy(yutani_window_t * window, gfx_context_t * c
 		draw_sprite(ctx, sprites[decors_active + 7], width - lr_width, height - l_height);
 	}
 
+#endif
+
 #define EXTRA_SPACE 120
 
 	uint32_t title_color = (decors_active == ACTIVE) ? ACTIVE_COLOR : INACTIVE_COLOR;
@@ -243,6 +255,23 @@ static void render_decorations_fancy(yutani_window_t * window, gfx_context_t * c
 		tt_draw_string(ctx, _tt_font, title_offset, (TEXT_OFFSET + 14) * TOTAL_SCALE, title, title_color);
 	}
 
+#ifdef TOARU_HELENOS
+	static const struct { int decor; int kind; int pos; } buttons[] = {
+		{ DECOR_CLOSE, toaru_btn_close, 28 },
+		{ DECOR_MAXIMIZE, toaru_btn_maximize, 50 },
+		{ DECOR_MINIMIZE, toaru_btn_minimize, 72 },
+	};
+	for (int i = 0; i < 3; ++i) {
+		int x = width + BUTTON_OFFSET - buttons[i].pos;
+		int state = 0;
+		if (x <= (int)bounds.left_width) break;
+		if (i > 0 && (window->decorator_flags & DECOR_FLAG_NO_MAXIMIZE)) break;
+		if (decor_hover_window == window && decor_hover_button == buttons[i].decor)
+			state = (decor_down_button == buttons[i].decor) ? 1 : 2;
+		toaru_vec_button(ctx, buttons[i].kind, x + 4, 20 - BUTTON_OFFSET, decors_active == ACTIVE,
+			state, !!(window->decorator_flags & DECOR_FLAG_TILED));
+	}
+#else
 	uint32_t h_color = rgb(100,100,100);
 	uint32_t d_color = rgb(50,50,50);
 	uint32_t i_color = (decor_hover_window == window && decor_hover_button) ? ACTIVE_COLOR : title_color;
@@ -281,6 +310,7 @@ static void render_decorations_fancy(yutani_window_t * window, gfx_context_t * c
 			}
 		}
 	}
+#endif
 }
 
 static int check_button_press_fancy(yutani_window_t * window, int x, int y) {
@@ -379,24 +409,12 @@ const char * toaru_icon_for_title(const char * title) {
 	return "applications-generic";
 }
 
-/** Pixel of a sprite, with coordinates limited to its size */
-static uint32_t frame_px(sprite_t * s, int x, int y) {
-	if (x < 0) x = 0;
-	if (y < 0) y = 0;
-	if (x >= s->width) x = s->width - 1;
-	if (y >= s->height) y = s->height - 1;
-	return SPRITE(s, x, y);
-}
-
 /**
- * Same artwork as the regular decorations, but it fits in the space that
- * HelenOS applications reserve for the frame: the faintest two pixels of the
- * shadow are left out and the title bar is five pixels lower.
+ * Draw frame of a HelenOS application in the space that it reserves for it.
  */
 void toaru_frame_draw(struct toaru_frame * f) {
 	if (!_tt_font) decor_init();
 
-	sprite_t ** set = &sprites[f->active ? ACTIVE : INACTIVE];
 	gfx_context_t _ctx;
 	gfx_context_t * ctx = &_ctx;
 	int w = f->width, h = f->height;
@@ -409,33 +427,7 @@ void toaru_frame_draw(struct toaru_frame * f) {
 	ctx->size = f->stride * h;
 	ctx->buffer = ctx->backbuffer = (char*)f->pixels;
 
-	for (int y = 0; y < h; ++y) {
-		int part = y < FRAME_TOP ? 0 : (y < h - FRAME_SIDE ? 3 : 5);
-		int sy = 0;
-		if (part == 0) sy = y < 10 ? y + 2 : y + 7;
-		else if (part == 5) sy = y - (h - FRAME_SIDE) + l_height - OUTER_SIZE;
-
-		for (int x = 0; x < w; ++x) {
-			if (part == 3 && x == FRAME_SIDE) x = w - FRAME_SIDE;
-			uint32_t c;
-			int left = x + 2, right = x - w + ur_width - 2;
-			if (part == 3) {
-				c = (x < FRAME_SIDE) ? frame_px(set[3], left, 0) : frame_px(set[4], right, 0);
-			} else if (left < ul_width) {
-				c = frame_px(set[part], left, sy);
-			} else if (right >= 0) {
-				c = frame_px(set[part + 2], right, sy);
-			} else {
-				c = frame_px(set[part + 1], 0, sy);
-			}
-			if (f->maximized) {
-				/* No shadow and no round corners */
-				if (part == 0) c = frame_px(set[1], 0, sy < 9 ? 9 : sy);
-				else c = BORDER_COLOR;
-			}
-			GFX(ctx, x, y) = c;
-		}
-	}
+	toaru_vec_frame(ctx, FRAME_TOP, FRAME_SIDE, f->active, f->maximized);
 
 	uint32_t color = f->active ? ACTIVE_COLOR : INACTIVE_COLOR;
 
@@ -448,15 +440,9 @@ void toaru_frame_draw(struct toaru_frame * f) {
 		if (icon) draw_sprite_scaled_alpha(ctx, icon, x - 8, y - 8, 16, 16, f->active ? 1.0 : 0.7);
 	}
 
-	static const int ids[] = { BUTTON_CLOSE, BUTTON_MAXIMIZE, BUTTON_MINIMIZE };
 	for (int i = 0; i < 3; ++i) {
 		if (!f->buttons[i].present) continue;
-		int x = f->buttons[i].x, y = f->buttons[i].y;
-		int id = (i == toaru_btn_maximize && f->maximized) ? BUTTON_UNMAXIMIZE : ids[i];
-		if (f->buttons[i].pressed) {
-			draw_rounded_rectangle(ctx, x - 9, y - 9, 18, 18, 4, rgb(100,100,100));
-		}
-		draw_sprite_alpha_paint(ctx, sprites[id], x - sprites[id]->width / 2, y - sprites[id]->height / 2, 1.0, color);
+		toaru_vec_button(ctx, i, f->buttons[i].x, f->buttons[i].y, f->active, f->buttons[i].pressed, f->maximized);
 	}
 
 	int avail = f->text_x1 - f->text_x0;

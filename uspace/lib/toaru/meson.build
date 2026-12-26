@@ -1,6 +1,6 @@
 # HelenOS port of the ToaruOS graphics libraries, see LICENSE.toaru
 
-deps = [ 'math', 'display', 'gfx', 'wndmgt', 'input' ]
+deps = [ 'math', 'display', 'gfx', 'wndmgt', 'input', 'vgfx' ]
 includes += include_directories('include', 'include/compat')
 
 # Upstream code is kept as close to the original as possible, so relax
@@ -39,5 +39,6 @@ src = files(
 	'src/png.c',
 	'src/text.c',
 	'src/yserver.c',
+	'src/vector.c',
 	'src/yutani.c',
 )
