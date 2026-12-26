@@ -1,0 +1,7 @@
+:_
+/app/aboutos,logo,About HelenOS
+terminal /app/edit /usr/share/licenses.txt,file,Licenses
+-
+/app/display-cfg,config,Settings
+-
+/app/shutdown-dlg,exit,Shut Down...

@@ -1,4 +1,4 @@
-# ToaruOS desktop for HelenOS, see lib/toaru/LICENSE.toaru for the license
+# Desktop of HelenOS based on ToaruOS, see lib/toaru/LICENSE.toaru for the license
 # of the code and artwork taken from ToaruOS.
 
 deps = [ 'toaru', 'math' ]
@@ -7,6 +7,9 @@ src = files('desktop.c')
 
 installed_data += [
 	{ 'name': 'panel.menu', 'dir': '/cfg/toaru' },
+	{ 'name': 'licenses.txt', 'dir': '/usr/share' },
+	{ 'name': 'helenos.menu', 'dir': '/cfg/toaru' },
+	{ 'name': 'development.menu', 'dir': '/cfg/toaru' },
 	{ 'src': 'data/logo_login.png', 'name': 'logo_login.png', 'dir': '/usr/share' },
 	{ 'src': 'data/fancy/borders-active.png', 'name': 'borders-active.png', 'dir': '/usr/share/ttk/fancy' },
 	{ 'src': 'data/fancy/borders-inactive.png', 'name': 'borders-inactive.png', 'dir': '/usr/share/ttk/fancy' },

@@ -1,0 +1,11 @@
+:_
+terminal /app/bdsh,utilities-terminal,Terminal
+terminal /app/edit,code,Text Editor
+terminal /app/nav,folder,Navigator
+-
+/app/taskmgr,system-monitor,Task Manager
+terminal /app/top,utilities-terminal,Top
+-
+/app/vgfxdemo,applications-painting,Vector Graphics
+/app/gfxdemo,applications-painting,GFX Demo
+/app/uidemo,applications-generic,UI Demo
