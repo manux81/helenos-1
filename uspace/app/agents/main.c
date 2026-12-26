@@ -683,6 +683,8 @@ static void draw_accounts(area_t *a)
 	draw_header(a, "Accounts", true);
 	if (login.active) {
 		add_hit(&panel, a->x, bottom, a->w, footer_h, act_none, NULL);
+		draw_rectangle(panel.ctx, a->x, bottom, a->w, footer_h,
+		    COLOR(FACE));
 		button(&panel, x, bottom + 12, w, "Cancel", false, act_cancel,
 		    NULL);
 	}
@@ -694,8 +696,8 @@ static void draw_key(area_t *a)
 	static const char *const where[acct_count] = {
 		[acct_openai] = "platform.openai.com",
 		[acct_claude] = "platform.claude.com",
-		[acct_zen] = "opencode.ai",
-		[acct_go] = "opencode.ai",
+		[acct_zen] = "opencode.ai/console",
+		[acct_go] = "opencode.ai/console",
 		[acct_openrouter] = "openrouter.ai"
 	};
 	static field_t hidden;
@@ -752,6 +754,15 @@ static void draw_key(area_t *a)
 	    false, act_show, NULL);
 	button(&panel, x + (w + 8) / 2, y + 142, (w - 8) / 2, "Save", true,
 	    act_save, NULL);
+	if (key_of != acct_other) {
+		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 214,
+		    "Keys are long. To paste it, use the browser of", -1,
+		    COLOR(TEXT_DIM));
+		(void) text_draw(panel.ctx, toaru_font_sans, 13, x, y + 232,
+		    "the computer which runs QEMU.", -1, COLOR(TEXT_DIM));
+		button(&panel, x, y + 246, w, "Paste it in a browser", false,
+		    act_connect, NULL);
+	}
 	draw_header(a, accounts[key_of].label, true);
 }
 
@@ -1081,6 +1092,7 @@ static void do_action(surface_t *s, const hit_t *hit)
 		save_key();
 		break;
 	case act_connect:
+		show(view_accounts);
 		(void) login_start();
 		scroll = 0;
 		break;

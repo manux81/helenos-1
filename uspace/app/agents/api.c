@@ -1359,6 +1359,42 @@ static json_t *token_claims(const char *token)
 	return claims;
 }
 
+/** Determine if a token is meant for us.
+ *
+ * The audience is a string or an array of strings (RFC 7519, section 4.1.3).
+ * Other parties are not trusted, so there must not be any.
+ */
+static bool check_audience(const json_t *claims, const char *client_id)
+{
+	const json_t *aud = json_get(claims, "aud");
+
+	if (aud != NULL && aud->type == json_array) {
+		aud = aud->child;
+		if (aud != NULL && aud->next != NULL)
+			return false;
+	}
+	return aud != NULL && aud->type == json_string &&
+	    str_cmp(aud->str, client_id) == 0;
+}
+
+/** Check claims from an ID token.
+ *
+ * @return Description of the problem or @c NULL
+ */
+static const char *check_claims(const json_t *claims, const char *client_id,
+    const char *nonce)
+{
+	if (claims == NULL)
+		return "it cannot be read";
+	if (str_cmp(json_str(claims, "iss"), AUTH_ISSUER) != 0)
+		return "wrong issuer";
+	if (!check_audience(claims, client_id))
+		return "it is for another application";
+	if (str_cmp(json_str(claims, "nonce"), nonce) != 0)
+		return "it belongs to another attempt";
+	return NULL;
+}
+
 /** Determine if a word is in a list separated by spaces. */
 static bool has_word(const char *list, const char *word)
 {
@@ -1436,11 +1472,12 @@ static errno_t oauth_post(account_t *acct, strbuf_t *form, const char *nonce,
 
 	claims = token_claims(json_str(root, "id_token"));
 	if (nonce != NULL) {
-		if (str_cmp(json_str(claims, "nonce"), nonce) != 0 ||
-		    str_cmp(json_str(claims, "aud"), acct->client_id) != 0 ||
-		    str_cmp(json_str(claims, "iss"), AUTH_ISSUER) != 0) {
+		const char *problem = check_claims(claims, acct->client_id,
+		    nonce);
+
+		if (problem != NULL) {
 			(void) snprintf(error, size, "The identity returned "
-			    "by the server is not valid");
+			    "by the server is not valid: %s", problem);
 			goto finish;
 		}
 	}

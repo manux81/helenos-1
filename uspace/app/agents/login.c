@@ -237,12 +237,18 @@ static void show_page(tcp_conn_t *conn)
 	    "password.</p><a class=\"b\" href=\"/%s/chatgpt\">Continue with "
 	    "ChatGPT</a>"
 	    "<form method=\"post\" action=\"/%s/keys\" autocomplete=\"off\">"
-	    "<h2>API keys</h2><p>Paid by use, separately from "
-	    "subscriptions. Keys are kept only in HelenOS.</p>"
+	    "<h2>API keys</h2><p>Fill in only those you have. Keys "
+	    "are kept only in HelenOS.</p>"
 	    "<label>Claude API key<input type=\"password\" name=\"claude\" "
 	    "placeholder=\"sk-ant-...\"></label>"
 	    "<label>OpenAI API key<input type=\"password\" name=\"openai\" "
 	    "placeholder=\"sk-...\"></label>"
+	    "<label>OpenCode Zen key<input type=\"password\" "
+	    "name=\"opencode\"></label>"
+	    "<label>OpenCode Go key<input type=\"password\" "
+	    "name=\"opencode-go\"></label>"
+	    "<label>OpenRouter key<input type=\"password\" "
+	    "name=\"openrouter\" placeholder=\"sk-or-...\"></label>"
 	    "<button>Save keys</button></form></body></html>", code, code);
 	respond(conn, "200 OK", "", strbuf_get(&sb));
 	strbuf_free(&sb);
@@ -380,7 +386,10 @@ static void save_keys(tcp_conn_t *conn, const char *form)
 		acct_id_t id;
 	} fields[] = {
 		{ "claude", acct_claude },
-		{ "openai", acct_openai }
+		{ "openai", acct_openai },
+		{ "opencode", acct_zen },
+		{ "opencode-go", acct_go },
+		{ "openrouter", acct_openrouter }
 	};
 	bool any = false;
 
