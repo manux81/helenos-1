@@ -29,6 +29,7 @@
 #define WALLPAPER     "/usr/share/wallpaper.jpg"
 #define MENU_DIR      "/cfg/toaru/"
 #define TERMINAL      "/app/terminal"
+#define AGENTS        "/app/agents"
 
 #define PANEL_HEIGHT  32
 #define CLOCK_WIDTH   70
@@ -86,6 +87,7 @@ static const struct {
 	{ "Files", "folder", "File Browser", "/app/toaru/file-browser /" },
 	{ "Terminal", "utilities-terminal", "Terminal", TERMINAL },
 	{ "Editor", "code", "Text Editor", TERMINAL " -c /app/edit" },
+	{ "Agents", "star", "Agents", AGENTS " -w" },
 	{ "Settings", "config", "Display Conf", "/app/display-cfg" }
 };
 
@@ -627,6 +629,10 @@ int main(int argc, char *argv[])
 	if (toaru_wm_open() == 0)
 		ntasks = toaru_wm_list(tasks, MAX_TASKS);
 	dock_update();
+
+	/* The prompt is a program of its own, it can fail without us */
+	if (toaru_run(AGENTS) != 0)
+		printf("toarudesk: cannot start '%s'\n", AGENTS);
 
 	while (true) {
 		bool redraw = false;
