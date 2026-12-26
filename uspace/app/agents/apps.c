@@ -55,6 +55,7 @@
 
 enum {
 	max_name = 40,
+	max_command = 24,
 	max_running = 8,
 	max_output = 6000,
 	/** How long to wait for problems, in steps of 100 ms */
@@ -105,6 +106,96 @@ static void stop_app(const char *path)
 	}
 }
 
+/** Get path of a file in a directory of the disk with accounts.
+ *
+ * @param dir_name Directory, it is created if needed
+ * @param name Name of the file without extension
+ * @param out Message for the agent if it is not possible
+ * @return New string or @c NULL
+ */
+static char *disk_path(const char *dir_name, const char *name, strbuf_t *out)
+{
+	const char *end = str_rchr(accounts_path(), '/');
+	char *dir;
+	char *path = NULL;
+	vfs_stat_t stat;
+
+	if (!accounts_persistent() || end == NULL) {
+		strbuf_add(out, "There is no disk where it could be "
+		    "installed.");
+		return NULL;
+	}
+	if (asprintf(&dir, "%.*s/%s", (int) (end - accounts_path()),
+	    accounts_path(), dir_name) < 0)
+		return NULL;
+	if (vfs_stat_path(dir, &stat) != EOK)
+		(void) vfs_link_path(dir, KIND_DIRECTORY, NULL);
+	if (asprintf(&path, "%s/%s.lua", dir, name) < 0)
+		path = NULL;
+	free(dir);
+	return path;
+}
+
+/** Get path of a command for the terminal.
+ *
+ * @param name Name given by the agent
+ * @param out Message for the agent if it is not possible
+ * @return New string or @c NULL
+ */
+char *command_path(const char *name, strbuf_t *out)
+{
+	size_t len = str_size(name);
+	vfs_stat_t stat;
+	char *path;
+	bool exists;
+
+	for (const char *c = name; *c != '\0'; c++) {
+		if ((*c < 'a' || *c > 'z') && (*c < '0' || *c > '9') &&
+		    *c != '-' && *c != '_')
+			len = 0;
+	}
+	if (len == 0 || len > max_command || name[0] == '-') {
+		strbuf_printf(out, "The name must have 1 to %d characters, only "
+		    "small letters, digits, - and _.", max_command);
+		return NULL;
+	}
+
+	/* The shell would find that one first */
+	if (asprintf(&path, "/app/%s", name) < 0)
+		return NULL;
+	exists = vfs_stat_path(path, &stat) == EOK;
+	free(path);
+	if (exists) {
+		strbuf_printf(out, "There is already a program %s in the "
+		    "system, choose another name.", name);
+		return NULL;
+	}
+	return disk_path("Commands", name, out);
+}
+
+/** Install a command for the terminal.
+ *
+ * @param name Name of the command
+ * @param code Program in Lua
+ * @param out Message for the agent
+ */
+bool command_store(const char *name, const char *code, strbuf_t *out)
+{
+	char *path;
+	errno_t rc;
+
+	if (!app_check(code, out))
+		return false;
+	path = command_path(name, out);
+	if (path == NULL)
+		return false;
+	rc = file_store(path, code, str_size(code));
+	if (rc != EOK)
+		strbuf_printf(out, "Cannot write %s: %s", path, str_error(rc));
+	free(path);
+	return rc == EOK;
+}
+
 /** Get path of an application.
  *
  * @param name Name given by the agent
@@ -113,11 +204,7 @@ static void stop_app(const char *path)
  */
 char *app_path(const char *name, strbuf_t *out)
 {
-	const char *end = str_rchr(accounts_path(), '/');
 	size_t len = str_size(name);
-	char *dir;
-	char *path = NULL;
-	vfs_stat_t stat;
 
 	if (len == 0 || str_length(name) > max_name || name[0] == ' ' ||
 	    name[0] == '.' || name[len - 1] == ' ') {
@@ -134,20 +221,7 @@ char *app_path(const char *name, strbuf_t *out)
 		}
 	}
 
-	if (!accounts_persistent() || end == NULL) {
-		strbuf_add(out, "There is no disk where applications could be "
-		    "installed.");
-		return NULL;
-	}
-	if (asprintf(&dir, "%.*s/Apps", (int) (end - accounts_path()),
-	    accounts_path()) < 0)
-		return NULL;
-	if (vfs_stat_path(dir, &stat) != EOK)
-		(void) vfs_link_path(dir, KIND_DIRECTORY, NULL);
-	if (asprintf(&path, "%s/%s.lua", dir, name) < 0)
-		path = NULL;
-	free(dir);
-	return path;
+	return disk_path("Apps", name, out);
 }
 
 /** Check syntax of a program.

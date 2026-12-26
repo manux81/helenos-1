@@ -151,6 +151,21 @@ static const struct {
 		"\"name\",\"icon\",\"code\""
 	},
 	{
+		"create_command",
+		"Create a command for the terminal, or replace it by a new "
+		    "version. It is a program in Lua, its arguments are in "
+		    "arg[1], arg[2] and so on. It is installed, run once with "
+		    "test_arguments and the result has its output. The user is "
+		    "asked to allow it. Read /usr/share/lua/commands.txt before "
+		    "the first use.",
+		"\"name\":{\"type\":\"string\",\"description\":\"What the user "
+		    "types, short, small letters\"},\"code\":{\"type\":"
+		    "\"string\",\"description\":\"The whole program\"},"
+		    "\"test_arguments\":{\"type\":\"string\",\"description\":"
+		    "\"May be empty\"}",
+		"\"name\",\"code\",\"test_arguments\""
+	},
+	{
 		"open_installed_app",
 		"Open an application created by create_app.",
 		"\"name\":{\"type\":\"string\"}",
@@ -483,6 +498,22 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 			strbuf_printf(&plan->detail, "%s\n", path);
 			add_limited(&plan->detail, json_str(args, "code"), "+ ");
 		}
+	} else if (str_cmp(name, "create_command") == 0) {
+		const char *command = json_str(args, "name");
+
+		path = command_path(command, out);
+		if (path == NULL || !app_check(json_str(args, "code"), out)) {
+			ok = false;
+		} else {
+			plan->ask = true;
+			(void) snprintf(plan->summary, sizeof(plan->summary),
+			    "%s command %s", vfs_stat_path(path, &stat) == EOK ?
+			    "Update" : "Create", command);
+			strbuf_printf(&plan->detail, "%s\nIt will be tried: %s "
+			    "%s\n", path, command,
+			    json_str(args, "test_arguments"));
+			add_limited(&plan->detail, json_str(args, "code"), "+ ");
+		}
 	} else if (str_cmp(name, "open_installed_app") == 0) {
 		(void) snprintf(plan->summary, sizeof(plan->summary),
 		    "Opening %s", json_str(args, "name"));
@@ -751,6 +782,31 @@ finish:
 	return ok;
 }
 
+/** Install a command for the terminal and try it. */
+static bool create_command(const char *name, const char *code,
+    const char *arguments, const bool *cancel, strbuf_t *out)
+{
+	char *command = NULL;
+	char *path;
+	bool ok = false;
+
+	if (!command_store(name, code, out))
+		return false;
+	path = command_path(name, out);
+	if (path != NULL &&
+	    asprintf(&command, "lua \"%s\" %s", path, arguments) >= 0) {
+		strbuf_printf(out, "It was installed, the user can type %s in "
+		    "the terminal. Output of %s %s:\n", name, name, arguments);
+		ok = run_command(command, cancel, out);
+		if (!ok)
+			strbuf_add(out, "\nIt has failed. Fix it and call "
+			    "create_command again.");
+		free(command);
+	}
+	free(path);
+	return ok;
+}
+
 static bool system_info(strbuf_t *out)
 {
 	stats_physmem_t *mem = stats_get_physmem();
@@ -842,6 +898,11 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 	if (str_cmp(name, "create_app") == 0)
 		return app_create(json_str(args, "name"), json_str(args, "icon"),
 		    json_str(args, "code"), cancel, out);
+	if (str_cmp(name, "create_command") == 0) {
+		return create_command(json_str(args, "name"),
+		    json_str(args, "code"), json_str(args, "test_arguments"),
+		    cancel, out);
+	}
 	if (str_cmp(name, "open_installed_app") == 0)
 		return app_open(json_str(args, "name"), out);
 	if (str_cmp(name, "run_command") == 0)

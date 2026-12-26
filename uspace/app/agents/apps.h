@@ -43,6 +43,8 @@ extern char *app_path(const char *, strbuf_t *);
 extern bool app_check(const char *, strbuf_t *);
 extern bool app_create(const char *, const char *, const char *, const bool *,
     strbuf_t *);
+extern char *command_path(const char *, strbuf_t *);
+extern bool command_store(const char *, const char *, strbuf_t *);
 extern bool app_open(const char *, strbuf_t *);
 
 #endif
