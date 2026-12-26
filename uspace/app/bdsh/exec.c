@@ -34,6 +34,7 @@
  * Create a running pointer to **path and advance/rewind it as we go
  */
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
@@ -50,6 +51,9 @@ static errno_t find_command(char *, char **);
 static int try_access(const char *);
 
 const char *search_dir[] = { "/app", NULL };
+
+/** Interpreter of commands added by the user */
+#define SCRIPT_INTERPRETER "/app/lua"
 
 /* work-around for access() */
 static int try_access(const char *f)
@@ -110,12 +114,68 @@ static errno_t find_command(char *cmd, char **found)
 	return EOK;
 }
 
+/** Find a command added by the user.
+ *
+ * It is a script in the directory Commands of any volume.
+ *
+ * @param cmd Name of the command
+ * @return Newly allocated path or @c NULL
+ */
+static char *find_script(const char *cmd)
+{
+	struct dirent *volume;
+	char *path = NULL;
+	DIR *dir;
+
+	if (is_path(cmd))
+		return NULL;
+	dir = opendir("/vol");
+	if (dir == NULL)
+		return NULL;
+	while ((volume = readdir(dir)) != NULL) {
+		if (asprintf(&path, "/vol/%s/Commands/%s.lua", volume->d_name,
+		    cmd) < 0) {
+			path = NULL;
+			break;
+		}
+		if (try_access(path) == 0)
+			break;
+		free(path);
+		path = NULL;
+	}
+	closedir(dir);
+	return path;
+}
+
+/** Get arguments to run a script with arguments of the command.
+ *
+ * @return Newly allocated array or @c NULL
+ */
+static const char **script_args(const char *script, char **argv)
+{
+	const char **args;
+	size_t count = 0;
+
+	while (argv[count] != NULL)
+		count++;
+	args = calloc(count + 2, sizeof(char *));
+	if (args == NULL)
+		return NULL;
+	args[0] = SCRIPT_INTERPRETER;
+	args[1] = script;
+	for (size_t i = 1; i < count; i++)
+		args[i + 1] = argv[i];
+	return args;
+}
+
 unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
 {
 	task_id_t tid;
 	task_wait_t twait;
 	task_exit_t texit;
 	char *tmp;
+	char *script = NULL;
+	const char **args = NULL;
 	errno_t rc;
 	int retval, i;
 	int file_handles[3] = { -1, -1, -1 };
@@ -125,6 +185,22 @@ unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
 	if (rc != EOK) {
 		cli_error(CL_ENOMEM, "%s: failure executing find_command()", progname);
 		return 1;
+	}
+
+	if (tmp == NULL) {
+		script = find_script(cmd);
+		if (script != NULL) {
+			args = script_args(script, argv);
+			tmp = str_dup(SCRIPT_INTERPRETER);
+			if (args == NULL || tmp == NULL) {
+				cli_error(CL_ENOMEM, "%s: Out of memory",
+				    progname);
+				free(args);
+				free(tmp);
+				free(script);
+				return 1;
+			}
+		}
 	}
 
 	if (tmp == NULL) {
@@ -140,9 +216,12 @@ unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
 		vfs_fhandle(files[i], &file_handles[i]);
 	}
 
-	rc = task_spawnvf(&tid, &twait, tmp, (const char **) argv,
+	rc = task_spawnvf(&tid, &twait, tmp,
+	    args != NULL ? args : (const char **) argv,
 	    file_handles[0], file_handles[1], file_handles[2]);
 	free(tmp);
+	free(args);
+	free(script);
 
 	if (rc != EOK) {
 		cli_error(CL_EEXEC, "%s: Cannot spawn `%s' (%s)", progname, cmd,
