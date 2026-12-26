@@ -117,6 +117,7 @@ apps = [
 	'uidemo',
 	'untar',
 	'usbinfo',
+	'vgfxdemo',
 	'viewer',
 	'verify',
 	'vol',

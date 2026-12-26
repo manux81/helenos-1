@@ -21,6 +21,7 @@ terminal /app/nav,folder,Navigator
 /app/toaru/polygons,polygons,Polygons
 /app/toaru/drawlines,drawlines,Lines
 /app/toaru/plasma,plasma,Plasma
+/app/vgfxdemo,applications-painting,Vector Graphics
 /app/gfxdemo,applications-painting,GFX Demo
 :games
 terminal /app/tetris,mines,Tetris

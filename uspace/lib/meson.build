@@ -113,6 +113,7 @@ libs = [
 	'usbhid',
 	'usbhost',
 	'usbvirt',
+	'vgfx',
 	'virtio',
 
 	'ata',
