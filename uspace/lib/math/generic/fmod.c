@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Manuele Conti
  * Copyright (c) 2014 Martin Decky
  * All rights reserved.
  *
@@ -32,31 +33,43 @@
 /** @file
  */
 
+#include <float.h>
 #include <math.h>
+#include <stdint.h>
 
 /** Remainder function (64-bit floating point)
  *
- * Calculate the modulo of dividend by divisor.
- *
- * This is a very basic implementation that uses
- * division and multiplication (instead of exact
- * arithmetics). Thus the result might be very
- * imprecise (depending on the magnitude of the
- * arguments).
+ * Calculate the modulo of dividend by divisor. The result is exact, because
+ * mantissas are divided as integers.
  *
  * @param dividend Dividend.
  * @param divisor  Divisor.
  *
- * @return Modulo.
+ * @return Modulo, it has the sign of the dividend.
  *
  */
 double fmod(double dividend, double divisor)
 {
-	// FIXME: replace with exact arithmetics
+	double a = fabs(dividend);
+	double b = fabs(divisor);
+	uint64_t ma;
+	uint64_t mb;
+	int ea;
+	int eb;
 
-	double quotient = trunc(dividend / divisor);
+	if (isnan(a) || isnan(b) || a == HUGE_VAL || b == 0.0)
+		return NAN;
+	if (a < b)
+		return dividend;
 
-	return (dividend - quotient * divisor);
+	ma = ldexp(frexp(a, &ea), DBL_MANT_DIG);
+	mb = ldexp(frexp(b, &eb), DBL_MANT_DIG);
+
+	ma %= mb;
+	for (; ea > eb && ma != 0; ea--)
+		ma = (ma << 1) % mb;
+
+	return copysign(ldexp((double) ma, eb - DBL_MANT_DIG), dividend);
 }
 
 /** @}

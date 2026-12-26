@@ -67,15 +67,7 @@ void sincosf(float x, float *s, float *c)
  */
 void sincos(double x, double *s, double *c)
 {
-	double base_arg = fmod(x, 2 * M_PI);
-
-	if (base_arg < 0) {
-		*s = -__math_base_sin_64(-base_arg);
-		*c = __math_base_cos_64(-base_arg);
-	} else {
-		*s = __math_base_sin_64(base_arg);
-		*c = __math_base_cos_64(base_arg);
-	}
+	__math_sincos_64(x, s, c);
 }
 
 /** @}

@@ -66,12 +66,11 @@ float sinf(float arg)
  */
 double sin(double arg)
 {
-	double base_arg = fmod(arg, 2 * M_PI);
+	double s;
+	double c;
 
-	if (base_arg < 0)
-		return -__math_base_sin_64(-base_arg);
-
-	return __math_base_sin_64(base_arg);
+	__math_sincos_64(arg, &s, &c);
+	return s;
 }
 
 /** @}

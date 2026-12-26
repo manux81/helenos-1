@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Manuele Conti
  * Copyright (c) 2025 Jiri Svoboda
  * All rights reserved.
  *
@@ -33,31 +34,50 @@
  */
 
 #include <math.h>
-#include <stdlib.h>
 #include "internal.h"
+
+/** pi */
+static const __math_pair_t pi = { 0x1.921fb54442d18p+1, 0x1.1a62633145c07p-53 };
 
 /** Arctangent (32-bit floating point)
  *
  * @param y Y
- * @param y X
+ * @param x X
  * @return Arctangent of y / x
  */
 float atan2f(float y, float x)
 {
-	abort(); /* not implemented */
-	return 0.0f;
+	return atan2(y, x);
 }
 
 /** Arctangent (64-bit floating point)
  *
  * @param y Y
- * @param y X
- * @return Arctangent of y / x
+ * @param x X
+ * @return Arctangent of y / x in the quadrant of the point [x, y]
  */
 double atan2(double y, double x)
 {
-	abort(); /* not implemented */
-	return 0.0;
+	double ay = fabs(y);
+	double ax = fabs(x);
+	__math_pair_t angle;
+
+	if (isnan(x) || isnan(y))
+		return NAN;
+
+	/* Not defined by the quotient */
+	if (ay == 0.0)
+		angle = (__math_pair_t) { 0.0, 0.0 };
+	else if (ay == HUGE_VAL && ax == HUGE_VAL)
+		angle = __math_atan_pair(1.0);
+	else
+		angle = __math_atan_pair(ay / ax);
+
+	if (signbit(x)) {
+		angle = __math_pair_add(pi, (__math_pair_t) {
+		    -angle.hi, -angle.lo });
+	}
+	return copysign(angle.hi, y);
 }
 
 /** @}

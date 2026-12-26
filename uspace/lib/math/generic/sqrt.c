@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Manuele Conti
  * Copyright (c) 2025 Jiri Svoboda
  * All rights reserved.
  *
@@ -32,9 +33,9 @@
 /** @file
  */
 
+#include <float.h>
 #include <math.h>
-#include <stdlib.h>
-#include "internal.h"
+#include <stdint.h>
 
 /** Square root (32-bit floating point)
  *
@@ -43,19 +44,53 @@
  */
 float sqrtf(float arg)
 {
-	abort(); /* not implemented */
-	return 0.0f;
+	return sqrt(arg);
 }
 
 /** Square root (64-bit floating point)
+ *
+ * The root of the mantissa is computed bit by bit in integers, the same way
+ * as on paper. One more bit than needed is used for rounding. The root cannot
+ * be exactly in the middle of two numbers.
  *
  * @param arg Argument
  * @return Square root
  */
 double sqrt(double arg)
 {
-	abort(); /* not implemented */
-	return 0.0;
+	uint64_t mant;
+	uint64_t root = 0;
+	uint64_t rem = 0;
+	int exp;
+
+	if (arg == 0.0 || isnan(arg) || arg == HUGE_VAL)
+		return arg;
+	if (arg < 0.0)
+		return NAN;
+
+	/* arg = mant * 2^exp and exp is even */
+	mant = ldexp(frexp(arg, &exp), DBL_MANT_DIG);
+	exp -= DBL_MANT_DIG;
+	if (exp % 2 != 0) {
+		mant <<= 1;
+		exp--;
+	}
+
+	/* Two bits of the mantissa, followed by zeros, give one of the root */
+	for (int i = DBL_MANT_DIG / 2; i >= -DBL_MANT_DIG / 2 - 1; i--) {
+		uint64_t bits = i >= 0 ? (mant >> (2 * i)) & 3 : 0;
+		uint64_t sub = (root << 2) | 1;
+
+		rem = (rem << 2) | bits;
+		root <<= 1;
+		if (rem >= sub) {
+			rem -= sub;
+			root |= 1;
+		}
+		exp -= i < 0 ? 2 : 0;
+	}
+
+	return ldexp((double) ((root >> 1) + (root & 1)), exp / 2 + 1);
 }
 
 /** @}

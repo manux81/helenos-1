@@ -66,12 +66,11 @@ float cosf(float arg)
  */
 double cos(double arg)
 {
-	double base_arg = fmod(arg, 2 * M_PI);
+	double s;
+	double c;
 
-	if (base_arg < 0)
-		return __math_base_cos_64(-base_arg);
-
-	return __math_base_cos_64(base_arg);
+	__math_sincos_64(arg, &s, &c);
+	return c;
 }
 
 /** @}

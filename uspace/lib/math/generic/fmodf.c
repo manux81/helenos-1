@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Manuele Conti
  * Copyright (c) 2014 Martin Decky
  * All rights reserved.
  *
@@ -38,25 +39,16 @@
  *
  * Calculate the modulo of dividend by divisor.
  *
- * This is a very basic implementation that uses
- * division and multiplication (instead of exact
- * arithmetics). Thus the result might be very
- * imprecise (depending on the magnitude of the
- * arguments).
- *
  * @param dividend Dividend.
  * @param divisor  Divisor.
  *
- * @return Modulo.
+ * @return Modulo, it has the sign of the dividend.
  *
  */
 float fmodf(float dividend, float divisor)
 {
-	// FIXME: replace with exact arithmetics
-
-	float quotient = truncf(dividend / divisor);
-
-	return (dividend - quotient * divisor);
+	/* The exact result always fits */
+	return fmod(dividend, divisor);
 }
 
 /** @}

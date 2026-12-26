@@ -30,9 +30,29 @@
 #ifndef MATH_INTERNAL_H_
 #define MATH_INTERNAL_H_
 
+#include <stdbool.h>
+
 float __math_base_sin_32(float);
 float __math_base_cos_32(float);
-double __math_base_sin_64(double);
-double __math_base_cos_64(double);
+void __math_sincos_64(double, double *, double *);
+
+/** Number in higher precision, it is the exact sum of both parts */
+typedef struct {
+	double hi;
+	/** At most half of the last bit of the first part */
+	double lo;
+} __math_pair_t;
+
+__math_pair_t __math_sum(double, double);
+__math_pair_t __math_product(double, double);
+__math_pair_t __math_pair_add(__math_pair_t, __math_pair_t);
+__math_pair_t __math_pair_mul(__math_pair_t, __math_pair_t);
+
+unsigned int __math_reduce(double, __math_pair_t *);
+__math_pair_t __math_atan_pair(double);
+double __math_exp_pair(__math_pair_t);
+__math_pair_t __math_log_mant(double, int *);
+__math_pair_t __math_log_pair(double);
+bool __math_log_special(double, double *);
 
 #endif

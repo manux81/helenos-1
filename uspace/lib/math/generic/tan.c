@@ -33,7 +33,6 @@
  */
 
 #include <math.h>
-#include <stdlib.h>
 #include "internal.h"
 
 /** Tangent (32-bit floating point)
@@ -43,8 +42,7 @@
  */
 float tanf(float arg)
 {
-	abort();
-	return 0.0f;
+	return tan(arg);
 }
 
 /** Tangent (64-bit floating point)
@@ -54,8 +52,11 @@ float tanf(float arg)
  */
 double tan(double arg)
 {
-	abort();
-	return 0.0;
+	double s;
+	double c;
+
+	__math_sincos_64(arg, &s, &c);
+	return s / c;
 }
 
 /** @}

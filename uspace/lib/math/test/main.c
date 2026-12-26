@@ -31,6 +31,7 @@
 
 PCUT_INIT;
 
+PCUT_IMPORT(functions);
 PCUT_IMPORT(rounding);
 
 PCUT_MAIN();

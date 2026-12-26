@@ -29,32 +29,49 @@
 
 allow_shared = true
 
+# The compiler would replace the call in float variants, which are computed in
+# double, by the function itself.
+foreach f : [ 'acos', 'asin', 'atan', 'atan2', 'ceil', 'exp', 'floor', 'fmod', 'log', 'log10', 'log2', 'pow', 'sqrt', 'tan' ]
+	c_args += '-fno-builtin-' + f
+endforeach
+
 src = files(
 	'generic/__fcompare.c',
 	'generic/__fpclassify.c',
 	'generic/__signbit.c',
+	'generic/acos.c',
+	'generic/asin.c',
+	'generic/atan.c',
 	'generic/atan2.c',
+	'generic/ceil.c',
 	'generic/cos.c',
+	'generic/exp.c',
 	'generic/fabs.c',
 	'generic/floor.c',
 	'generic/fmax.c',
 	'generic/fmin.c',
 	'generic/fmod.c',
 	'generic/fmodf.c',
-	'generic/nearbyint.c',
-	'generic/pow.c',
+	'generic/frexp.c',
+	'generic/ldexp.c',
 	'generic/log.c',
-	'generic/sqrt.c',
+	'generic/log10.c',
+	'generic/log2.c',
+	'generic/nearbyint.c',
+	'generic/pair.c',
+	'generic/pow.c',
+	'generic/reduce.c',
 	'generic/round.c',
+	'generic/sin.c',
+	'generic/sincos.c',
+	'generic/sqrt.c',
 	'generic/tan.c',
 	'generic/trig.c',
-	'generic/sin.c',
-	'generic/cos.c',
-	'generic/sincos.c',
 	'generic/trunc.c',
 )
 
 test_src = files(
+	'test/functions.c',
 	'test/rounding.c',
 	'test/main.c',
 )

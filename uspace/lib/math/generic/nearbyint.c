@@ -89,7 +89,7 @@ static float _roundf_even(float val)
 	return copysignf(u.f, val);
 }
 
-static float _round_even(float val)
+static double _round_even(double val)
 {
 	assert(!signbit(val));
 
@@ -136,7 +136,7 @@ static float _round_even(float val)
 	if (up) {
 		u.i += first;
 	}
-	return copysignf(u.f, val);
+	return copysign(u.f, val);
 }
 
 /**

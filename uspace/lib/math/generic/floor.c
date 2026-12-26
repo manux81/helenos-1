@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Manuele Conti
  * Copyright (c) 2025 Jiri Svoboda
  * All rights reserved.
  *
@@ -33,8 +34,6 @@
  */
 
 #include <math.h>
-#include <stdlib.h>
-#include "internal.h"
 
 /** Floor (32-bit floating point)
  *
@@ -43,8 +42,7 @@
  */
 float floorf(float arg)
 {
-	abort(); /* not implemented */
-	return 0.0f;
+	return floor(arg);
 }
 
 /** Floor (64-bit floating point)
@@ -54,8 +52,9 @@ float floorf(float arg)
  */
 double floor(double arg)
 {
-	abort(); /* not implemented */
-	return 0.0;
+	double val = trunc(arg);
+
+	return val > arg ? val - 1.0 : val;
 }
 
 /** @}

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Manuele Conti
  * Copyright (c) 2025 Jiri Svoboda
  * All rights reserved.
  *
@@ -33,8 +34,21 @@
  */
 
 #include <math.h>
-#include <stdlib.h>
 #include "internal.h"
+
+/** Kinds of exponents */
+typedef enum {
+	power_fraction,
+	power_even,
+	power_odd
+} power_t;
+
+static power_t classify(double y)
+{
+	if (trunc(y) != y)
+		return power_fraction;
+	return fmod(y, 2.0) == 0.0 ? power_even : power_odd;
+}
 
 /** Power (32-bit floating point)
  *
@@ -44,11 +58,13 @@
  */
 float powf(float x, float y)
 {
-	abort(); /* not implemented */
-	return 0.0f;
+	return pow(x, y);
 }
 
 /** Power (64-bit floating point)
+ *
+ * Computed as e^(y * ln |x|). The logarithm has to be more precise than
+ * the result, because its error is multiplied by the exponent.
  *
  * @param x Base
  * @param y Exponent
@@ -56,8 +72,44 @@ float powf(float x, float y)
  */
 double pow(double x, double y)
 {
-	abort(); /* not implemented */
-	return 0.0;
+	double base = fabs(x);
+	double sign = 1.0;
+	double res;
+
+	/* These are 1 even for NaN */
+	if (y == 0.0 || x == 1.0)
+		return 1.0;
+	if (isnan(x) || isnan(y))
+		return NAN;
+
+	if (fabs(y) == HUGE_VAL) {
+		if (base == 1.0)
+			return 1.0;
+		return (base > 1.0) == (y > 0.0) ? HUGE_VAL : 0.0;
+	}
+
+	if (signbit(x)) {
+		power_t kind = classify(y);
+
+		if (kind == power_odd)
+			sign = -1.0;
+		else if (kind == power_fraction && base != 0.0 &&
+		    base != HUGE_VAL)
+			return NAN;
+	}
+
+	if (base == 0.0 || base == HUGE_VAL) {
+		res = (base == 0.0) == (y < 0.0) ? HUGE_VAL : 0.0;
+	} else if (base == 1.0) {
+		res = 1.0;
+	} else if (fabs(y) > 0x1p64) {
+		/* |ln x| is at least 2^-53, so this cannot be anything else */
+		res = (base > 1.0) == (y > 0.0) ? HUGE_VAL : 0.0;
+	} else {
+		res = __math_exp_pair(__math_pair_mul(__math_log_pair(base),
+		    (__math_pair_t) { y, 0.0 }));
+	}
+	return copysign(res, sign);
 }
 
 /** @}
