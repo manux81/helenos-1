@@ -124,6 +124,8 @@ typedef struct ds_window {
 	char *caption;
 	/** Number of foci */
 	unsigned nfocus;
+	/** Text that was dropped to the window or @c NULL */
+	char *drop;
 } ds_window_t;
 
 /** Window event queue entry */

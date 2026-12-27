@@ -642,6 +642,68 @@ errno_t display_window_set_caption(display_window_t *window,
 	return rc;
 }
 
+/** Drop text to the window of another program.
+ *
+ * It is called by the window from which something was dragged, usually files.
+ *
+ * @param window Window from which it was dragged
+ * @param pos Position of the pointer relative to that window
+ * @param text Text, paths of files are on separate lines
+ *
+ * @return EOK on success, ENOENT if there is not any other window
+ */
+errno_t display_window_drop(display_window_t *window, gfx_coord2_t *pos,
+    const char *text)
+{
+	async_exch_t *exch;
+	aid_t req;
+	ipc_call_t answer;
+	errno_t rc;
+
+	exch = async_exchange_begin(window->display->sess);
+	req = async_send_3(exch, DISPLAY_WINDOW_DROP, window->id, pos->x,
+	    pos->y, &answer);
+	rc = async_data_write_start(exch, text, str_size(text));
+	async_exchange_end(exch);
+	if (rc != EOK) {
+		async_forget(req);
+		return rc;
+	}
+
+	async_wait_for(req, &rc);
+	return rc;
+}
+
+/** Get text that was dropped to a window.
+ *
+ * @param window Window that received the event
+ * @return Text or @c NULL, the caller frees it
+ */
+static char *display_window_get_drop(display_window_t *window)
+{
+	async_exch_t *exch;
+	aid_t req;
+	ipc_call_t answer;
+	char *text;
+	errno_t rc, rc2;
+
+	text = calloc(1, DATA_XFER_LIMIT + 1);
+	if (text == NULL)
+		return NULL;
+
+	exch = async_exchange_begin(window->display->sess);
+	req = async_send_1(exch, DISPLAY_WINDOW_GET_DROP, window->id, &answer);
+	rc = async_data_read_start(exch, text, DATA_XFER_LIMIT);
+	async_exchange_end(exch);
+	async_wait_for(req, &rc2);
+	if (rc != EOK || rc2 != EOK) {
+		free(text);
+		return NULL;
+	}
+
+	return text;
+}
+
 /** Get display event.
  *
  * @param display Display
@@ -720,6 +782,7 @@ static void display_ev_pending(display_t *display, ipc_call_t *icall)
 	errno_t rc;
 	display_window_t *window = NULL;
 	display_wnd_ev_t event;
+	char *text;
 
 	display_lock(display);
 
@@ -767,6 +830,15 @@ static void display_ev_pending(display_t *display, ipc_call_t *icall)
 				window->cb->unfocus_event(window->cb_arg,
 				    event.ev.unfocus.nfocus);
 			}
+			break;
+		case wev_drop:
+			text = display_window_get_drop(window);
+			if (text != NULL && window->cb != NULL &&
+			    window->cb->drop_event != NULL) {
+				window->cb->drop_event(window->cb_arg,
+				    &event.ev.drop.pos, text);
+			}
+			free(text);
 			break;
 		}
 	}

@@ -61,6 +61,9 @@ static errno_t disp_window_set_cursor(void *, sysarg_t, display_stock_cursor_t);
 static errno_t disp_window_set_caption(void *, sysarg_t, const char *);
 static errno_t disp_get_event(void *, sysarg_t *, display_wnd_ev_t *);
 static errno_t disp_get_info(void *, display_info_t *);
+static errno_t disp_window_drop(void *, sysarg_t, gfx_coord2_t *,
+    const char *);
+static errno_t disp_window_get_drop(void *, sysarg_t, char **);
 
 display_ops_t display_srv_ops = {
 	.window_create = disp_window_create,
@@ -77,7 +80,9 @@ display_ops_t display_srv_ops = {
 	.window_set_cursor = disp_window_set_cursor,
 	.window_set_caption = disp_window_set_caption,
 	.get_event = disp_get_event,
-	.get_info = disp_get_info
+	.get_info = disp_get_info,
+	.window_drop = disp_window_drop,
+	.window_get_drop = disp_window_get_drop
 };
 
 static errno_t disp_window_create(void *arg, display_wnd_params_t *params,
@@ -349,6 +354,40 @@ static errno_t disp_window_set_caption(void *arg, sysarg_t wnd_id,
 	rc = ds_window_set_caption(wnd, caption);
 	ds_display_unlock(client->display);
 	return rc;
+}
+
+static errno_t disp_window_drop(void *arg, sysarg_t wnd_id, gfx_coord2_t *pos,
+    const char *text)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+	ds_window_t *wnd;
+	errno_t rc;
+
+	ds_display_lock(client->display);
+
+	wnd = ds_client_find_window(client, wnd_id);
+	if (wnd == NULL) {
+		ds_display_unlock(client->display);
+		return ENOENT;
+	}
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "disp_window_drop()");
+	rc = ds_window_drop(wnd, pos, text);
+	ds_display_unlock(client->display);
+	return rc;
+}
+
+static errno_t disp_window_get_drop(void *arg, sysarg_t wnd_id, char **text)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+	ds_window_t *wnd;
+
+	ds_display_lock(client->display);
+
+	wnd = ds_client_find_window(client, wnd_id);
+	*text = wnd != NULL ? ds_window_get_drop(wnd) : NULL;
+	ds_display_unlock(client->display);
+	return *text != NULL ? EOK : ENOENT;
 }
 
 static errno_t disp_get_event(void *arg, sysarg_t *wnd_id,

@@ -371,6 +371,35 @@ errno_t ds_client_post_resize_event(ds_client_t *client, ds_window_t *ewindow,
 	return EOK;
 }
 
+/** Post drop event to the client's message queue.
+ *
+ * @param client Client
+ * @param ewindow Window to which something was dropped
+ * @param pos Position relative to the window
+ *
+ * @return EOK on success or an error code
+ */
+errno_t ds_client_post_drop_event(ds_client_t *client, ds_window_t *ewindow,
+    gfx_coord2_t *pos)
+{
+	ds_window_ev_t *wevent;
+
+	wevent = calloc(1, sizeof(ds_window_ev_t));
+	if (wevent == NULL)
+		return ENOMEM;
+
+	wevent->window = ewindow;
+	wevent->event.etype = wev_drop;
+	wevent->event.ev.drop.pos = *pos;
+	list_append(&wevent->levents, &client->events);
+
+	/* Notify the client */
+	if (client->cb != NULL && client->cb->ev_pending != NULL)
+		client->cb->ev_pending(client->cb_arg);
+
+	return EOK;
+}
+
 /** Post unfocus event to the client's message queue.
  *
  * @param client Client

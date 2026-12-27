@@ -35,6 +35,7 @@
 #ifndef _LIBDISPLAY_TYPES_DISPLAY_H_
 #define _LIBDISPLAY_TYPES_DISPLAY_H_
 
+#include <gfx/coord.h>
 #include <io/kbd_event.h>
 #include <io/pos_event.h>
 #include <stddef.h>
@@ -66,6 +67,8 @@ typedef struct {
 	void (*resize_event)(void *, gfx_rect_t *);
 	/** Unfocus event */
 	void (*unfocus_event)(void *, unsigned);
+	/** Drop event: position and text, usually paths of files on lines */
+	void (*drop_event)(void *, gfx_coord2_t *, const char *);
 } display_wnd_cb_t;
 
 #endif

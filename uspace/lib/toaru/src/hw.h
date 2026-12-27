@@ -63,6 +63,7 @@ extern bool hw_resize(hw_win_t *, int, int, int, int);
 extern void hw_move(hw_win_t *, int, int);
 extern void hw_get_pos(hw_win_t *, int *, int *);
 extern void hw_get_max_rect(hw_win_t *, int *, int *, int *, int *);
+extern bool hw_drop(hw_win_t *, int, int, const char *);
 extern void hw_start_move(hw_win_t *, int, int, unsigned long);
 extern void hw_start_resize(hw_win_t *, unsigned, int, int, unsigned long);
 extern void hw_minimize(hw_win_t *);

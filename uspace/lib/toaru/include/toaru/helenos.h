@@ -20,6 +20,9 @@ extern void toaru_yield(void);
 extern int toaru_spawn(char * const argv[]);
 /** Split command line on spaces and start it (understands double quotes). */
 extern int toaru_run(const char * cmd);
+/** Drop text to the window of another program, position is relative to
+ * window @a wid. Zero on success. */
+extern int toaru_drop(uint32_t wid, int x, int y, const char * text);
 
 /* Window list, for panels */
 struct toaru_wm_window {

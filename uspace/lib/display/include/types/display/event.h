@@ -52,7 +52,9 @@ typedef enum {
 	/** Resize event */
 	wev_resize,
 	/** Window lost focus */
-	wev_unfocus
+	wev_unfocus,
+	/** Something was dragged to the window */
+	wev_drop
 } display_wnd_ev_type_t;
 
 /** Display window focus event */
@@ -72,6 +74,12 @@ typedef struct {
 	unsigned nfocus;
 } display_wnd_unfocus_ev_t;
 
+/** Display window drop event */
+typedef struct {
+	/** Position relative to the window */
+	gfx_coord2_t pos;
+} display_wnd_drop_ev_t;
+
 /** Display window event */
 typedef struct {
 	/** Event type */
@@ -87,6 +95,8 @@ typedef struct {
 		display_wnd_resize_ev_t resize;
 		/** Unfocus event data */
 		display_wnd_unfocus_ev_t unfocus;
+		/** Drop event data */
+		display_wnd_drop_ev_t drop;
 	} ev;
 } display_wnd_ev_t;
 

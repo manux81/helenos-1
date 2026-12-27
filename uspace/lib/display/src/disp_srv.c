@@ -41,9 +41,11 @@
 #include <errno.h>
 #include <io/log.h>
 #include <ipc/display.h>
+#include <macros.h>
 #include <mem.h>
 #include <stdlib.h>
 #include <stddef.h>
+#include <str.h>
 #include "../private/params.h"
 
 static void display_callback_create_srv(display_srv_t *srv, ipc_call_t *call)
@@ -507,6 +509,64 @@ static void display_window_set_caption_srv(display_srv_t *srv,
 	free(caption);
 }
 
+static void display_window_drop_srv(display_srv_t *srv, ipc_call_t *icall)
+{
+	sysarg_t wnd_id;
+	gfx_coord2_t pos;
+	char *text;
+	errno_t rc;
+
+	wnd_id = ipc_get_arg1(icall);
+	pos.x = ipc_get_arg2(icall);
+	pos.y = ipc_get_arg3(icall);
+
+	rc = async_data_write_accept((void **) &text, true, 1,
+	    DATA_XFER_LIMIT, 0, NULL);
+	if (rc != EOK) {
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	if (srv->ops->window_drop != NULL)
+		rc = srv->ops->window_drop(srv->arg, wnd_id, &pos, text);
+	else
+		rc = ENOTSUP;
+
+	free(text);
+	async_answer_0(icall, rc);
+}
+
+static void display_window_get_drop_srv(display_srv_t *srv, ipc_call_t *icall)
+{
+	ipc_call_t call;
+	char *text = NULL;
+	size_t size;
+	errno_t rc;
+
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+
+	if (srv->ops->window_get_drop != NULL)
+		rc = srv->ops->window_get_drop(srv->arg, ipc_get_arg1(icall),
+		    &text);
+	else
+		rc = ENOTSUP;
+
+	if (rc != EOK) {
+		async_answer_0(&call, rc);
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	size = min(size, str_size(text));
+	rc = async_data_read_finalize(&call, text, size);
+	free(text);
+	async_answer_0(icall, rc);
+}
+
 static void display_get_event_srv(display_srv_t *srv, ipc_call_t *icall)
 {
 	sysarg_t wnd_id;
@@ -656,6 +716,12 @@ void display_conn(ipc_call_t *icall, display_srv_t *srv)
 			break;
 		case DISPLAY_GET_INFO:
 			display_get_info_srv(srv, &call);
+			break;
+		case DISPLAY_WINDOW_DROP:
+			display_window_drop_srv(srv, &call);
+			break;
+		case DISPLAY_WINDOW_GET_DROP:
+			display_window_get_drop_srv(srv, &call);
 			break;
 		default:
 			async_answer_0(&call, ENOTSUP);

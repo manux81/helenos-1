@@ -486,6 +486,13 @@ void hw_get_max_rect(hw_win_t *win, int *x, int *y, int *w, int *h)
 	}
 }
 
+/** Drop text to the window of another program. */
+bool hw_drop(hw_win_t *win, int x, int y, const char *text)
+{
+	gfx_coord2_t pos = { x, y };
+	return display_window_drop(win->dwindow, &pos, text) == EOK;
+}
+
 void hw_start_move(hw_win_t *win, int x, int y, unsigned long pos_id)
 {
 	gfx_coord2_t pos = { x, y };

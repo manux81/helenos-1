@@ -41,6 +41,7 @@
 #include <io/log.h>
 #include <io/pixelmap.h>
 #include <macros.h>
+#include <mem.h>
 #include <memgfx/memgc.h>
 #include <stdlib.h>
 #include <str.h>
@@ -234,6 +235,7 @@ void ds_window_destroy(ds_window_t *wnd)
 		gfx_bitmap_destroy(wnd->old_bitmap);
 
 	free(wnd->caption);
+	free(wnd->drop);
 	free(wnd);
 
 	if (!gfx_rect_is_empty(&rect))
@@ -1289,6 +1291,62 @@ errno_t ds_window_set_caption(ds_window_t *wnd, const char *caption)
 	}
 
 	return EOK;
+}
+
+/** Drop text to the window at a position.
+ *
+ * @param wnd Window from which the text was dragged
+ * @param pos Position relative to @a wnd
+ * @param text Text
+ *
+ * @return EOK on success, ENOENT if there is not any other window, ENOMEM if
+ *         out of memory
+ */
+errno_t ds_window_drop(ds_window_t *wnd, gfx_coord2_t *pos, const char *text)
+{
+	ds_window_t *target;
+	gfx_coord2_t dpos;
+	gfx_coord2_t tpos;
+	char *dtext;
+	size_t size;
+	errno_t rc;
+
+	gfx_coord2_add(&wnd->dpos, pos, &dpos);
+	target = ds_display_window_by_pos(wnd->display, &dpos);
+	if (target == NULL || target == wnd)
+		return ENOENT;
+
+	/* The text has more lines, str_dup() would change them */
+	size = str_size(text) + 1;
+	dtext = malloc(size);
+	if (dtext == NULL)
+		return ENOMEM;
+	memcpy(dtext, text, size);
+
+	gfx_coord2_subtract(&dpos, &target->dpos, &tpos);
+	rc = ds_client_post_drop_event(target->client, target, &tpos);
+	if (rc != EOK) {
+		free(dtext);
+		return rc;
+	}
+
+	/* The last text wins if the client did not have time to get it */
+	free(target->drop);
+	target->drop = dtext;
+	return EOK;
+}
+
+/** Get text that was dropped to a window.
+ *
+ * @param wnd Window
+ * @return Text or @c NULL, the caller frees it
+ */
+char *ds_window_get_drop(ds_window_t *wnd)
+{
+	char *text = wnd->drop;
+
+	wnd->drop = NULL;
+	return text;
 }
 
 /** Find alternate window with the allowed flags.

@@ -68,6 +68,7 @@ static void dwnd_kbd_event(void *, kbd_event_t *);
 static void dwnd_pos_event(void *, pos_event_t *);
 static void dwnd_resize_event(void *, gfx_rect_t *);
 static void dwnd_unfocus_event(void *, unsigned);
+static void dwnd_drop_event(void *, gfx_coord2_t *, const char *);
 
 static display_wnd_cb_t dwnd_cb = {
 	.close_event = dwnd_close_event,
@@ -75,7 +76,8 @@ static display_wnd_cb_t dwnd_cb = {
 	.kbd_event = dwnd_kbd_event,
 	.pos_event = dwnd_pos_event,
 	.resize_event = dwnd_resize_event,
-	.unfocus_event = dwnd_unfocus_event
+	.unfocus_event = dwnd_unfocus_event,
+	.drop_event = dwnd_drop_event
 };
 
 static void wd_sysmenu_open(ui_wdecor_t *, void *, sysarg_t);
@@ -1214,6 +1216,18 @@ static void dwnd_resize_event(void *arg, gfx_rect_t *rect)
 	fibril_mutex_lock(&ui->lock);
 	(void) ui_window_resize(window, rect);
 	ui_window_send_resize(window);
+	fibril_mutex_unlock(&ui->lock);
+}
+
+/** Handle text dropped to the window. */
+static void dwnd_drop_event(void *arg, gfx_coord2_t *pos, const char *text)
+{
+	ui_window_t *window = (ui_window_t *) arg;
+	ui_t *ui = window->ui;
+
+	fibril_mutex_lock(&ui->lock);
+	if (window->cb != NULL && window->cb->drop != NULL)
+		window->cb->drop(window, window->arg, pos, text);
 	fibril_mutex_unlock(&ui->lock);
 }
 

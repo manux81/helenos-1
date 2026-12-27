@@ -82,6 +82,11 @@ static struct swin * find(yutani_wid_t wid) {
 	return NULL;
 }
 
+int toaru_drop(uint32_t wid, int x, int y, const char * text) {
+	struct swin * w = find(wid);
+	return w && w->hw && hw_drop(w->hw, x, y, text) ? 0 : -1;
+}
+
 static void post_mouse(struct swin * w, int x, int y, int px, int py, int command, unsigned mods) {
 	yutani_msg_buildx_window_mouse_event_alloc(m);
 	yutani_msg_buildx_window_mouse_event(m, w->wid, x, y, px, py, buttons, command, mods);

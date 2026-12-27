@@ -112,6 +112,8 @@ typedef struct ui_window_cb {
 	errno_t (*paint)(ui_window_t *, void *);
 	void (*pos)(ui_window_t *, void *, pos_event_t *);
 	void (*unfocus)(ui_window_t *, void *, unsigned);
+	/** Text was dropped to the window, usually paths of files on lines */
+	void (*drop)(ui_window_t *, void *, gfx_coord2_t *, const char *);
 } ui_window_cb_t;
 
 #endif
