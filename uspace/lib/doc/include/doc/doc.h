@@ -48,6 +48,7 @@
 #include <types/vgfx/font.h>
 
 extern errno_t doc_create(const char *, doc_t **);
+extern doc_t *doc_ref(doc_t *);
 extern void doc_destroy(doc_t *);
 extern const char *doc_title(const doc_t *);
 extern errno_t doc_begin_page(doc_t *, vgfx_fix_t, vgfx_fix_t,

@@ -684,7 +684,7 @@ errno_t queue_cancel_job(print_id_t id)
 	if (job == NULL)
 		return ENOENT;
 	if (!print_job_active(&job->info))
-		return EINVAL;
+		return EBUSY;
 	job->cancel = true;
 	if (!job->busy && job->info.state != print_job_receiving)
 		set_state(job, print_job_canceled, "");

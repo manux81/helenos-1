@@ -115,6 +115,8 @@ struct print_dialog {
 	print_source_t source;
 	char *title;
 	doc_setup_t setup;
+	/** Setup that was given by the program */
+	doc_setup_t initial;
 	/** Pages as they are going to be on paper or @c NULL */
 	doc_t *sheets;
 	size_t page;
@@ -140,6 +142,11 @@ struct print_dialog {
 };
 
 static const int margins_mm[] = { 20, 10, 30, 0 };
+/** Item of the margins which are not in the list */
+enum {
+	margins_own = sizeof(margins_mm) / sizeof(margins_mm[0])
+};
+
 static const int scales[] = { 100, 50, 75, 90, 125, 150 };
 
 static void dialog_button(ui_pbutton_t *, void *);
@@ -614,11 +621,18 @@ static void dialog_selected(ui_choice_t *choice, void *arg, size_t selected)
 	} else if (choice == dialog->choices[set_orientation]) {
 		setup->landscape = selected != 0;
 	} else if (choice == dialog->choices[set_margins]) {
-		margin = VGFX_FRAC(margins_mm[selected] * 720, 254);
-		setup->left = margin;
-		setup->right = margin;
-		setup->top = margin;
-		setup->bottom = margin;
+		if (selected == margins_own) {
+			setup->left = dialog->initial.left;
+			setup->right = dialog->initial.right;
+			setup->top = dialog->initial.top;
+			setup->bottom = dialog->initial.bottom;
+		} else {
+			margin = VGFX_FRAC(margins_mm[selected] * 720, 254);
+			setup->left = margin;
+			setup->right = margin;
+			setup->top = margin;
+			setup->bottom = margin;
+		}
 	} else if (choice == dialog->choices[set_scale]) {
 		setup->scale = scales[selected];
 	} else if (choice == dialog->choices[set_color]) {
@@ -872,6 +886,27 @@ static errno_t add_controls(print_dialog_t *dialog)
 	return rc;
 }
 
+/** Select margins of the initial setup, add an option if it is not there. */
+static errno_t select_margins(print_dialog_t *dialog)
+{
+	const doc_setup_t *setup = &dialog->setup;
+	ui_choice_t *choice = dialog->choices[set_margins];
+	errno_t rc;
+
+	for (size_t i = 0; i < margins_own; i++) {
+		if (setup->left == VGFX_FRAC(margins_mm[i] * 720, 254) &&
+		    setup->right == setup->left && setup->top == setup->left &&
+		    setup->bottom == setup->left) {
+			ui_choice_set_selected(choice, i);
+			return EOK;
+		}
+	}
+	rc = ui_choice_append(choice, "Of the document");
+	if (rc == EOK)
+		ui_choice_set_selected(choice, margins_own);
+	return rc;
+}
+
 /** Create print dialog.
  *
  * @param ui User interface
@@ -921,6 +956,10 @@ errno_t print_dialog_create(ui_t *ui, const print_source_t *source,
 	ui_window_add(dialog->window, ui_fixed_ctl(dialog->fixed));
 
 	rc = add_controls(dialog);
+	if (rc != EOK)
+		goto error;
+	dialog->initial = dialog->setup;
+	rc = select_margins(dialog);
 	if (rc != EOK)
 		goto error;
 	ui_choice_set_selected(dialog->choices[set_paper],

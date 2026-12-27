@@ -103,6 +103,8 @@ static lua_State *create_state(void)
 	lua_getfield(L, -1, "preload");
 	lua_pushcfunction(L, core_open);
 	lua_setfield(L, -2, "helenos.core");
+	lua_pushcfunction(L, print_module_open);
+	lua_setfield(L, -2, "helenos.print.core");
 	lua_settop(L, 0);
 	return L;
 }

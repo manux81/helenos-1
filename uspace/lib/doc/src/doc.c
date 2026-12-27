@@ -59,6 +59,7 @@ typedef struct {
 } page_t;
 
 struct doc {
+	unsigned refcnt;
 	char *title;
 	page_t *pages;
 	size_t npages;
@@ -89,17 +90,25 @@ errno_t doc_create(const char *title, doc_t **rdoc)
 		return ENOMEM;
 	}
 	doc->scale = 100;
+	doc->refcnt = 1;
 	*rdoc = doc;
 	return EOK;
 }
 
-/** Destroy document.
+/** Add reference to a document, each one has to be destroyed. */
+doc_t *doc_ref(doc_t *doc)
+{
+	++doc->refcnt;
+	return doc;
+}
+
+/** Destroy document when nobody else uses it.
  *
  * @param doc Document or @c NULL
  */
 void doc_destroy(doc_t *doc)
 {
-	if (doc == NULL)
+	if (doc == NULL || --doc->refcnt > 0)
 		return;
 	for (size_t i = 0; i < doc->npages; i++)
 		vgfx_record_destroy(doc->pages[i].record);

@@ -1,10 +1,11 @@
 # Lua interpreter with windows
 
-deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx' ]
+deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
 	'core.c',
 	'main.c',
+	'print.c',
 	'system.c',
 )
 
@@ -15,11 +16,14 @@ installed_data += [
 	{ 'src': 'share/commands.txt', 'name': 'commands.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/history.lua', 'name': 'history.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/ipc.lua', 'name': 'ipc.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/print.lua', 'name': 'print.lua', 'dir': '/usr/share/lua/helenos' },
+	{ 'src': 'share/print.txt', 'name': 'print.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/examples/calculator.lua', 'name': 'calculator.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/hello.lua', 'name': 'hello.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/notepad.lua', 'name': 'notepad.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/paint.lua', 'name': 'paint.lua', 'dir': '/usr/share/lua/examples' },
+	{ 'src': 'share/examples/report.lua', 'name': 'report.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/shopping.lua', 'name': 'shopping.lua', 'dir': '/usr/share/lua/examples' },
 ]

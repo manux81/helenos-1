@@ -37,8 +37,20 @@
 #define CORE_H
 
 #include <lua.h>
+#include <stdint.h>
+#include <toaru/graphics.h>
+
+#define CORE_IMAGE "helenos.image"
+
+/** Picture from a file */
+typedef struct {
+	/** Pixels are NULL if it was not loaded */
+	sprite_t sprite;
+} core_image_t;
 
 extern int core_open(lua_State *);
+extern uint32_t core_color(lua_State *, int, uint32_t);
+extern int print_module_open(lua_State *);
 
 #endif
 

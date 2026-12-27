@@ -1,0 +1,122 @@
+DOCUMENTS AND PRINTING FOR PROGRAMS IN LUA
+==========================================
+
+HelenOS makes PDF and prints by itself. Programs only say what is in
+a document. Never write PDF or a protocol of printers in a program.
+
+    local print = require("helenos.print")
+
+    local doc = print.document { title = "Invoice 12", paper = "A4",
+        header = { "ACME", nil, "{date}" }, footer = "Page {page} of {pages}" }
+    doc:heading("Invoice 12")
+    doc:paragraph("Thank you for your order.")
+    doc:table { columns = { "Item", { title = "Price", format = "%.2f" } },
+        rows = { { "Paper", 4.5 }, { "Ink", 12 } } }
+    local ok, message = doc:preview()
+
+The module hides the common function print(), name it differently if you need
+both. In a program with a window call it from on_click of a button. The window
+waits until the preview is closed.
+
+
+DOCUMENT
+
+print.document { title, paper, orientation, margin, margins, scale, header,
+    footer }
+    paper is "A4", "A3", "A5", "Letter" or "Legal", orientation "portrait" or
+    "landscape", margin is in millimeters (20) and margins = { left, right,
+    top, bottom } are for different ones, scale is in percent.
+    Header and footer are { left, center, right } or a text in the center, where
+    {page}, {pages}, {title} and {date} are replaced.
+doc.width, doc.height         size of the paper in points (1/72 inch)
+
+
+CONTENTS
+
+They are divided to pages by themselves, again whenever the user chooses other
+paper in the preview.
+
+doc:heading(text, level)      level 1 (default) to 4
+doc:paragraph(text, { size, color, align, bold, mono, before, after, indent })
+    align is "left", "center", "right" or "justify". Text can be a table with
+    parts: { "Total ", { "120", bold = true, color = "#b03030" }, " pieces" }
+doc:item(text, marker)        item of a list with a bullet or a marker "1."
+doc:list({ text, ... }, numbered)
+doc:code(text, { size })      keeps lines and spaces
+doc:table { columns, rows, size, header = false }
+    Columns are titles or { title, field, align, width, format }. Rows have
+    values by position or by field. Width is relative to other columns, format
+    is for string.format or a function. Numbers are aligned to the right. The
+    header is repeated on every page.
+doc:chart { kind = "bar" | "line" | "pie", title, labels, values, height }
+doc:chart { kind, title, labels, series = { { name, values, color }, ... } }
+doc:image(image, { width, align, caption })
+    image is a path of a PNG, JPEG or BMP file or a result of ui.image()
+doc:drawing(width, height, function(g) ... end)
+    own picture, g has the functions for drawing below
+doc:space(height)  doc:rule()  doc:page_break()
+
+
+PAGES DRAWN BY THE PROGRAM
+
+For labels, forms and other exact layouts. A document has either contents or
+such pages, not both. Positions are in points from the top left corner of the
+paper. There are no margins.
+
+doc:begin_page()
+doc:text(x, y, text, size, color, font, align, width)
+    y is the top of the text, font "sans", "bold" or "mono", returns its width
+doc:line(x1, y1, x2, y2, color, line_width)
+doc:rect(x, y, w, h, color)
+doc:box(x, y, w, h, radius, color)
+doc:frame(x, y, w, h, radius, color, line_width)
+doc:circle(x, y, radius, color)            filled
+doc:circle(x, y, radius, color, width)     only its outline
+doc:lines({ x1, y1, x2, y2, ... }, color, width)
+doc:polygon({ x1, y1, x2, y2, ... }, color)
+doc:image(image, x, y, w, h)
+doc:end_page()
+
+Colors are "#rrggbb" or 0xRRGGBB. Paper is white, do not use light text.
+
+
+RESULTS
+
+doc:preview()                 dialog with a preview, the user chooses a printer
+                              and paper or saves PDF. Returns true if it was
+                              printed or saved, false if it was closed
+doc:save_pdf(path, { pages = "1-3" })      true, or nil and a message
+doc:print { printer, copies, sides, mono, pages }
+    print without asking on the default printer or on printer (name or number).
+    sides is "one", "book" or "calendar". Returns the number of the job, or nil
+    and a message.
+doc:pages()                   number of pages
+
+Use preview() for users, it asks them. Use print() only if the user has said
+that something should be printed. print() returns before the job is printed:
+
+    local id, message = doc:print()
+    local job = print.job(id)     -- state, state_text, message, active, pages
+
+state is "receiving", "waiting", "sending", "printing", "completed", "canceled"
+or "failed". Say that something was printed only when it is "completed".
+
+
+FILES AND PRINTERS
+
+print.file(path, options)     print a text, a picture or a PDF file, options are
+                              the same as in doc:print()
+print.preview_file(path)      the same with a preview, not for PDF
+print.printers()              list of { id, name, uri, default, state,
+                              state_text, message, model, color, duplex, papers }
+print.jobs()                  list of jobs from the newest one
+print.cancel(id)  print.retry(id)  print.forget(id)
+print.discover()              look for printers in the network, after three
+                              seconds they are in printers() with found = true
+print.add_printer(uri, name)  print.remove_printer(id)
+                              addresses are ipp://, ipps:// and file:/directory
+print.set_default(id)  print.check(id)
+
+Functions return nil and a message when they fail. The user manages printers in
+the application Printers (menu Applications, System). A complete example is in
+/usr/share/lua/examples/report.lua.

@@ -20,4 +20,5 @@ terminal /app/top,utilities-terminal,Top
 /app/lua -g /usr/share/lua/examples/clock.lua,clock,Clock
 /app/lua -g /usr/share/lua/examples/notepad.lua,file,Notepad
 /app/lua -g /usr/share/lua/examples/paint.lua,applications-painting,Paint
+/app/lua -g /usr/share/lua/examples/report.lua,print,Report
 /app/lua -g /usr/share/lua/examples/shopping.lua,cart,Shopping List

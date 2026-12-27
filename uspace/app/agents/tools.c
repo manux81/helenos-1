@@ -142,7 +142,8 @@ static const struct {
 		    "installed in the menu Applications and started. The result "
 		    "says if it has failed or which controls overlap or do not "
 		    "fit. The user is asked to allow it. Read "
-		    "/usr/share/lua/ui.txt before the first use.",
+		    "/usr/share/lua/ui.txt before the first use, and "
+		    "/usr/share/lua/print.txt if it prints or makes PDF.",
 		"\"change\":{\"type\":\"string\",\"description\":"
 		    "\"What is new in this version, a short sentence in the "
 		    "language of the user\"},"
@@ -160,7 +161,8 @@ static const struct {
 		    "arg[1], arg[2] and so on. It is installed, run once with "
 		    "test_arguments and the result has its output. The user is "
 		    "asked to allow it. Read /usr/share/lua/commands.txt before "
-		    "the first use.",
+		    "the first use, and /usr/share/lua/print.txt if it prints or "
+		    "makes PDF.",
 		"\"change\":{\"type\":\"string\",\"description\":"
 		    "\"What is new in this version, a short sentence in the "
 		    "language of the user\"},"

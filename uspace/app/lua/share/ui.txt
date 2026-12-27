@@ -113,7 +113,7 @@ g:part(x, y, w, h)                       canvas for a part, clips drawing
 
 Icons: folder file code calculator image clock star config home help lock check
 close new open save refresh back forward up down send stop bookmark cart list
-chart calendar heart package
+chart calendar heart package print
 
 
 APPLICATIONS
@@ -126,6 +126,13 @@ Applications. The first line says the name and the icon:
 Install in the Lua Editor does it. My Apps opens, edits and removes them and
 goes back to older versions, which are in directory History of the disk. See
 /usr/share/lua/examples/shopping.lua for a complete application.
+
+
+PRINTING
+
+Module helenos.print makes documents with text, tables, pictures and charts,
+shows their preview, saves PDF and prints. Read /usr/share/lua/print.txt before
+using it. Do not write PDF by yourself.
 
 
 HELENOS

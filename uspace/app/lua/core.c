@@ -66,7 +66,6 @@
 
 #define WINDOW "helenos.window"
 #define CANVAS "helenos.canvas"
-#define IMAGE  "helenos.image"
 
 enum {
 	/** Greater positions are not visible and could overflow */
@@ -103,12 +102,6 @@ typedef struct {
 	int h;
 } canvas_t;
 
-/** Picture from a file */
-typedef struct {
-	/** Pixels are NULL if it was not loaded */
-	sprite_t sprite;
-} image_t;
-
 static yutani_t *yctx;
 
 /** Registry key of the table with windows by their numbers */
@@ -141,7 +134,7 @@ static double get_opt(lua_State *L, int arg, double def)
 }
 
 /** Get a color, number 0xRRGGBB or text "#rrggbb" or "#rrggbbaa". */
-static uint32_t get_color(lua_State *L, int arg, uint32_t def)
+uint32_t core_color(lua_State *L, int arg, uint32_t def)
 {
 	const char *text;
 	char *end;
@@ -450,7 +443,7 @@ static int canvas_rect(lua_State *L)
 	int top = c->y + get_int(L, 3);
 	int right = left + get_int(L, 4);
 	int bottom = top + get_int(L, 5);
-	uint32_t color = get_color(L, 6, THEME_TEXT);
+	uint32_t color = core_color(L, 6, THEME_TEXT);
 
 	if (left < 0)
 		left = 0;
@@ -534,8 +527,8 @@ static int canvas_box(lua_State *L)
 	double w = get_pos(L, 4);
 	double h = get_pos(L, 5);
 	double r = get_pos(L, 6);
-	uint32_t top = get_color(L, 7, THEME_TEXT);
-	uint32_t bottom = lua_isnoneornil(L, 8) ? top : get_color(L, 8, 0);
+	uint32_t top = core_color(L, 7, THEME_TEXT);
+	uint32_t bottom = lua_isnoneornil(L, 8) ? top : core_color(L, 8, 0);
 
 	if (c->ctx->width > 0)
 		toaru_vec_box(c->ctx, x, y, w, h, r < 0 ? 0 : r, top, bottom);
@@ -551,7 +544,7 @@ static int canvas_frame(lua_State *L)
 	double w = get_pos(L, 4);
 	double h = get_pos(L, 5);
 	double r = get_pos(L, 6);
-	uint32_t color = get_color(L, 7, THEME_TEXT);
+	uint32_t color = core_color(L, 7, THEME_TEXT);
 	double width = get_width(L, 8);
 
 	/* The line is inside of the rectangle */
@@ -570,7 +563,7 @@ static int canvas_line(lua_State *L)
 	double y1 = get_pos(L, 3);
 	double x2 = get_pos(L, 4);
 	double y2 = get_pos(L, 5);
-	uint32_t color = get_color(L, 6, THEME_TEXT);
+	uint32_t color = core_color(L, 6, THEME_TEXT);
 	double width = get_width(L, 7);
 	vector_t v;
 
@@ -588,7 +581,7 @@ static int canvas_line(lua_State *L)
 static int draw_points(lua_State *L, bool fill)
 {
 	canvas_t *c = get_canvas(L);
-	uint32_t color = get_color(L, 3, THEME_TEXT);
+	uint32_t color = core_color(L, 3, THEME_TEXT);
 	double width = fill ? 1 : get_width(L, 4);
 	lua_Integer count;
 	vector_t v;
@@ -651,7 +644,7 @@ static int canvas_circle(lua_State *L)
 	double x = get_pos(L, 2);
 	double y = get_pos(L, 3);
 	double r = get_pos(L, 4);
-	uint32_t color = get_color(L, 5, THEME_TEXT);
+	uint32_t color = core_color(L, 5, THEME_TEXT);
 	double width = get_width(L, 6);
 	vector_t v;
 
@@ -679,7 +672,7 @@ static int canvas_text(lua_State *L)
 	int y = c->y + get_int(L, 3);
 	size_t len;
 	const char *text = luaL_checklstring(L, 4, &len);
-	uint32_t color = get_color(L, 5, THEME_TEXT);
+	uint32_t color = core_color(L, 5, THEME_TEXT);
 	float size = get_size(L, 6);
 	int font = get_font(L, 7);
 	int width = get_opt(L, 8, 0);
@@ -705,7 +698,7 @@ static int canvas_icon(lua_State *L)
 	double x = c->x + get_pos(L, 3);
 	double y = c->y + get_pos(L, 4);
 	double size = get_opt(L, 5, 24);
-	uint32_t color = lua_isnoneornil(L, 6) ? 0 : get_color(L, 6, 0);
+	uint32_t color = lua_isnoneornil(L, 6) ? 0 : core_color(L, 6, 0);
 
 	luaL_argcheck(L, size > 0, 5, "bad size");
 	lua_pushboolean(L, c->ctx->width > 0 &&
@@ -717,7 +710,7 @@ static int canvas_icon(lua_State *L)
 static int canvas_image(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	image_t *image = luaL_checkudata(L, 2, IMAGE);
+	core_image_t *image = luaL_checkudata(L, 2, CORE_IMAGE);
 	int x = c->x + get_int(L, 3);
 	int y = c->y + get_int(L, 4);
 	int w = get_opt(L, 5, image->sprite.width);
@@ -756,10 +749,10 @@ static const luaL_Reg canvas_methods[] = {
 static int core_image(lua_State *L)
 {
 	const char *path = luaL_checkstring(L, 1);
-	image_t *image = lua_newuserdatauv(L, sizeof(image_t), 0);
+	core_image_t *image = lua_newuserdatauv(L, sizeof(core_image_t), 0);
 
 	memset(image, 0, sizeof(*image));
-	luaL_setmetatable(L, IMAGE);
+	luaL_setmetatable(L, CORE_IMAGE);
 	if (!toaru_file_exists(path) || load_sprite(&image->sprite, path) != 0 ||
 	    image->sprite.bitmap == NULL || image->sprite.width > max_image ||
 	    image->sprite.height > max_image) {
@@ -772,7 +765,7 @@ static int core_image(lua_State *L)
 
 static int image_free(lua_State *L)
 {
-	image_t *image = luaL_checkudata(L, 1, IMAGE);
+	core_image_t *image = luaL_checkudata(L, 1, CORE_IMAGE);
 
 	free(image->sprite.bitmap);
 	image->sprite.bitmap = NULL;
@@ -781,7 +774,7 @@ static int image_free(lua_State *L)
 
 static int image_size(lua_State *L)
 {
-	image_t *image = luaL_checkudata(L, 1, IMAGE);
+	core_image_t *image = luaL_checkudata(L, 1, CORE_IMAGE);
 
 	lua_pushinteger(L, image->sprite.width);
 	lua_pushinteger(L, image->sprite.height);
@@ -1109,7 +1102,7 @@ int core_open(lua_State *L)
 
 	add_class(L, WINDOW, window_methods, window_close);
 	add_class(L, CANVAS, canvas_methods, canvas_free);
-	add_class(L, IMAGE, image_methods, image_free);
+	add_class(L, CORE_IMAGE, image_methods, image_free);
 
 	/* The table does not keep windows alive */
 	lua_newtable(L);

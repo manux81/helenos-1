@@ -238,6 +238,8 @@ int main(int argc, char *argv[])
 		break;
 	case 'c':
 		rc = print_cancel_job(print, num);
+		if (rc == EBUSY)
+			printf("The job has finished already.\n");
 		break;
 	case 'w':
 		rc = wait_job(print, num);
