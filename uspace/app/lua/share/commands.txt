@@ -35,3 +35,7 @@ core.sleep(seconds)
 
 To measure how fast something changes, call core.statistics() twice with
 core.sleep(1) between them.
+
+PDF documents can be read, searched, divided and shown by the module
+helenos.preview, see /usr/share/lua/preview.txt. New ones are made by
+helenos.print, see /usr/share/lua/print.txt.

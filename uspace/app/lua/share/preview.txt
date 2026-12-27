@@ -1,0 +1,68 @@
+DOCUMENTS AND PICTURES FOR PROGRAMS IN LUA
+==========================================
+
+Preview shows PDF documents and pictures (PNG, JPEG, BMP, GIF, TIFF, TGA).
+Programs can open files in it, or read them without any window.
+
+    local preview = require("helenos.preview")
+
+Pages are numbered from 1. Functions that can fail return nil and a message.
+Preview does not make documents, see /usr/share/lua/print.txt for that:
+
+    local doc = require("helenos.print").document { title = "Report" }
+    doc:heading("Report")
+    assert(doc:save_pdf("/vol/DATA/report.pdf"))
+    assert(preview.open("/vol/DATA/report.pdf"))
+
+
+THE APPLICATION
+
+There is one window with a tab for every file.
+
+preview.open(path, page)      show a file, page is not necessary
+preview.open({ path, ... })   show more files
+preview.go(page)              go to a page of the current document
+preview.find(text)            find text and show it, returns the page
+preview.find(text, true)      find the next one
+preview.print()               show the dialog for printing, the user decides
+preview.documents()           table of { path, page, pages, kind, current },
+                              it is empty if Preview is not running
+
+
+READING
+
+local doc = preview.read(path, password)
+doc:kind()                    "pdf" or "picture"
+doc:pages()                   number of pages
+doc:size(page)                width and height in points (1/72 inch), for
+                              pictures in pixels
+doc:text(page)                text, lines are divided by "\n". It is empty for
+                              pictures and scanned pages.
+doc:find(text)                table of { page, count, text }, text is around
+                              the first occurrence on that page
+doc:info()                    table of { name, value }: title, author...
+doc:chapters()                table of { title, level, page }
+doc:render(page, width)       picture that can be drawn by g:image() of a canvas
+doc:save(path, options)       new file, the format is from its name: .pdf, .png,
+                              .jpg, .bmp or .tif. Options: pages = { 3, 1 } are
+                              pages in the new order, rotate = 90, dpi = 150,
+                              quality = 92 of JPEG. More pages in a format of
+                              pictures go to files with numbers.
+doc:close()
+
+The original file changes only if doc:save() gets its name.
+
+Example, a command that finds text in a PDF document:
+
+    local preview = require("helenos.preview")
+    local doc, message = preview.read(arg[1])
+    if not doc then print(message) os.exit(1) end
+    for _, found in ipairs(doc:find(arg[2])) do
+        print(found.page, (found.text:gsub("\n", " ")))
+    end
+
+
+LIMITS
+
+Pictures in JPEG 2000 and JBIG2 formats inside of PDF documents are not shown.
+Text of a scanned document cannot be read.

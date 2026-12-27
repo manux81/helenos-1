@@ -51,6 +51,7 @@ typedef struct {
 extern int core_open(lua_State *);
 extern uint32_t core_color(lua_State *, int, uint32_t);
 extern int print_module_open(lua_State *);
+extern int preview_module_open(lua_State *);
 
 #endif
 

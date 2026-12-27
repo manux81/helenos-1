@@ -1,10 +1,12 @@
 # Lua interpreter with windows
 
-deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print' ]
+deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
+    'pdf', 'preview' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
 	'core.c',
 	'main.c',
+	'preview.c',
 	'print.c',
 	'system.c',
 )
@@ -17,6 +19,7 @@ installed_data += [
 	{ 'src': 'share/history.lua', 'name': 'history.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/ipc.lua', 'name': 'ipc.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/print.lua', 'name': 'print.lua', 'dir': '/usr/share/lua/helenos' },
+	{ 'src': 'share/preview.txt', 'name': 'preview.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/print.txt', 'name': 'print.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/print-file.lua', 'name': 'print-file.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua' },

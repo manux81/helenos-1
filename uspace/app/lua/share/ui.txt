@@ -132,7 +132,8 @@ PRINTING
 
 Module helenos.print makes documents with text, tables, pictures and charts,
 shows their preview, saves PDF and prints. Read /usr/share/lua/print.txt before
-using it. Do not write PDF by yourself.
+using it. Do not write PDF by yourself. Module helenos.preview shows and reads
+PDF files and pictures, see /usr/share/lua/preview.txt.
 
 
 HELENOS
