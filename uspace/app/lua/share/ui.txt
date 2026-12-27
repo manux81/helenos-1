@@ -132,4 +132,8 @@ HELENOS
 
 Files are used as usual (io.open). Disks are in /vol, for example /vol/DATA.
 Directory /tmp is in memory. There is no io.popen and no shell, os.execute runs
-one program and waits for it.
+one program and waits for it. Pages and files from the Internet:
+
+    os.execute('/app/download -q -o /tmp/page.txt "https://example.com/"')
+
+It returns true on success. The window does not answer in the meantime.

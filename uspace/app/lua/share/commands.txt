@@ -13,6 +13,12 @@ If arg[1] is "--help", print how to use the command.
 Everything from Lua works: io.open(), string, table, math, os.time(),
 os.date(), os.execute("ls /app"). There is no io.popen().
 
+To get something from the Internet, run the program download and read the file:
+
+    if os.execute('/app/download -q -o /tmp/page.txt "https://example.com/"') then
+        local text = io.open("/tmp/page.txt"):read("a")
+    end
+
 local core = require "helenos.core"
 
 core.statistics() returns what the system has counted since its start:
