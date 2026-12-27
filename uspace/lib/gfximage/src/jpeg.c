@@ -27,7 +27,7 @@
  */
 
 
-/** @addtogroup libtoaru
+/** @addtogroup libgfximage
  * @{
  */
 /**
@@ -39,12 +39,12 @@
  * file is gray.
  */
 
+#include <errno.h>
+#include <mem.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <toaru/graphics.h>
+#include "../private/formats.h"
 
 enum {
 	max_components = 4,
@@ -52,10 +52,6 @@ enum {
 	look_bits = 9,
 	max_scans = 500
 };
-
-/** Limits of a picture, a big one needs several times more memory */
-#define MAX_PIXELS	(40u * 1000 * 1000)
-#define MAX_FILE	(64l * 1024 * 1024)
 
 /** Huffman table */
 typedef struct {
@@ -106,6 +102,11 @@ typedef struct {
 	int restart;
 	/** Transformation of colors from the Adobe header or -1 */
 	int adobe;
+	/** Pixels per inch or zero */
+	unsigned dpi_x;
+	unsigned dpi_y;
+	/** Position of the first row and column from the Exif header */
+	int orientation;
 
 	/** Bits which were read, but not used yet */
 	uint32_t bits;
@@ -478,7 +479,7 @@ static bool read_frame(jpeg_t *jpeg, const uint8_t *p, size_t len)
 	jpeg->height = p[1] << 8 | p[2];
 	jpeg->width = p[3] << 8 | p[4];
 	if (jpeg->width == 0 || jpeg->height == 0 ||
-	    (uint32_t) jpeg->width * jpeg->height > MAX_PIXELS)
+	    (uint32_t) jpeg->width * jpeg->height > GFXIMAGE_MAX_PIXELS)
 		return false;
 	int count = p[5];
 	if ((count != 1 && count != 3 && count != 4) ||
@@ -607,6 +608,31 @@ static bool read_huffman(jpeg_t *jpeg, const uint8_t *p, size_t len)
 	return true;
 }
 
+/** Find out how the camera was turned. */
+static void read_exif(jpeg_t *jpeg, const uint8_t *p, size_t size)
+{
+	const bool big = p[0] == 'M';
+	size_t pos;
+	unsigned count;
+
+#define EXIF16(o)	(big ? p[o] << 8 | p[(o) + 1] : (int) le16(p + (o)))
+	if ((p[0] != 'M' && p[0] != 'I') || p[0] != p[1])
+		return;
+	pos = big ? (size_t) p[4] << 24 | p[5] << 16 | p[6] << 8 | p[7] :
+	    le32(p + 4);
+	if (pos > size || size - pos < 2)
+		return;
+	count = EXIF16(pos);
+	pos += 2;
+	for (; count > 0 && size - pos >= 12; count--, pos += 12) {
+		if (EXIF16(pos) == 0x112) {
+			jpeg->orientation = EXIF16(pos + 8);
+			return;
+		}
+	}
+#undef EXIF16
+}
+
 /** Read the whole file up to its end or to an error.
  *
  * @return @c true if there is something to show
@@ -658,6 +684,22 @@ static bool read_all(jpeg_t *jpeg)
 			if (ok)
 				jpeg->restart = p[0] << 8 | p[1];
 			break;
+		case 0xe0:
+			if (len >= 12 && memcmp(p, "JFIF", 5) == 0 &&
+			    p[7] != 0) {
+				jpeg->dpi_x = p[8] << 8 | p[9];
+				jpeg->dpi_y = p[10] << 8 | p[11];
+				if (p[7] == 2) {
+					/* Pixels per cm */
+					jpeg->dpi_x = jpeg->dpi_x * 254 / 100;
+					jpeg->dpi_y = jpeg->dpi_y * 254 / 100;
+				}
+			}
+			break;
+		case 0xe1:
+			if (len >= 14 && memcmp(p, "Exif", 5) == 0)
+				read_exif(jpeg, p + 6, len - 6);
+			break;
 		case 0xee:
 			if (len >= 12 && memcmp(p, "Adobe", 5) == 0)
 				jpeg->adobe = p[11];
@@ -680,15 +722,22 @@ static inline uint8_t clamp(int value)
 	return value < 0 ? 0 : value > 255 ? 255 : value;
 }
 
+/** Numbers cos(k * pi / 16) / 2 with 13 bits after the point */
+enum {
+	c1 = 4017,
+	c2 = 3784,
+	c3 = 3406,
+	c4 = 2896,
+	c5 = 2276,
+	c6 = 1567,
+	c7 = 799
+};
+
 /** Transform 8 coefficients to samples.
- *
- * Numbers are cos(k * pi / 16) / 2 with 13 bits after the point.
  */
 static inline void transform(const int *in, int step, int *out, int out_step,
     int shift)
 {
-	enum { c1 = 4017, c2 = 3784, c3 = 3406, c4 = 2896, c5 = 2276, c6 = 1567,
-	    c7 = 799 };
 	const int round = 1 << (shift - 1);
 	int s0 = in[0] * c4 + round;
 	int s4 = in[4 * step] * c4;
@@ -847,14 +896,13 @@ static bool make_pixels(jpeg_t *jpeg, uint32_t *pixels)
 				b = clamp((l + 116130 * cb) >> 16);
 			}
 			if (jpeg->ncomps == 4) {
-				/* Programs of Adobe store inverted colors */
+				/* Programs store inverted colors */
 				int k = s[3][x];
 
-				if (jpeg->adobe < 0) {
+				if (!cmyk) {
 					r = 255 - r;
 					g = 255 - g;
 					b = 255 - b;
-					k = 255 - k;
 				}
 				r = (r * k + 127) / 255;
 				g = (g * k + 127) / 255;
@@ -867,61 +915,536 @@ static bool make_pixels(jpeg_t *jpeg, uint32_t *pixels)
 	return true;
 }
 
-int check_sprite_jpeg(FILE *f)
+/** Convert samples to interleaved bytes, colors are RGB, CMYK or gray. */
+static bool make_raw(jpeg_t *jpeg, bool ycc, uint8_t *out)
 {
-	return fgetc(f) == 0xff && fgetc(f) == 0xd8 && fgetc(f) == 0xff;
+	const int w = jpeg->width;
+	const int n = jpeg->ncomps;
+	uint8_t *rows = malloc((size_t) w * max_components);
+
+	if (rows == NULL)
+		return false;
+	for (int y = 0; y < jpeg->height; y++) {
+		for (int i = 0; i < n; i++)
+			get_row(jpeg, &jpeg->comps[i], y, rows + (size_t) i * w);
+		for (int x = 0; x < w; x++, out += n) {
+			for (int i = 0; i < n; i++)
+				out[i] = rows[(size_t) i * w + x];
+			if (ycc && n >= 3) {
+				int l = out[0] * 65536 + 32768;
+				int cb = out[1] - 128;
+				int cr = out[2] - 128;
+
+				out[0] = clamp((l + 91881 * cr) >> 16);
+				out[1] = clamp((l - 22554 * cb - 46802 * cr) >>
+				    16);
+				out[2] = clamp((l + 116130 * cb) >> 16);
+				if (n == 4) {
+					for (int i = 0; i < 3; i++)
+						out[i] = 255 - out[i];
+				}
+			}
+		}
+	}
+	free(rows);
+	return true;
 }
 
-/** Load a picture.
- *
- * @param sprite Place to store the picture
- * @param f File
- * @return Zero on success
- */
-int load_sprite_jpeg(sprite_t *sprite, FILE *f)
+static void jpeg_destroy(jpeg_t *jpeg)
+{
+	for (int i = 0; i < max_components; i++) {
+		free(jpeg->comps[i].coefs);
+		free(jpeg->comps[i].samples);
+	}
+	free(jpeg);
+}
+
+/** Decode everything except for colors. */
+static errno_t jpeg_create(const uint8_t *data, size_t size, jpeg_t **rjpeg)
 {
 	jpeg_t *jpeg = calloc(1, sizeof(jpeg_t));
-	uint32_t *pixels = NULL;
-	uint8_t *data = NULL;
-	bool ok = false;
-	long size;
+	bool ok;
 
 	if (jpeg == NULL)
-		return 1;
-	if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) <= 0 ||
-	    size > MAX_FILE || fseek(f, 0, SEEK_SET) != 0)
-		goto finish;
-	data = malloc(size);
-	if (data == NULL || fread(data, 1, size, f) != (size_t) size)
-		goto finish;
-
+		return ENOMEM;
 	jpeg->data = data;
 	jpeg->size = size;
 	jpeg->adobe = -1;
 	ok = read_all(jpeg);
 	for (int i = 0; ok && i < jpeg->ncomps; i++)
 		ok = make_samples(jpeg, &jpeg->comps[i]);
-	if (ok) {
-		pixels = malloc((size_t) jpeg->width * jpeg->height *
-		    sizeof(uint32_t));
-		ok = pixels != NULL && make_pixels(jpeg, pixels);
+	if (!ok) {
+		jpeg_destroy(jpeg);
+		return EINVAL;
 	}
-	if (ok) {
-		memset(sprite, 0, sizeof(*sprite));
-		sprite->width = jpeg->width;
-		sprite->height = jpeg->height;
-		sprite->bitmap = pixels;
-		pixels = NULL;
+	*rjpeg = jpeg;
+	return EOK;
+}
+
+/** Decode picture without converting colors for the screen.
+ *
+ * @param data File in the JPEG format
+ * @param size Size of the file
+ * @param transform 1 if colors are stored as YCbCr or YCCK, 0 if not, -1 to
+ *                  find it out
+ * @param width Place to store width
+ * @param height Place to store height
+ * @param ncomps Place to store number of components
+ * @param rsamples Place to store pointer to new samples, bytes of components
+ *                 follow each other
+ * @return EOK on success or an error code
+ */
+errno_t gfximage_jpeg_samples(const void *data, size_t size, int transform,
+    int *width, int *height, int *ncomps, uint8_t **rsamples)
+{
+	jpeg_t *jpeg;
+	uint8_t *out;
+	bool ycc;
+	errno_t rc;
+
+	rc = jpeg_create(data, size, &jpeg);
+	if (rc != EOK)
+		return rc;
+
+	/* The header of Adobe is more reliable than parameters */
+	if (jpeg->adobe >= 0)
+		ycc = jpeg->adobe != 0;
+	else if (transform >= 0)
+		ycc = transform != 0;
+	else
+		ycc = jpeg->ncomps == 3 && !(jpeg->comps[0].id == 'R' &&
+		    jpeg->comps[1].id == 'G' && jpeg->comps[2].id == 'B');
+
+	out = malloc((size_t) jpeg->width * jpeg->height * jpeg->ncomps);
+	if (out == NULL || !make_raw(jpeg, ycc, out)) {
+		free(out);
+		jpeg_destroy(jpeg);
+		return ENOMEM;
 	}
-finish:
-	for (int i = 0; i < max_components; i++) {
-		free(jpeg->comps[i].coefs);
-		free(jpeg->comps[i].samples);
+	*width = jpeg->width;
+	*height = jpeg->height;
+	*ncomps = jpeg->ncomps;
+	*rsamples = out;
+	jpeg_destroy(jpeg);
+	return EOK;
+}
+
+/** Turn picture as it was seen by the camera. */
+static errno_t orient(gfximage_t *image, int orientation)
+{
+	const int w = image->width;
+	const int h = image->height;
+	uint32_t *pixels;
+
+	if (orientation < 2 || orientation > 8)
+		return EOK;
+	pixels = malloc((size_t) w * h * sizeof(uint32_t));
+	if (pixels == NULL) {
+		gfximage_fini(image);
+		return ENOMEM;
 	}
-	free(pixels);
-	free(data);
-	free(jpeg);
-	return ok ? 0 : 1;
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			/* Position in the result */
+			int px = x;
+			int py = y;
+			int stride = w;
+
+			if (orientation == 2 || orientation == 3)
+				px = w - 1 - x;
+			if (orientation == 3 || orientation == 4)
+				py = h - 1 - y;
+			if (orientation >= 5) {
+				px = orientation == 5 || orientation == 8 ?
+				    y : h - 1 - y;
+				py = orientation == 5 || orientation == 6 ?
+				    x : w - 1 - x;
+				stride = h;
+			}
+			pixels[(size_t) py * stride + px] =
+			    image->pixels[(size_t) y * w + x];
+		}
+	}
+	free(image->pixels);
+	image->pixels = pixels;
+	if (orientation >= 5) {
+		image->width = h;
+		image->height = w;
+	}
+	return EOK;
+}
+
+/** Read a picture in the JPEG format. */
+errno_t jpeg_decode(const uint8_t *data, size_t size, unsigned frame,
+    gfximage_t *image, gfximage_info_t *info)
+{
+	uint32_t *pixels;
+	jpeg_t *jpeg;
+	errno_t rc;
+
+	(void) frame;
+	rc = jpeg_create(data, size, &jpeg);
+	if (rc != EOK)
+		return rc;
+	pixels = malloc((size_t) jpeg->width * jpeg->height *
+	    sizeof(uint32_t));
+	if (pixels == NULL || !make_pixels(jpeg, pixels)) {
+		free(pixels);
+		jpeg_destroy(jpeg);
+		return ENOMEM;
+	}
+	image->width = jpeg->width;
+	image->height = jpeg->height;
+	image->pixels = pixels;
+	info->depth = jpeg->ncomps * 8;
+	info->dpi_x = jpeg->dpi_x;
+	info->dpi_y = jpeg->dpi_y;
+	rc = orient(image, jpeg->orientation);
+	jpeg_destroy(jpeg);
+	return rc;
+}
+
+/** Writer of bits */
+typedef struct {
+	uint8_t *data;
+	size_t size;
+	size_t alloc;
+	uint32_t bits;
+	int nbits;
+	bool failed;
+} writer_t;
+
+/** Huffman table for writing */
+typedef struct {
+	uint16_t code[256];
+	uint8_t len[256];
+} codes_t;
+
+static void put_byte(writer_t *wr, uint8_t byte)
+{
+	if (wr->size == wr->alloc) {
+		size_t alloc = wr->alloc * 2 + 4096;
+		uint8_t *data = realloc(wr->data, alloc);
+
+		if (data == NULL) {
+			wr->failed = true;
+			return;
+		}
+		wr->data = data;
+		wr->alloc = alloc;
+	}
+	wr->data[wr->size++] = byte;
+}
+
+static void put_bytes(writer_t *wr, const void *data, size_t size)
+{
+	for (size_t i = 0; i < size; i++)
+		put_byte(wr, ((const uint8_t *) data)[i]);
+}
+
+static void put_bits(writer_t *wr, uint32_t value, int count)
+{
+	wr->bits = wr->bits << count | value;
+	wr->nbits += count;
+	while (wr->nbits >= 8) {
+		uint8_t byte = wr->bits >> (wr->nbits - 8);
+
+		put_byte(wr, byte);
+		if (byte == 0xff)
+			put_byte(wr, 0);
+		wr->nbits -= 8;
+	}
+}
+
+/* Tables recommended by the standard: numbers of codes and values */
+static const uint8_t dc_bits[2][16] = {
+	{ 0, 1, 5, 1, 1, 1, 1, 1, 1 },
+	{ 0, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1 }
+};
+
+static const uint8_t ac_bits[2][16] = {
+	{ 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125 },
+	{ 0, 2, 1, 2, 4, 4, 3, 4, 7, 5, 4, 4, 0, 1, 2, 119 }
+};
+
+static const uint8_t dc_values[12] = {
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+};
+
+static const uint8_t ac_values[2][162] = {
+	{
+		0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31,
+		0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32,
+		0x81, 0x91, 0xa1, 0x08, 0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52,
+		0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a, 0x16,
+		0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a,
+		0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44, 0x45,
+		0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56, 0x57,
+		0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
+		0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x83,
+		0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93, 0x94,
+		0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5,
+		0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6,
+		0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
+		0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8,
+		0xd9, 0xda, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8,
+		0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+		0xf9, 0xfa
+	}, {
+		0x00, 0x01, 0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06,
+		0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22, 0x32, 0x81,
+		0x08, 0x14, 0x42, 0x91, 0xa1, 0xb1, 0xc1, 0x09, 0x23, 0x33,
+		0x52, 0xf0, 0x15, 0x62, 0x72, 0xd1, 0x0a, 0x16, 0x24, 0x34,
+		0xe1, 0x25, 0xf1, 0x17, 0x18, 0x19, 0x1a, 0x26, 0x27, 0x28,
+		0x29, 0x2a, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x43, 0x44,
+		0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56,
+		0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68,
+		0x69, 0x6a, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a,
+		0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92,
+		0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3,
+		0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xb2, 0xb3, 0xb4,
+		0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5,
+		0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6,
+		0xd7, 0xd8, 0xd9, 0xda, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7,
+		0xe8, 0xe9, 0xea, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8,
+		0xf9, 0xfa
+	}
+};
+
+/** Quantization for quality 50 */
+static const uint8_t std_quant[2][64] = {
+	{
+		16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55,
+		14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
+		18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
+		92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112,
+		100, 103, 99
+	}, {
+		17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99,
+		24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
+		99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+		99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99
+	}
+};
+
+static void make_codes(codes_t *codes, const uint8_t *bits,
+    const uint8_t *values)
+{
+	unsigned code = 0;
+
+	memset(codes, 0, sizeof(*codes));
+	for (int len = 1; len <= 16; len++) {
+		for (int i = 0; i < bits[len - 1]; i++, code++) {
+			codes->code[*values] = code;
+			codes->len[*values++] = len;
+		}
+		code <<= 1;
+	}
+}
+
+/** Write Huffman table */
+static void put_table(writer_t *wr, int id, const uint8_t *bits,
+    const uint8_t *values)
+{
+	int count = 0;
+
+	for (int i = 0; i < 16; i++)
+		count += bits[i];
+	put_byte(wr, 0xff);
+	put_byte(wr, 0xc4);
+	put_byte(wr, 0);
+	put_byte(wr, 19 + count);
+	put_byte(wr, id);
+	put_bytes(wr, bits, 16);
+	put_bytes(wr, values, count);
+}
+
+/** Write a coefficient after a number of zeros. */
+static void put_coef(writer_t *wr, const codes_t *codes, int zeros, int value)
+{
+	int abs = value < 0 ? -value : value;
+	int size = 0;
+
+	while (abs >> size != 0)
+		++size;
+	put_bits(wr, codes->code[zeros << 4 | size],
+	    codes->len[zeros << 4 | size]);
+	if (size > 0)
+		put_bits(wr, value < 0 ? value + (1 << size) - 1 : value, size);
+}
+
+/** Cosine transformation of 8 numbers, results are multiplied by 2896. */
+static void forward(const int *in, int step, int *out, int shift)
+{
+	/* cos(i * pi / 16) * 2896 */
+	static const int c[8] = {
+		2896, 2841, 2676, 2408, 2048, 1609, 1108, 565
+	};
+
+	for (int k = 0; k < 8; k++) {
+		int sum = 0;
+
+		for (int i = 0; i < 8; i++) {
+			int a = (2 * i + 1) * k & 31;
+			int sign = 1;
+
+			if (a > 16)
+				a = 32 - a;
+			if (a > 8) {
+				a = 16 - a;
+				sign = -1;
+			}
+			if (a < 8)
+				sum += sign * (k == 0 ? c[4] : c[a]) *
+				    in[i * step];
+		}
+		out[k * step] = (sum + (1 << (shift - 1))) >> shift;
+	}
+}
+
+/** Write one component of 8 x 8 pixels.
+ *
+ * @return New DC coefficient
+ */
+static int put_block(writer_t *wr, const int *samples, const uint8_t *quant,
+    const codes_t *dc, const codes_t *ac, int last_dc)
+{
+	int tmp[64];
+	int coefs[64];
+	int zeros = 0;
+	int value;
+
+	/* Division by 4 * 2896 * 2896, only two bits less */
+	for (int i = 0; i < 8; i++)
+		forward(samples + i, 8, tmp + i, 9);
+	for (int i = 0; i < 8; i++)
+		forward(tmp + i * 8, 1, coefs + i * 8, 14);
+
+	for (int i = 0; i < 64; i++) {
+		int c = coefs[order[i]];
+		int q = quant[i] * 4;
+
+		tmp[i] = c < 0 ? -((-c + q / 2) / q) : (c + q / 2) / q;
+	}
+	value = tmp[0];
+	put_coef(wr, dc, 0, value - last_dc);
+	for (int i = 1; i < 64; i++) {
+		if (tmp[i] == 0) {
+			++zeros;
+			continue;
+		}
+		for (; zeros >= 16; zeros -= 16)
+			put_bits(wr, ac->code[0xf0], ac->len[0xf0]);
+		put_coef(wr, ac, zeros, tmp[i]);
+		zeros = 0;
+	}
+	if (zeros > 0)
+		put_bits(wr, ac->code[0], ac->len[0]);
+	return value;
+}
+
+/** Write a picture in the JPEG format. Transparent pixels become white.
+ *
+ * @param image Picture
+ * @param quality Quality from 1 to 100
+ * @param rdata Place to store pointer to the file
+ * @param rsize Place to store size of the file
+ * @return EOK on success or an error code
+ */
+errno_t jpeg_encode(const gfximage_t *image, unsigned quality, void **rdata,
+    size_t *rsize)
+{
+	static const uint8_t header[] = {
+		0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0,
+		0, 1, 0, 1, 0, 0
+	};
+	static const uint8_t scan[] = {
+		0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0
+	};
+	const uint8_t frame[] = {
+		0xff, 0xc0, 0, 17, 8, image->height >> 8, image->height,
+		image->width >> 8, image->width, 3, 1, 0x11, 0, 2, 0x11, 1, 3,
+		0x11, 1
+	};
+	writer_t wr = { .data = NULL };
+	uint8_t quant[2][64];
+	codes_t dc[2];
+	codes_t ac[2];
+	int last[3] = { 0, 0, 0 };
+	unsigned scale;
+
+	quality = quality < 1 ? 1 : quality > 100 ? 100 : quality;
+	scale = quality < 50 ? 5000 / quality : 200 - 2 * quality;
+
+	put_bytes(&wr, header, sizeof(header));
+	for (int i = 0; i < 2; i++) {
+		put_byte(&wr, 0xff);
+		put_byte(&wr, 0xdb);
+		put_byte(&wr, 0);
+		put_byte(&wr, 67);
+		put_byte(&wr, i);
+		for (int j = 0; j < 64; j++) {
+			unsigned q = (std_quant[i][order[j]] * scale + 50) /
+			    100;
+
+			quant[i][j] = q < 1 ? 1 : q > 255 ? 255 : q;
+		}
+		put_bytes(&wr, quant[i], 64);
+	}
+	put_bytes(&wr, frame, sizeof(frame));
+	for (int i = 0; i < 2; i++) {
+		put_table(&wr, i, dc_bits[i], dc_values);
+		put_table(&wr, 0x10 | i, ac_bits[i], ac_values[i]);
+		make_codes(&dc[i], dc_bits[i], dc_values);
+		make_codes(&ac[i], ac_bits[i], ac_values[i]);
+	}
+	put_bytes(&wr, scan, sizeof(scan));
+
+	for (int y = 0; y < image->height; y += 8) {
+		for (int x = 0; x < image->width; x += 8) {
+			int block[3][64];
+
+			for (int i = 0; i < 64; i++) {
+				int px = x + i % 8;
+				int py = y + i / 8;
+				uint32_t c;
+				int white, r, g, b;
+
+				px = px < image->width ? px : image->width - 1;
+				py = py < image->height ? py :
+				    image->height - 1;
+				c = image->pixels[(size_t) py * image->width +
+				    px];
+				white = 255 - (c >> 24);
+				r = (c >> 16 & 255) + white;
+				g = (c >> 8 & 255) + white;
+				b = (c & 255) + white;
+				block[0][i] = ((19595 * r + 38470 * g +
+				    7471 * b + 32768) >> 16) - 128;
+				block[1][i] = (-11056 * r - 21712 * g +
+				    32768 * b + 32768) >> 16;
+				block[2][i] = (32768 * r - 27440 * g -
+				    5328 * b + 32768) >> 16;
+			}
+			for (int i = 0; i < 3; i++) {
+				int t = i > 0 ? 1 : 0;
+
+				last[i] = put_block(&wr, block[i], quant[t],
+				    &dc[t], &ac[t], last[i]);
+			}
+		}
+	}
+	if (wr.nbits > 0)
+		put_bits(&wr, 127, 7);
+	put_byte(&wr, 0xff);
+	put_byte(&wr, 0xd9);
+	if (wr.failed) {
+		free(wr.data);
+		return ENOMEM;
+	}
+	*rdata = wr.data;
+	*rsize = wr.size;
+	return EOK;
 }
 
 /** @}

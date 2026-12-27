@@ -26,8 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-
-/** @addtogroup libtoaru
+/** @addtogroup libgfximage
  * @{
  */
 /**
@@ -38,245 +37,13 @@
  * is transparent or black.
  */
 
+#include <errno.h>
+#include <flate.h>
+#include <mem.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-#include <toaru/graphics.h>
-
-/** Limits of a picture */
-#define MAX_PIXELS	(40u * 1000 * 1000)
-#define MAX_FILE	(64l * 1024 * 1024)
-
-/** Compressed data in the format DEFLATE */
-typedef struct {
-	const uint8_t *in;
-	size_t in_size;
-	size_t in_pos;
-	uint8_t *out;
-	size_t out_size;
-	size_t out_pos;
-	uint32_t bits;
-	int nbits;
-	/** Invalid data or the end of them */
-	bool stop;
-} inflate_t;
-
-/** Codes sorted by their length */
-typedef struct {
-	uint16_t counts[16];
-	uint16_t symbols[288];
-} codes_t;
-
-static uint32_t get_bits(inflate_t *z, int count)
-{
-	uint32_t value;
-
-	while (z->nbits < count) {
-		if (z->in_pos >= z->in_size) {
-			z->stop = true;
-			return 0;
-		}
-		z->bits |= (uint32_t) z->in[z->in_pos++] << z->nbits;
-		z->nbits += 8;
-	}
-	value = z->bits & ((1u << count) - 1);
-	z->bits >>= count;
-	z->nbits -= count;
-	return value;
-}
-
-/** Prepare codes from their lengths.
- *
- * @return @c false if there are too many of them
- */
-static bool codes_init(codes_t *codes, const uint8_t *lengths, int count)
-{
-	uint16_t next[16];
-	int left = 1;
-
-	memset(codes->counts, 0, sizeof(codes->counts));
-	for (int i = 0; i < count; i++)
-		codes->counts[lengths[i]]++;
-	codes->counts[0] = 0;
-	next[1] = 0;
-	for (int i = 1; i < 16; i++) {
-		left = 2 * left - codes->counts[i];
-		if (left < 0)
-			return false;
-		if (i < 15)
-			next[i + 1] = next[i] + codes->counts[i];
-	}
-	for (int i = 0; i < count; i++) {
-		if (lengths[i] != 0)
-			codes->symbols[next[lengths[i]]++] = i;
-	}
-	return true;
-}
-
-static int get_symbol(inflate_t *z, const codes_t *codes)
-{
-	int code = 0;
-	int first = 0;
-	int index = 0;
-
-	for (int len = 1; len < 16; len++) {
-		int count = codes->counts[len];
-
-		code |= get_bits(z, 1);
-		if (z->stop)
-			return -1;
-		if (code - first < count)
-			return codes->symbols[index + code - first];
-		index += count;
-		first = (first + count) << 1;
-		code <<= 1;
-	}
-	z->stop = true;
-	return -1;
-}
-
-/** Decompress a block which uses given codes. */
-static void inflate_codes(inflate_t *z, const codes_t *lit, const codes_t *dist)
-{
-	static const uint16_t len_base[] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15,
-		17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163,
-		195, 227, 258 };
-	static const uint8_t len_bits[] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1,
-		2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 };
-	static const uint16_t dist_base[] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25,
-		33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049,
-		3073, 4097, 6145, 8193, 12289, 16385, 24577 };
-
-	while (!z->stop) {
-		int symbol = get_symbol(z, lit);
-
-		if (symbol < 0 || symbol == 256)
-			return;
-		if (symbol < 256) {
-			if (z->out_pos >= z->out_size) {
-				z->stop = true;
-				return;
-			}
-			z->out[z->out_pos++] = symbol;
-			continue;
-		}
-
-		symbol -= 257;
-		if (symbol >= 29)
-			break;
-		size_t len = len_base[symbol] + get_bits(z, len_bits[symbol]);
-		symbol = get_symbol(z, dist);
-		if (symbol < 0 || symbol >= 30)
-			break;
-		size_t back = dist_base[symbol] + get_bits(z, symbol < 4 ? 0 :
-		    symbol / 2 - 1);
-		if (z->stop || back > z->out_pos)
-			break;
-		if (len > z->out_size - z->out_pos)
-			len = z->out_size - z->out_pos;
-		/* Both parts may overlap */
-		for (; len > 0; len--, z->out_pos++)
-			z->out[z->out_pos] = z->out[z->out_pos - back];
-	}
-	z->stop = true;
-}
-
-/** Read codes from the start of a block. */
-static bool read_codes(inflate_t *z, codes_t *lit, codes_t *dist)
-{
-	static const uint8_t order[] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4,
-		12, 3, 13, 2, 14, 1, 15 };
-	uint8_t lengths[320] = { 0 };
-	int nlit = get_bits(z, 5) + 257;
-	int ndist = get_bits(z, 5) + 1;
-	int ncode = get_bits(z, 4) + 4;
-	int i;
-
-	if (nlit > 286 || ndist > 30)
-		return false;
-	for (i = 0; i < ncode; i++)
-		lengths[order[i]] = get_bits(z, 3);
-	if (z->stop || !codes_init(lit, lengths, 19))
-		return false;
-
-	memset(lengths, 0, 19);
-	for (i = 0; i < nlit + ndist;) {
-		int symbol = get_symbol(z, lit);
-		uint8_t value = 0;
-		int repeat = 1;
-
-		if (symbol < 0)
-			return false;
-		if (symbol < 16) {
-			value = symbol;
-		} else if (symbol == 16) {
-			if (i == 0)
-				return false;
-			value = lengths[i - 1];
-			repeat = 3 + get_bits(z, 2);
-		} else if (symbol == 17) {
-			repeat = 3 + get_bits(z, 3);
-		} else {
-			repeat = 11 + get_bits(z, 7);
-		}
-		if (z->stop || i + repeat > nlit + ndist)
-			return false;
-		while (repeat-- > 0)
-			lengths[i++] = value;
-	}
-	return codes_init(lit, lengths, nlit) &&
-	    codes_init(dist, lengths + nlit, ndist);
-}
-
-/** Decompress everything that is possible. */
-static void inflate(inflate_t *z)
-{
-	codes_t lit;
-	codes_t dist;
-	bool last = false;
-
-	while (!last && !z->stop) {
-		uint8_t lengths[288];
-		size_t len;
-
-		last = get_bits(z, 1);
-		switch (get_bits(z, 2)) {
-		case 0:
-			z->bits = 0;
-			z->nbits = 0;
-			if (z->in_size - z->in_pos < 4)
-				return;
-			len = z->in[z->in_pos] | z->in[z->in_pos + 1] << 8;
-			z->in_pos += 4;
-			if (len > z->in_size - z->in_pos)
-				len = z->in_size - z->in_pos;
-			if (len > z->out_size - z->out_pos)
-				len = z->out_size - z->out_pos;
-			memcpy(z->out + z->out_pos, z->in + z->in_pos, len);
-			z->in_pos += len;
-			z->out_pos += len;
-			break;
-		case 1:
-			for (int i = 0; i < 288; i++)
-				lengths[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ?
-				    7 : 8;
-			(void) codes_init(&lit, lengths, 288);
-			memset(lengths, 5, 30);
-			(void) codes_init(&dist, lengths, 30);
-			inflate_codes(z, &lit, &dist);
-			break;
-		case 2:
-			if (!read_codes(z, &lit, &dist))
-				return;
-			inflate_codes(z, &lit, &dist);
-			break;
-		default:
-			return;
-		}
-	}
-}
+#include "../private/formats.h"
 
 /** Picture being read */
 typedef struct {
@@ -290,6 +57,10 @@ typedef struct {
 	uint32_t palette[256];
 	/** Color which is transparent or -1 */
 	int key[3];
+	/** Pixels per meter or zero */
+	uint32_t ppm_x;
+	uint32_t ppm_y;
+	bool alpha;
 } png_t;
 
 static uint32_t get_32(const uint8_t *p)
@@ -351,7 +122,7 @@ static int get_sample(const png_t *png, const uint8_t *row, size_t i)
 static uint32_t get_pixel(const png_t *png, const uint8_t *row, size_t x)
 {
 	const int max = (1 << png->depth) - 1;
-	int v[4];
+	int v[4] = { 0 };
 	int a = 255;
 
 	for (int i = 0; i < png->channels; i++)
@@ -369,7 +140,7 @@ static uint32_t get_pixel(const png_t *png, const uint8_t *row, size_t x)
 	int g = gray ? r : v[1] * 255 / max;
 	int b = gray ? r : v[2] * 255 / max;
 
-	return premultiply(rgba(r, g, b, a));
+	return make_pixel(r, g, b, a);
 }
 
 /** Bytes in a row without the byte with a filter. */
@@ -444,7 +215,7 @@ static bool read_header(png_t *png, const uint8_t *p, uint32_t len)
 	png->color = p[9];
 	png->interlace = p[12] == 1;
 	if (png->width == 0 || png->height == 0 || png->width > 65535 ||
-	    png->height > 65535 || png->width * png->height > MAX_PIXELS ||
+	    png->height > 65535 || png->width * png->height > GFXIMAGE_MAX_PIXELS ||
 	    p[10] != 0 || p[11] != 0 || p[12] > 1 || png->color > 6 ||
 	    channels[png->color] == 0)
 		return false;
@@ -471,8 +242,8 @@ static void read_transparency(png_t *png, const uint8_t *p, uint32_t len)
 		for (uint32_t i = 0; i < len && i < 256; i++) {
 			uint32_t c = png->palette[i];
 
-			png->palette[i] = premultiply(rgba(_RED(c), _GRE(c),
-			    _BLU(c), p[i]));
+			png->palette[i] = make_pixel(c >> 16 & 255,
+			    c >> 8 & 255, c & 255, p[i]);
 		}
 	} else if ((png->color == 0 && len >= 2) ||
 	    (png->color == 2 && len >= 6)) {
@@ -483,24 +254,33 @@ static void read_transparency(png_t *png, const uint8_t *p, uint32_t len)
 
 /** Read a picture.
  *
- * Compressed data are in more parts, they are joined in the place of the file.
- *
  * @param png Place to store information about the picture
- * @param data The whole file, it is changed
+ * @param data The whole file
  * @param size Size of the file
- * @return New pixels or @c NULL
+ * @param rpixels Place to store pointer to new pixels
+ * @return EOK on success or an error code
  */
-static uint32_t *read_png(png_t *png, uint8_t *data, size_t size)
+static errno_t read_png(png_t *png, const uint8_t *data, size_t size,
+    uint32_t **rpixels)
 {
-	inflate_t z = { .in = data };
+	/* Compressed data are in more parts, they have to be joined */
+	uint8_t *packed;
+	size_t npacked = 0;
 	uint32_t *pixels;
+	void *raw;
+	size_t nraw;
 	size_t pos = 8;
 	bool header = false;
+	errno_t rc;
+
+	packed = malloc(size);
+	if (packed == NULL)
+		return ENOMEM;
 
 	while (size - pos >= 8) {
 		uint32_t len = get_32(data + pos);
 		uint32_t type = get_32(data + pos + 4);
-		uint8_t *p = data + pos + 8;
+		const uint8_t *p = data + pos + 8;
 		bool last = false;
 
 		pos += 8;
@@ -512,18 +292,22 @@ static uint32_t *read_png(png_t *png, uint8_t *data, size_t size)
 
 		if (!header) {
 			if (type != 0x49484452 || !read_header(png, p, len))
-				return NULL;
+				break;
 			header = true;
 		} else if (type == 0x504c5445) {	/* PLTE */
 			for (uint32_t i = 0; i < 256 && 3 * i + 2 < len; i++) {
-				png->palette[i] = rgb(p[3 * i], p[3 * i + 1],
-				    p[3 * i + 2]);
+				png->palette[i] = make_pixel(p[3 * i],
+				    p[3 * i + 1], p[3 * i + 2], 255);
 			}
 		} else if (type == 0x74524e53) {	/* tRNS */
 			read_transparency(png, p, len);
+			png->alpha = true;
+		} else if (type == 0x70485973 && len >= 9 && p[8] == 1) {
+			png->ppm_x = get_32(p);		/* pHYs */
+			png->ppm_y = get_32(p + 4);
 		} else if (type == 0x49444154) {	/* IDAT */
-			memmove(data + z.in_size, p, len);
-			z.in_size += len;
+			memcpy(packed + npacked, p, len);
+			npacked += len;
 		} else if (type == 0x49454e44) {	/* IEND */
 			break;
 		}
@@ -532,72 +316,158 @@ static uint32_t *read_png(png_t *png, uint8_t *data, size_t size)
 			break;
 		pos += 4;
 	}
+	if (!header) {
+		free(packed);
+		return EINVAL;
+	}
 
-	/* Two bytes of the header of zlib */
-	if (z.in_size < 3 || (data[0] & 15) != 8 || (data[1] & 32) != 0)
-		return NULL;
-	z.in_pos = 2;
-	z.out_size = read_parts(png, NULL, 0, NULL);
-	z.out = malloc(z.out_size);
+	/* What was not decoded stays transparent */
+	rc = flate_decode(packed, npacked, true, read_parts(png, NULL, 0,
+	    NULL) + 1024, &raw, &nraw);
+	free(packed);
+	if (rc != EOK && raw == NULL)
+		return rc == ENOMEM ? ENOMEM : EINVAL;
 	pixels = calloc((size_t) png->width * png->height, sizeof(uint32_t));
-	if (z.out == NULL || pixels == NULL) {
-		free(z.out);
-		free(pixels);
-		return NULL;
+	if (pixels == NULL) {
+		free(raw);
+		return ENOMEM;
 	}
-	inflate(&z);
-	(void) read_parts(png, z.out, z.out_pos, pixels);
-	free(z.out);
-	return pixels;
+	(void) read_parts(png, raw, nraw, pixels);
+	free(raw);
+	*rpixels = pixels;
+	return EOK;
 }
 
-int check_sprite_png(FILE *f)
+/** Read a picture in the PNG format. */
+errno_t png_decode(const uint8_t *data, size_t size, unsigned frame,
+    gfximage_t *image, gfximage_info_t *info)
 {
-	static const uint8_t signature[8] = { 137, 'P', 'N', 'G', 13, 10, 26,
-		10 };
-
-	for (int i = 0; i < 8; i++) {
-		if (fgetc(f) != signature[i])
-			return 0;
-	}
-	return 1;
-}
-
-/** Load a picture.
- *
- * @param sprite Place to store the picture
- * @param f File
- * @return Zero on success
- */
-int load_sprite_png(sprite_t *sprite, FILE *f)
-{
-	uint32_t *pixels = NULL;
-	uint8_t *data;
+	uint32_t *pixels;
 	png_t *png;
-	long size;
+	errno_t rc;
 
-	if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 8 ||
-	    size > MAX_FILE || fseek(f, 0, SEEK_SET) != 0)
-		return 1;
-	data = malloc(size);
+	(void) frame;
 	png = calloc(1, sizeof(png_t));
-	if (data != NULL && png != NULL &&
-	    fread(data, 1, size, f) == (size_t) size) {
-		for (int i = 0; i < 256; i++)
-			png->palette[i] = 0xff000000;
-		png->key[0] = -1;
-		pixels = read_png(png, data, size);
-	}
-	if (pixels != NULL) {
-		memset(sprite, 0, sizeof(*sprite));
-		sprite->width = png->width;
-		sprite->height = png->height;
-		sprite->bitmap = pixels;
-		sprite->alpha = ALPHA_EMBEDDED;
+	if (png == NULL)
+		return ENOMEM;
+	for (int i = 0; i < 256; i++)
+		png->palette[i] = 0xff000000;
+	png->key[0] = -1;
+	rc = read_png(png, data, size, &pixels);
+	if (rc == EOK) {
+		image->width = png->width;
+		image->height = png->height;
+		image->pixels = pixels;
+		info->depth = png->depth * png->channels;
+		info->alpha = png->alpha || png->color >= 4;
+		/* 1 inch is 0.0254 m */
+		info->dpi_x = ((uint64_t) png->ppm_x * 254 + 5000) / 10000;
+		info->dpi_y = ((uint64_t) png->ppm_y * 254 + 5000) / 10000;
 	}
 	free(png);
-	free(data);
-	return pixels != NULL ? 0 : 1;
+	return rc;
+}
+
+static void put_32(uint8_t *p, uint32_t v)
+{
+	p[0] = v >> 24;
+	p[1] = v >> 16;
+	p[2] = v >> 8;
+	p[3] = v;
+}
+
+/** Add a part of the file, its data are already in place. */
+static size_t finish_chunk(uint8_t *p, const char *type, uint32_t len)
+{
+	uint32_t crc = 0xffffffff;
+
+	put_32(p, len);
+	memcpy(p + 4, type, 4);
+	for (uint32_t i = 0; i < len + 4; i++) {
+		crc ^= p[4 + i];
+		for (int j = 0; j < 8; j++)
+			crc = crc >> 1 ^ ((crc & 1) != 0 ? 0xedb88320 : 0);
+	}
+	put_32(p + 8 + len, ~crc);
+	return len + 12;
+}
+
+/** Write a picture in the PNG format.
+ *
+ * Every row is stored as differences from the row above.
+ */
+errno_t png_encode(const gfximage_t *image, void **rdata, size_t *rsize)
+{
+	static const uint8_t signature[8] = {
+		137, 'P', 'N', 'G', 13, 10, 26, 10
+	};
+	const size_t count = (size_t) image->width * image->height;
+	unsigned channels = 3;
+	uint8_t *raw, *file, *p;
+	void *packed;
+	size_t npacked;
+	size_t row;
+	errno_t rc;
+
+	for (size_t i = 0; i < count && channels == 3; i++) {
+		if (image->pixels[i] >> 24 != 255)
+			channels = 4;
+	}
+	row = (size_t) image->width * channels + 1;
+	raw = malloc(row * image->height);
+	if (raw == NULL)
+		return ENOMEM;
+	for (int y = 0; y < image->height; y++) {
+		const uint32_t *src = image->pixels + (size_t) y * image->width;
+
+		p = raw + y * row;
+		*p++ = y > 0 ? 2 : 0;
+		for (int x = 0; x < image->width; x++) {
+			uint32_t c = src[x];
+			uint32_t a = c >> 24;
+
+			for (int shift = 16; shift >= 0; shift -= 8) {
+				uint32_t v = c >> shift & 255;
+
+				if (a != 0 && a != 255)
+					v = (v * 255 + a / 2) / a;
+				*p++ = v > 255 ? 255 : v;
+			}
+			if (channels == 4)
+				*p++ = a;
+		}
+	}
+	for (int y = image->height - 1; y > 0; y--) {
+		for (size_t i = 1; i < row; i++)
+			raw[y * row + i] -= raw[(y - 1) * row + i];
+	}
+	rc = flate_encode(raw, row * image->height, true, &packed, &npacked);
+	free(raw);
+	if (rc != EOK)
+		return rc;
+
+	file = malloc(npacked + 8 + 25 + 12 + 12);
+	if (file == NULL) {
+		free(packed);
+		return ENOMEM;
+	}
+	memcpy(file, signature, 8);
+	p = file + 8;
+	put_32(p + 8, image->width);
+	put_32(p + 12, image->height);
+	p[16] = 8;
+	p[17] = channels == 4 ? 6 : 2;
+	p[18] = 0;
+	p[19] = 0;
+	p[20] = 0;
+	p += finish_chunk(p, "IHDR", 13);
+	memcpy(p + 8, packed, npacked);
+	free(packed);
+	p += finish_chunk(p, "IDAT", npacked);
+	p += finish_chunk(p, "IEND", 0);
+	*rdata = file;
+	*rsize = p - file;
+	return EOK;
 }
 
 /** @}

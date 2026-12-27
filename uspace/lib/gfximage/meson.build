@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2020 Jiri Svoboda
+# Copyright (c) 2026 Manuele Conti
 # All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
@@ -28,6 +28,13 @@
 
 deps = [ 'gfx', 'pixconv' , 'compress' ]
 src = files(
+	'src/bmp.c',
+	'src/ccitt.c',
+	'src/gif.c',
+	'src/image.c',
+	'src/jpeg.c',
+	'src/png.c',
 	'src/tga.c',
 	'src/tga_gz.c',
+	'src/tiff.c',
 )

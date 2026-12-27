@@ -428,11 +428,8 @@ struct SpriteHandler {
 static struct SpriteHandler *handlers = NULL;
 
 #ifdef TOARU_HELENOS
-/* Image loaders are linked in statically instead of using dlopen(). */
-int load_sprite_png(sprite_t *, FILE*);
-int check_sprite_png(FILE*);
-int load_sprite_jpeg(sprite_t *, FILE*);
-int check_sprite_jpeg(FILE*);
+/* Pictures are read by libgfximage. */
+int toaru_load_picture(sprite_t *, const char *);
 #else
 static char * libs[] = {"jpeg", "png", NULL};
 #endif
@@ -458,10 +455,7 @@ static void _load_format_libraries() {
 	add_lib("tga", load_sprite_tga, check_sprite_tga);
 	add_lib("bmp", load_sprite_bmp, check_sprite_bmp);
 
-#ifdef TOARU_HELENOS
-	add_lib("jpeg", load_sprite_jpeg, check_sprite_jpeg);
-	add_lib("png", load_sprite_png, check_sprite_png);
-#else
+#ifndef TOARU_HELENOS
 	for (char ** l = libs; *l; ++l) {
 		char * lib_name, *load_name, *check_name;
 		asprintf(&lib_name, "libtoaru_%s.so", *l);
@@ -481,6 +475,9 @@ static void _load_format_libraries() {
 }
 
 int load_sprite(sprite_t * sprite, const char * filename) {
+#ifdef TOARU_HELENOS
+	return toaru_load_picture(sprite, filename);
+#endif
 	static int librariesLoaded = 0;
 	if (!librariesLoaded) {
 		_load_format_libraries();
@@ -489,14 +486,6 @@ int load_sprite(sprite_t * sprite, const char * filename) {
 
 	FILE * f = fopen(filename, "r");
 	if (!f) return 1;
-
-#ifdef TOARU_HELENOS
-	/*
-	 * A task started without standard streams gets descriptors 0 to 2
-	 * for regular files and libc does not buffer those by default.
-	 */
-	setvbuf(f, NULL, _IOFBF, BUFSIZ);
-#endif
 
 	struct SpriteHandler * handler = handlers;
 

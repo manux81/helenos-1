@@ -28,5 +28,6 @@
 
 src = files(
 	'inflate.c',
+	'flate.c',
 	'gzip.c',
 )
