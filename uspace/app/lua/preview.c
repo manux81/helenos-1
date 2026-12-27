@@ -48,7 +48,9 @@
 
 enum {
 	max_paths = 64,
-	max_size = 4096
+	max_size = 4096,
+	/** Characters around the found text */
+	around = 40
 };
 
 typedef struct {
@@ -317,9 +319,6 @@ static int document_text(lua_State *L)
 /** find(text): table of { page, count, text around the first one } */
 static int document_find(lua_State *L)
 {
-	enum {
-		around = 40
-	};
 	preview_doc_t *doc = get_doc(L);
 	const char *find = luaL_checkstring(L, 2);
 	lua_Integer n = 0;

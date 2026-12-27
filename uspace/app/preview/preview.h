@@ -241,6 +241,8 @@ typedef struct document {
 	bool find_shown;
 	/** Direction in which the next occurrence should be found or zero */
 	int find_dir;
+	/** Searched pages */
+	unsigned find_count;
 
 	/* Worker */
 	fibril_semaphore_t work;

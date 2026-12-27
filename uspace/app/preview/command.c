@@ -852,13 +852,13 @@ static void zoom_step(app_t *app, document_t *document, int dir)
 	int i;
 
 	if (dir > 0) {
-		for (i = 0; i < count - 1 && zooms[i] <= document->zoom + 0.5;
-		    i++)
-			;
+		i = 0;
+		while (i < count - 1 && zooms[i] <= document->zoom + 0.5)
+			i++;
 	} else {
-		for (i = count - 1; i > 0 && zooms[i] >= document->zoom - 0.5;
-		    i--)
-			;
+		i = count - 1;
+		while (i > 0 && zooms[i] >= document->zoom - 0.5)
+			i--;
 	}
 	view_zoom(app, zoom_fixed, zooms[i]);
 }

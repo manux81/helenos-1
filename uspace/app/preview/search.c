@@ -41,6 +41,11 @@
 #include <str.h>
 #include "preview.h"
 
+enum {
+	/** The number of occurrences is shown after this number of pages */
+	find_step = 25
+};
+
 void search_clear(document_t *document)
 {
 	free(document->find);
@@ -205,10 +210,10 @@ void search_found(document_t *document, size_t source, const pdf_text_t *text)
 	}
 	document->found[source] = count;
 	search_step(document);
-	if (document == document->app->current) {
+	/* Painting would take longer than searching */
+	if (document == document->app->current && (++document->find_count %
+	    find_step == 0 || search_job(document) == SIZE_MAX))
 		tools_paint(document->app);
-		status_paint(document->app);
-	}
 }
 
 /** Get text that describes the result. */

@@ -407,7 +407,7 @@ errno_t preview_doc_items(preview_doc_t *doc, preview_items_t kind,
 	const sysarg_t args[4] = { kind, page };
 	preview_item_t *items;
 	void *result;
-	size_t size, count = 0;
+	size_t size, count = 0, pos = 0;
 	errno_t rc;
 
 	rc = request(doc, PREVIEW_DOC_ITEMS, args, NULL, 0, &result, &size);
@@ -419,7 +419,7 @@ errno_t preview_doc_items(preview_doc_t *doc, preview_items_t kind,
 		free(result);
 		return ENOMEM;
 	}
-	for (size_t pos = 0; size - pos >= sizeof(preview_item_data_t);) {
+	while (size - pos >= sizeof(preview_item_data_t)) {
 		const char *str = (const char *) result + pos +
 		    sizeof(preview_item_data_t);
 		preview_item_data_t data;

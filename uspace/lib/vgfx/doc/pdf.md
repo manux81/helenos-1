@@ -29,9 +29,10 @@ outlines, widths come from the font in both cases. Fonts are opened by
 - Fonts are embedded with the used glyphs only, unless their license forbids
   it. Text can be searched and copied.
 - An image that is used more than once is stored once.
-- Operators other than drawing over and gradients with different opacity of
-  their colors return `ENOTSUP`, such a document cannot be finished.
-- Nothing is compressed.
+- Blend modes are supported. Other operators than drawing over and gradients
+  with different opacity of their colors return `ENOTSUP`, such a document
+  cannot be finished.
+- Pages and images are compressed.
 
 ## Limitations
 
