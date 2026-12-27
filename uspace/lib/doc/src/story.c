@@ -49,6 +49,17 @@ enum {
 	series_max = 64
 };
 
+/** Copy a text with its line feeds and tabs, str_dup() replaces them. */
+static char *copy_text(const char *text)
+{
+	size_t size = str_size(text) + 1;
+	char *copy = malloc(size);
+
+	if (copy != NULL)
+		memcpy(copy, text, size);
+	return copy;
+}
+
 /** Create empty story.
  *
  * @param title Title of the document or @c NULL
@@ -258,7 +269,7 @@ errno_t doc_story_add_text(doc_story_t *story, const doc_style_t *style,
 		*span = spans[i];
 		if (span->color == 0)
 			span->color = style->color;
-		span->text = str_dup(spans[i].text);
+		span->text = copy_text(spans[i].text);
 		if (span->text == NULL)
 			return finish(story, el, ENOMEM);
 		++el->nspans;
@@ -332,7 +343,7 @@ static errno_t copy_strings(const char *const *src, size_t count,
 	if (dst == NULL)
 		return ENOMEM;
 	for (size_t i = 0; i < count; i++) {
-		dst[i] = str_dup(src[i] != NULL ? src[i] : "");
+		dst[i] = copy_text(src[i] != NULL ? src[i] : "");
 		if (dst[i] == NULL)
 			return ENOMEM;
 	}
@@ -488,7 +499,7 @@ errno_t doc_story_add_image(doc_story_t *story, const vgfx_image_t *image,
 		    sizeof(uint32_t));
 	}
 	if (caption != NULL) {
-		el->caption = str_dup(caption);
+		el->caption = copy_text(caption);
 		if (el->caption == NULL)
 			return finish(story, el, ENOMEM);
 	}

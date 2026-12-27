@@ -86,6 +86,29 @@ PCUT_TEST(breaks)
 	doc_story_destroy(story);
 }
 
+/** Line feeds of a text are kept */
+PCUT_TEST(lines)
+{
+	char text[201];
+	doc_story_t *story;
+	doc_setup_t setup;
+	doc_t *doc;
+
+	for (int i = 0; i < 200; i += 2) {
+		text[i] = 'a';
+		text[i + 1] = '\n';
+	}
+	text[200] = '\0';
+	PCUT_ASSERT_ERRNO_VAL(EOK, doc_story_create("Text", &story));
+	PCUT_ASSERT_ERRNO_VAL(EOK, doc_story_add_exact(story, text,
+	    VGFX_FIX(9)));
+	doc_setup_init(&setup);
+	PCUT_ASSERT_ERRNO_VAL(EOK, doc_story_layout(story, &setup, &doc));
+	PCUT_ASSERT_INT_EQUALS(2, doc_page_count(doc));
+	doc_destroy(doc);
+	doc_story_destroy(story);
+}
+
 /** Sheets have size of the paper in both orientations */
 PCUT_TEST(sheets)
 {
