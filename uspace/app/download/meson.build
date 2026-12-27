@@ -26,6 +26,6 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'http', 'uri' ]
+deps = [ 'https' ]
 c_args += ('-DRELEASE=' + HELENOS_RELEASE)
 src = files('main.c')
