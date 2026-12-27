@@ -169,6 +169,11 @@ errno_t vgfx_restore(vgfx_context_t *ctx)
 	return EOK;
 }
 
+const vgfx_state_t *vgfx_context_get_state(vgfx_context_t *ctx)
+{
+	return &ctx->state;
+}
+
 /** Move the origin of user space. */
 void vgfx_translate(vgfx_context_t *ctx, vgfx_fix_t x, vgfx_fix_t y)
 {

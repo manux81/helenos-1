@@ -84,6 +84,7 @@ apps = [
 	'pcapcat',
 	'pcapctl',
 	'pci',
+	'pdfdemo',
 	'ping',
 	'pkg',
 	'redir',

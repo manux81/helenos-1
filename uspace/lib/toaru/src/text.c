@@ -38,6 +38,9 @@ typedef long toaru_off_t;
 #endif
 
 #include "toaru/text.h"
+#ifdef TOARU_HELENOS
+#include <toaru/pdf.h>
+#endif
 
 #undef min
 #define min(a,b) ((a) < (b) ? (a) : (b))
@@ -947,7 +950,7 @@ static int tt_font_load(struct TT_Font * font) {
 				break;
 			case 0x4f532f32: /* OS/2 */
 				font->os_2_ptr.offset = offset;
-				font->name_ptr.length = length;
+				font->os_2_ptr.length = length;
 				break;
 		}
 	}
@@ -1018,6 +1021,7 @@ struct TT_Font * tt_font_from_file(const char * fileName) {
 	if (!f) return NULL;
 
 	struct TT_Font * font = calloc(1, sizeof(struct TT_Font));
+	if (!font) { fclose(f); return NULL; }
 	font->filePtr = f;
 	font->privFlags = 1;
 
@@ -1029,6 +1033,131 @@ _fail_close:
 	fclose(f);
 	return NULL;
 }
+
+#ifdef TOARU_HELENOS
+/* Use the existing cmap and hmtx reader for PDF glyph selection and advances.
+ * Do not change font->scale or the native screen font rendering path. */
+struct tt_pdf_font {
+	struct TT_Font *tt;
+	vgfx_pdf_t *pdf;
+	vgfx_pdf_font_t *resource;
+};
+
+static int tt_pdf_metric(struct TT_Font *font, int value)
+{
+	int em = (int)font->emSize;
+	return (value * 1000 + (value < 0 ? -em / 2 : em / 2)) / em;
+}
+
+errno_t tt_pdf_font_open(vgfx_pdf_t *pdf, const char *path, const char *name,
+    tt_pdf_font_t **result)
+{
+	if (!pdf || !path || !name || !result)
+		return EINVAL;
+	struct TT_Font *font = tt_font_from_file(path);
+	if (!font)
+		return EIO;
+	errno_t rc = ENOTSUP;
+	if (font->emSize < 16 || !font->hhea_ptr.offset || !font->hmtx_ptr.offset ||
+	    font->head_ptr.length < 54 || font->hhea_ptr.length < 36 ||
+	    !font->os_2_ptr.offset || font->os_2_ptr.length < 10)
+		goto fail;
+	/* fsType: restricted embedding and bitmap-only embedding are unsupported.
+	 * Full-font embedding also satisfies the no-subsetting restriction. */
+	tt_seek(font, font->os_2_ptr.offset + 8);
+	if (tt_read_16(font) & 0x0202)
+		goto fail;
+	vgfx_pdf_font_info_t info = { .name = name };
+	tt_seek(font, font->head_ptr.offset + 36);
+	for (size_t i = 0; i < 4; ++i)
+		info.bbox[i] = tt_pdf_metric(font, (int16_t)tt_read_16(font));
+	tt_seek(font, font->hhea_ptr.offset + 4);
+	info.ascent = tt_pdf_metric(font, (int16_t)tt_read_16(font));
+	info.descent = tt_pdf_metric(font, (int16_t)tt_read_16(font));
+	tt_pdf_font_t *wrapper = calloc(1, sizeof(*wrapper));
+	if (!wrapper) {
+		rc = ENOMEM;
+		goto fail;
+	}
+	rc = vgfx_pdf_embed_font(pdf, font->filePtr, &info, &wrapper->resource);
+	if (rc != EOK) {
+		free(wrapper);
+		goto fail;
+	}
+	wrapper->tt = font;
+	wrapper->pdf = pdf;
+	*result = wrapper;
+	return EOK;
+fail:
+	fclose(font->filePtr);
+	free(font);
+	return rc;
+}
+
+void tt_pdf_font_close(tt_pdf_font_t *font)
+{
+	if (font) {
+		fclose(font->tt->filePtr);
+		free(font->tt);
+		free(font);
+	}
+}
+
+errno_t tt_pdf_text(tt_pdf_font_t *font, vgfx_fix_t x, vgfx_fix_t y,
+    vgfx_fix_t size, const char *text)
+{
+	if (!font || !text || size <= 0)
+		return EINVAL;
+	size_t len = strlen(text);
+	if (len > SIZE_MAX / sizeof(vgfx_pdf_glyph_t))
+		return ELIMIT;
+	vgfx_pdf_glyph_t *run = len ? malloc(len * sizeof(*run)) : NULL;
+	if (len && !run)
+		return ENOMEM;
+	uint32_t state = 0, cp = 0, minimum = 0;
+	size_t count = 0;
+	errno_t rc = EOK;
+	for (size_t i = 0; i < len; ++i) {
+		unsigned char byte = text[i];
+		if (state == UTF8_ACCEPT) {
+			minimum = byte < 0x80 ? 0 : byte < 0xe0 ? 0x80 :
+			    byte < 0xf0 ? 0x800 : 0x10000;
+		} else if ((byte & 0xc0) != 0x80) {
+			rc = EINVAL;
+			break;
+		}
+		uint32_t status = decode(&state, &cp, byte);
+		if (status == UTF8_REJECT) {
+			rc = EINVAL;
+			break;
+		}
+		if (status != UTF8_ACCEPT)
+			continue;
+		if (cp < minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ||
+		    cp < 32 || cp == 127) {
+			rc = EINVAL;
+			break;
+		}
+		int gid = tt_glyph_for_codepoint(font->tt, cp);
+		if (gid <= 0 || gid > UINT16_MAX) {
+			rc = ENOTSUP;
+			break;
+		}
+		int width = tt_pdf_metric(font->tt, tt_xadvance_for_glyph(font->tt, gid));
+		if (width < 0 || width > UINT16_MAX) {
+			rc = ENOTSUP;
+			break;
+		}
+		run[count++] = (vgfx_pdf_glyph_t) { cp, gid, width };
+	}
+	if (rc == EOK && state != UTF8_ACCEPT)
+		rc = EINVAL;
+	if (rc == EOK)
+		rc = vgfx_pdf_draw_glyphs(font->pdf, font->resource, x, y, size, run, count);
+	free(run);
+	return rc;
+}
+#endif
 
 struct TT_Font * tt_font_from_memory(uint8_t * buffer) {
 	struct TT_Font * font = calloc(1, sizeof(struct TT_Font));

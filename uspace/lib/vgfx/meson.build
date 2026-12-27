@@ -36,6 +36,7 @@ src = files(
 	'src/flatten.c',
 	'src/matrix.c',
 	'src/path.c',
+	'src/pdf.c',
 	'src/raster.c',
 	'src/stroke.c',
 )
