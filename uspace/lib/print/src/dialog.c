@@ -42,6 +42,7 @@
 #include <io/kbd_event.h>
 #include <io/keycode.h>
 #include <print/dialog.h>
+#include <print/print.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
@@ -71,8 +72,7 @@ enum {
 	label_w = 84,
 	row_h = 32,
 	control_h = 25,
-	button_h = 28,
-	field_size = 64
+	button_h = 28
 };
 
 /** Settings with a list of options */
@@ -122,8 +122,18 @@ struct print_dialog {
 	void *arg;
 	/** Printing or saving is in progress */
 	bool busy;
-	/** File to which the document is being saved */
+	/** File to which the document is being saved or @c NULL to print it */
 	char *path;
+	/** Printers, the first option of the choice is saving to a file */
+	print_printer_info_t *printers;
+	size_t nprinters;
+	/** Printers are being loaded, the dialog must not be destroyed */
+	bool loading;
+	/** The dialog ended while printers were being loaded */
+	bool closed;
+	/** The document was printed or saved */
+	bool result;
+	print_params_t params;
 	/** Pages to be printed */
 	size_t first;
 	size_t count;
@@ -174,6 +184,8 @@ static const char *error_text(errno_t rc)
 		return "The directory does not exist.";
 	case EINVAL:
 		return "Nothing fits between the margins.";
+	case ELIMIT:
+		return "There are too many jobs or pages.";
 	default:
 		return str_error(rc);
 	}
@@ -271,21 +283,59 @@ static bool get_range(print_dialog_t *dialog)
  * Saving
  */
 
+/** End the dialog. It may not exist any more after this. */
 static void finish(print_dialog_t *dialog, bool done)
 {
+	if (dialog->loading) {
+		dialog->closed = true;
+		dialog->result = done;
+		return;
+	}
 	if (dialog->cb != NULL && dialog->cb->done != NULL)
 		dialog->cb->done(dialog, dialog->arg, done);
+}
+
+/** Get selected printer.
+ *
+ * @return Printer or @c NULL if a file should be saved
+ */
+static const print_printer_info_t *get_printer(print_dialog_t *dialog)
+{
+	size_t i = ui_choice_get_selected(dialog->choices[set_printer]);
+
+	return i > 0 && i <= dialog->nprinters ? &dialog->printers[i - 1] :
+	    NULL;
+}
+
+/** Give the document to the print service. */
+static errno_t submit(print_dialog_t *dialog)
+{
+	print_t *print;
+	print_id_t id;
+	errno_t rc;
+
+	rc = print_open(&print);
+	if (rc != EOK)
+		return rc;
+	rc = print_submit_doc(print, &dialog->params, dialog->sheets,
+	    dialog->first, dialog->count, &id);
+	print_close(print);
+	return rc;
 }
 
 /** Work that can take long, the window still reacts. */
 static errno_t save_fibril(void *arg)
 {
 	print_dialog_t *dialog = (print_dialog_t *) arg;
+	bool file = dialog->path != NULL;
 	ui_t *ui = dialog->ui;
 	errno_t rc;
 
-	rc = doc_export_pdf(dialog->sheets, dialog->first, dialog->count,
-	    dialog->path);
+	if (file)
+		rc = doc_export_pdf(dialog->sheets, dialog->first,
+		    dialog->count, dialog->path);
+	else
+		rc = submit(dialog);
 
 	ui_lock(ui);
 	free(dialog->path);
@@ -294,8 +344,9 @@ static errno_t save_fibril(void *arg)
 	if (rc != EOK) {
 		char text[128];
 
-		(void) snprintf(text, sizeof(text), "Not saved. %s",
-		    error_text(rc));
+		(void) snprintf(text, sizeof(text), "Not %s. %s",
+		    file ? "saved" : "printed", !file && rc == ENOENT ?
+		    "The printer is not available." : error_text(rc));
 		set_status(dialog, text);
 	} else {
 		finish(dialog, true);
@@ -303,6 +354,23 @@ static errno_t save_fibril(void *arg)
 	/* The dialog may not exist any more */
 	ui_unlock(ui);
 	return EOK;
+}
+
+/** Start saving or printing, it depends on the path. */
+static void start_work(print_dialog_t *dialog)
+{
+	fid_t fibril;
+
+	dialog->busy = true;
+	set_status(dialog, dialog->path != NULL ? "Saving..." :
+	    "Sending to the print service...");
+	fibril = fibril_create(save_fibril, dialog);
+	if (fibril == 0) {
+		dialog->busy = false;
+		set_status(dialog, "Not enough memory.");
+		return;
+	}
+	fibril_add_ready(fibril);
 }
 
 /** Find the first volume to propose a place for the file. */
@@ -357,23 +425,12 @@ static void ask_file(print_dialog_t *dialog)
 static void file_ok(ui_file_dialog_t *fdialog, void *arg, const char *path)
 {
 	print_dialog_t *dialog = (print_dialog_t *) arg;
-	fid_t fibril;
 
 	dialog->path = str_dup(path);
 	ui_file_dialog_destroy(fdialog);
 	dialog->file_dialog = NULL;
-	if (dialog->path == NULL)
-		return;
-
-	dialog->busy = true;
-	set_status(dialog, "Saving...");
-	fibril = fibril_create(save_fibril, dialog);
-	if (fibril == 0) {
-		dialog->busy = false;
-		set_status(dialog, "Not enough memory.");
-		return;
-	}
-	fibril_add_ready(fibril);
+	if (dialog->path != NULL)
+		start_work(dialog);
 }
 
 static void file_cancel(ui_file_dialog_t *fdialog, void *arg)
@@ -384,18 +441,124 @@ static void file_cancel(ui_file_dialog_t *fdialog, void *arg)
 	dialog->file_dialog = NULL;
 }
 
+/** Read parameters of the job.
+ *
+ * @return Explanation why it is not possible or @c NULL
+ */
+static const char *get_params(print_dialog_t *dialog,
+    const print_printer_info_t *printer)
+{
+	print_params_t *params = &dialog->params;
+	const char *text = ui_entry_get_text(dialog->copies);
+	char *end;
+	unsigned long copies = strtoul(text, &end, 10);
+
+	print_params_init(params, dialog->title);
+	params->printer = printer->id;
+	params->sides = (print_sides_t)
+	    ui_choice_get_selected(dialog->choices[set_sides]);
+	params->mono = ui_choice_get_selected(dialog->choices[set_color]) != 0;
+	params->copies = copies;
+
+	if (text[0] < '0' || text[0] > '9' || *end != '\0' || copies < 1 ||
+	    copies > print_copies_max)
+		return "Copies have to be a number from 1 to 99.";
+	if (!printer->known)
+		return NULL;
+	if (params->sides != print_one_side && !printer->duplex)
+		return "This printer uses only one side.";
+	if (printer->papers != 0 && (printer->papers &
+	    (1U << dialog->setup.paper)) == 0)
+		return "This printer does not have such paper.";
+	return NULL;
+}
+
 /** The main button was pressed. */
 static void start(print_dialog_t *dialog)
 {
-	if (dialog->busy || dialog->file_dialog != NULL ||
+	const print_printer_info_t *printer = get_printer(dialog);
+	const char *error;
+
+	if (dialog->busy || dialog->closed || dialog->file_dialog != NULL ||
 	    dialog->sheets == NULL)
 		return;
 	if (!get_range(dialog)) {
 		set_status(dialog, "Pages have to be like 2 or 1-3.");
 		return;
 	}
-	set_status(dialog, "");
-	ask_file(dialog);
+	if (printer == NULL) {
+		set_status(dialog, "");
+		ask_file(dialog);
+		return;
+	}
+	error = get_params(dialog, printer);
+	if (error != NULL)
+		set_status(dialog, error);
+	else
+		start_work(dialog);
+}
+
+/** Show state of the selected printer. */
+static void show_printer(print_dialog_t *dialog)
+{
+	const print_printer_info_t *printer = get_printer(dialog);
+	char text[print_message_size + 40];
+
+	(void) ui_pbutton_set_caption(dialog->buttons[btn_print],
+	    printer != NULL ? "Print" : "Save...");
+	(void) ui_pbutton_paint(dialog->buttons[btn_print]);
+	text[0] = '\0';
+	if (printer != NULL && printer->state != print_printer_unknown) {
+		(void) snprintf(text, sizeof(text), "%s%s%s",
+		    print_printer_state_name(printer->state),
+		    printer->message[0] != '\0' ? ". " : "", printer->message);
+	}
+	set_status(dialog, text);
+}
+
+/** Get printers from the print service, it can be busy. */
+static errno_t load_fibril(void *arg)
+{
+	print_dialog_t *dialog = (print_dialog_t *) arg;
+	ui_t *ui = dialog->ui;
+	print_printer_info_t *printers = NULL;
+	ui_choice_t *choice;
+	size_t count = 0;
+	print_t *print;
+
+	if (print_open(&print) == EOK) {
+		if (print_get_printers(print, &printers, &count) != EOK)
+			count = 0;
+		print_close(print);
+	}
+
+	ui_lock(ui);
+	dialog->loading = false;
+	if (dialog->closed) {
+		free(printers);
+		finish(dialog, dialog->result);
+		ui_unlock(ui);
+		return EOK;
+	}
+
+	choice = dialog->choices[set_printer];
+	dialog->printers = printers;
+	for (size_t i = 0; i < count; i++) {
+		/* Only configured printers have a queue */
+		if (printers[i].found)
+			continue;
+		printers[dialog->nprinters] = printers[i];
+		if (ui_choice_append(choice, printers[i].name) != EOK)
+			break;
+		++dialog->nprinters;
+		if (printers[i].is_default)
+			ui_choice_set_selected(choice, dialog->nprinters);
+	}
+	(void) ui_choice_paint(choice);
+	if (dialog->sheets != NULL)
+		show_printer(dialog);
+	ui_unlock(ui);
+	return EOK;
 }
 
 /*
@@ -463,6 +626,8 @@ static void dialog_selected(ui_choice_t *choice, void *arg, size_t selected)
 		show_page(dialog, true);
 		return;
 	} else {
+		if (choice == dialog->choices[set_printer])
+			show_printer(dialog);
 		return;
 	}
 	update_pages(dialog);
@@ -629,6 +794,9 @@ static errno_t add_controls(print_dialog_t *dialog)
 	static const char *const scale_names[] = {
 		"100%", "50%", "75%", "90%", "125%", "150%", NULL
 	};
+	static const char *const sides[] = {
+		"One side", "Both, like a book", "Both, like a calendar", NULL
+	};
 	static const char *const colors[] = {
 		"Color", "Black and white", NULL
 	};
@@ -686,6 +854,13 @@ static errno_t add_controls(print_dialog_t *dialog)
 		rc = add_entry(dialog, set_pages, "Pages", "All",
 		    &dialog->pages);
 	if (rc == EOK)
+		rc = add_entry(dialog, set_copies, "Copies", "1",
+		    &dialog->copies);
+	if (rc == EOK)
+		rc = add_choice(dialog, set_sides, "Sides", sides);
+	if (rc == EOK)
+		rc = add_choice(dialog, set_color, "Colors", colors);
+	if (rc == EOK)
 		rc = add_label(dialog, "", set_x, area_y + area_h - button_h -
 		    40, set_w, gfx_halign_left, &dialog->status);
 	if (rc == EOK)
@@ -694,7 +869,6 @@ static errno_t add_controls(print_dialog_t *dialog)
 	if (rc == EOK)
 		rc = add_button(dialog, btn_print, "Save...", set_x + set_w -
 		    108, y, 108);
-	(void) colors;
 	return rc;
 }
 
@@ -711,6 +885,7 @@ errno_t print_dialog_create(ui_t *ui, const print_source_t *source,
 {
 	print_dialog_t *dialog;
 	ui_wnd_params_t params;
+	fid_t fibril;
 	errno_t rc;
 
 	if (ui_is_textmode(ui))
@@ -757,6 +932,12 @@ errno_t print_dialog_create(ui_t *ui, const print_source_t *source,
 	(void) ui_window_paint(dialog->window);
 	update_pages(dialog);
 	ui_window_end_paint(dialog->window);
+
+	fibril = fibril_create(load_fibril, dialog);
+	if (fibril != 0) {
+		dialog->loading = true;
+		fibril_add_ready(fibril);
+	}
 	*rdialog = dialog;
 	return EOK;
 error:
@@ -787,6 +968,7 @@ void print_dialog_destroy(print_dialog_t *dialog)
 		ui_window_destroy(dialog->window);
 	doc_destroy(dialog->sheets);
 	free(dialog->path);
+	free(dialog->printers);
 	free(dialog->title);
 	free(dialog);
 }

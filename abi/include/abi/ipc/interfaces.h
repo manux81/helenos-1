@@ -208,6 +208,8 @@ typedef enum {
 	    FOURCC_COMPACT('s', 's', 't', 'm') | IFACE_EXCHANGE_SERIALIZE | IFACE_MOD_CALLBACK,
 	INTERFACE_PCAP_CONTROL =
 	    FOURCC_COMPACT('p', 'c', 't', 'l') | IFACE_EXCHANGE_SERIALIZE,
+	INTERFACE_PRINT =
+	    FOURCC_COMPACT('p', 'r', 'n', 't') | IFACE_EXCHANGE_SERIALIZE,
 } iface_t;
 
 #endif

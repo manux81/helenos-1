@@ -29,5 +29,7 @@
 deps = [ 'ui', 'doc', 'vgfx', 'toaru', 'gfx' ]
 src = files(
 	'src/dialog.c',
+	'src/file.c',
 	'src/preview.c',
+	'src/print.c',
 )

@@ -64,6 +64,7 @@ srvs = [
 	'net/tcp',
 	'net/udp',
 	'ns',
+	'print',
 	'system',
 	'taskmon',
 	'test/chardev-test',

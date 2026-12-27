@@ -87,6 +87,7 @@ apps = [
 	'pdfdemo',
 	'ping',
 	'pkg',
+	'print',
 	'redir',
 	'rename',
 	'sbi',

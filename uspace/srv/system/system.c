@@ -490,6 +490,7 @@ static errno_t system_startup(void)
 	srv_start("/srv/net/dnsrsrv");
 
 	srv_start("/srv/clipboard");
+	srv_start("/srv/print");
 	srv_start("/srv/hid/remcons");
 
 	srv_start("/srv/hid/input", HID_INPUT);
