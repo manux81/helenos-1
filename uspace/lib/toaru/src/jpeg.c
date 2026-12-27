@@ -1,533 +1,928 @@
-/**
- * @brief libtoaru_jpeg: Decode simple JPEGs.
+/*
+ * Copyright (c) 2026 Manuele Conti
+ * All rights reserved.
  *
- * @copyright
- * This file is part of ToaruOS and is released under the terms
- * of the NCSA / University of Illinois License - see LICENSE.md
- * Copyright (C) 2018 K. Lange
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
  *
- * Adapted from Raul Aguaviva's Python "micro JPEG visualizer":
+ * - Redistributions of source code must retain the above copyright
+ *   notice, this list of conditions and the following disclaimer.
+ * - Redistributions in binary form must reproduce the above copyright
+ *   notice, this list of conditions and the following disclaimer in the
+ *   documentation and/or other materials provided with the distribution.
+ * - The name of the author may not be used to endorse or promote products
+ *   derived from this software without specific prior written permission.
  *
- * MIT License
- *
- * Copyright (c) 2017 Raul Aguaviva
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+ * IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+ * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+ * IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+ * NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+ * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
+
+
+/** @addtogroup libtoaru
+ * @{
+ */
+/**
+ * @file Reader of pictures in the JPEG format
+ *
+ * Baseline and progressive pictures with Huffman coding and 8 bits per sample,
+ * with any subsampling, in gray, YCbCr, RGB, CMYK and YCCK. Files come also from
+ * the Internet, so nothing in them is trusted. What is missing at the end of a
+ * file is gray.
+ */
+
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
-
 #include <toaru/graphics.h>
 
-#if !defined(NO_SSE) && defined(__x86_64__)
-#include <xmmintrin.h>
-#include <emmintrin.h>
-#endif
-
-#if 0
-#include <toaru/trace.h>
-#define TRACE_APP_NAME "jpeg"
-#else
-#define TRACE(...)
-#endif
-
-struct stream {
-	FILE * file;
-	uint8_t byte;
-	int have;
-	int pos;
+enum {
+	max_components = 4,
+	/** Bits decoded by one look to a table */
+	look_bits = 9,
+	max_scans = 500
 };
 
-struct huffman_table {
-	uint8_t lengths[16];
-	uint8_t elements[256];
+/** Limits of a picture, a big one needs several times more memory */
+#define MAX_PIXELS	(40u * 1000 * 1000)
+#define MAX_FILE	(64l * 1024 * 1024)
+
+/** Huffman table */
+typedef struct {
+	bool valid;
+	/** Length and value of codes which start with these bits, or zero */
+	uint16_t look[1 << look_bits];
+	/** First code of each length which is too long, aligned to 16 bits */
+	uint32_t limit[18];
+	/** Index of the value of the first code minus the code */
+	int offset[17];
+	uint8_t values[256];
+} huffman_t;
+
+/** Component of the picture, like brightness */
+typedef struct {
+	uint8_t id;
+	uint8_t h;
+	uint8_t v;
+	uint8_t quant;
+	/** Tables of the current scan */
+	const huffman_t *dc;
+	const huffman_t *ac;
+	/** Last DC coefficient */
+	int pred;
+	/** Allocated blocks */
+	int width;
+	int height;
+	int16_t *coefs;
+	/** Decoded samples, 8 * width in a row */
+	uint8_t *samples;
+} component_t;
+
+typedef struct {
+	const uint8_t *data;
+	size_t size;
+	size_t pos;
+
+	int width;
+	int height;
+	bool progressive;
+	component_t comps[max_components];
+	int ncomps;
+	int hmax;
+	int vmax;
+	uint16_t quant[4][64];
+	huffman_t dc[4];
+	huffman_t ac[4];
+	int restart;
+	/** Transformation of colors from the Adobe header or -1 */
+	int adobe;
+
+	/** Bits which were read, but not used yet */
+	uint32_t bits;
+	int nbits;
+	/** Blocks without any other coefficients in a progressive scan */
+	int eobrun;
+	/** Parameters of the scan */
+	int first;
+	int last;
+	int high;
+	int low;
+} jpeg_t;
+
+/** Position in a block for the order of coefficients in the file */
+static const uint8_t order[64] = {
+	0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+	35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
 };
 
-struct jpeg_ctx {
-	sprite_t * sprite;
-	int components;
-	uint8_t quant_mapping[3];
-	uint8_t quant[8][64];
-	struct stream st;
-	struct huffman_table huffman_tables[256];
-};
+/** Get more bits.
+ *
+ * There are zeros after a marker or after the end of the file.
+ */
+static void fill_bits(jpeg_t *jpeg)
+{
+	while (jpeg->nbits <= 24) {
+		uint32_t byte = 0;
 
-/* Byte swap short (because JPEG uses big-endian values) */
-static void swap16(uint16_t * val) {
-	char * a = (char *)val;
-	char b = a[0];
-	a[0] = a[1];
-	a[1] = b;
-}
-
-/* JPEG compontent zig-zag ordering */
-static int zigzag[] = {
-	 0,  1,  8, 16,  9,  2,  3, 10,
-	17, 24, 32, 25, 18, 11,  4,  5,
-	12, 19, 26, 33, 40, 48, 41, 34,
-	27, 20, 13,  6,  7, 14, 21, 28,
-	35, 42, 49, 56, 57, 50, 43, 36,
-	29, 22, 15, 23, 30, 37, 44, 51,
-	58, 59, 52, 45, 38, 31, 39, 46,
-	53, 60, 61, 54, 47, 55, 62, 63
-};
-
-
-static int clamp(int col) {
-	if (col > 255) return 255;
-	if (col < 0) return 0;
-	return col;
-}
-
-/* YCbCr to RGB conversion */
-static void color_conversion(
-		float Y, float Cb, float Cr,
-		int *R, int *G, int *B
-	) {
-	float r = (Cr*(2.0-2.0*0.299) + Y);
-	float b = (Cb*(2.0-2.0*0.114) + Y);
-	float g = (Y - 0.144 * b - 0.229 * r) / 0.587;
-
-	*R = clamp(r + 128);
-	*G = clamp(g + 128);
-	*B = clamp(b + 128);
-}
-
-static int xy_to_lin(int x, int y) {
-	return x + y * 8;
-}
-
-static void define_quant_table(struct jpeg_ctx * ctx, int len) {
-
-	TRACE("Defining quant table");
-	while (len > 0) {
-		uint8_t hdr;
-		fread(&hdr, 1, 1, ctx->st.file);
-		fread(&ctx->quant[(hdr) & 0xF], 64, 1, ctx->st.file);
-		len -= 65;
+		if (jpeg->pos < jpeg->size) {
+			byte = jpeg->data[jpeg->pos];
+			if (byte != 0xff) {
+				jpeg->pos++;
+			} else if (jpeg->pos + 1 < jpeg->size &&
+			    jpeg->data[jpeg->pos + 1] == 0) {
+				jpeg->pos += 2;
+			} else {
+				byte = 0;
+			}
+		}
+		jpeg->bits |= byte << (24 - jpeg->nbits);
+		jpeg->nbits += 8;
 	}
-	TRACE("Done");
 }
 
-static int baseline_dct(struct jpeg_ctx * ctx, int len) {
+static int get_bits(jpeg_t *jpeg, int count)
+{
+	uint32_t value;
 
-	struct dct {
-		uint8_t  hdr;
-		uint16_t height;
-		uint16_t width;
-		uint8_t  components;
-	} __attribute__((packed)) dct;
+	if (count == 0)
+		return 0;
+	if (jpeg->nbits < count)
+		fill_bits(jpeg);
+	value = jpeg->bits >> (32 - count);
+	jpeg->bits <<= count;
+	jpeg->nbits -= count;
+	return value;
+}
 
-	fread(&dct, sizeof(struct dct), 1, ctx->st.file);
+/** Get a signed number, small values of the bits mean negative ones. */
+static int get_signed(jpeg_t *jpeg, int count)
+{
+	int value = get_bits(jpeg, count);
 
-	/* Read image dimensions, each as big-endian 16-bit values */
-	uint16_t h = dct.height;
-	uint16_t w = dct.width;
-	swap16(&h);
-	swap16(&w);
-	dct.height = h;
-	dct.width = w;
+	if (count > 0 && value < 1 << (count - 1))
+		value -= (1 << count) - 1;
+	return value;
+}
 
-	/* We read 7 bytes */
-	len -= sizeof(struct dct);
+/** Decode a value using a Huffman table, zero if the code is not valid. */
+static int get_code(jpeg_t *jpeg, const huffman_t *table)
+{
+	uint32_t top;
+	uint16_t look;
+	int len;
 
-	TRACE("Image dimensions are %d×%d (%d components)", dct.width, dct.height, dct.components);
-	ctx->sprite->width  = dct.width;
-	ctx->sprite->height = dct.height;
-	ctx->sprite->bitmap = malloc(sizeof(uint32_t) * ctx->sprite->width * ctx->sprite->height);
-	ctx->sprite->masks = NULL;
-	ctx->sprite->alpha = 0;
-	ctx->sprite->blank = 0;
-	ctx->components = dct.components;
+	if (jpeg->nbits < 16)
+		fill_bits(jpeg);
+	look = table->look[jpeg->bits >> (32 - look_bits)];
+	if (look != 0) {
+		len = look >> 8;
+		jpeg->bits <<= len;
+		jpeg->nbits -= len;
+		return look & 0xff;
+	}
 
-	TRACE("Loading quantization mappings...");
-	for (int i = 0; i < dct.components; ++i) {
-		/* Quant mapping */
-		struct {
-			uint8_t id;
-			uint8_t samp;
-			uint8_t qtb_id;
-		} __attribute__((packed)) tmp;
+	top = jpeg->bits >> 16;
+	for (len = look_bits + 1; len <= 16 && top >= table->limit[len]; len++)
+		;
+	if (len > 16) {
+		jpeg->bits <<= 16;
+		jpeg->nbits -= 16;
+		return 0;
+	}
+	top >>= 16 - len;
+	jpeg->bits <<= len;
+	jpeg->nbits -= len;
+	return table->values[(top + table->offset[len]) & 0xff];
+}
 
-		fread(&tmp, sizeof(tmp), 1, ctx->st.file);
+/** Prepare a Huffman table.
+ *
+ * @param table Table
+ * @param counts Numbers of codes with lengths from 1 to 16
+ * @param values Values of all codes
+ * @param total Number of codes
+ * @return @c false if there are too many codes
+ */
+static bool huffman_init(huffman_t *table, const uint8_t *counts,
+    const uint8_t *values, int total)
+{
+	uint32_t code = 0;
+	int index = 0;
 
-		/* There should only be three of these for the images we support. */
-		if (i > 3) {
-			return 1;
+	memset(table, 0, sizeof(*table));
+	memcpy(table->values, values, total);
+	for (int len = 1; len <= 16; len++) {
+		int count = counts[len - 1];
+
+		if (code + count > 1u << len)
+			return false;
+		table->offset[len] = index - (int) code;
+		for (int i = 0; len <= look_bits && i < count; i++) {
+			uint32_t first = (code + i) << (look_bits - len);
+
+			for (uint32_t k = 0; k < 1u << (look_bits - len); k++) {
+				table->look[first + k] = len << 8 |
+				    values[index + i];
+			}
+		}
+		index += count;
+		code += count;
+		table->limit[len] = code << (16 - len);
+		code <<= 1;
+	}
+	table->valid = true;
+	return true;
+}
+
+/** Decode a block of a picture which is not progressive. */
+static void decode_block(jpeg_t *jpeg, component_t *comp, int16_t *block)
+{
+	int size = get_code(jpeg, comp->dc) & 15;
+
+	comp->pred = (int16_t) (comp->pred + get_signed(jpeg, size));
+	block[0] = comp->pred;
+	for (int i = 1; i < 64; i++) {
+		int code = get_code(jpeg, comp->ac);
+
+		size = code & 15;
+		if (size == 0) {
+			if (code != 0xf0)
+				break;
+			i += 15;
+			continue;
+		}
+		i += code >> 4;
+		int value = get_signed(jpeg, size);
+		if (i < 64)
+			block[order[i]] = value;
+	}
+}
+
+/** Decode DC coefficient of a progressive picture or make it more precise. */
+static void decode_dc(jpeg_t *jpeg, component_t *comp, int16_t *block)
+{
+	if (jpeg->high == 0) {
+		int size = get_code(jpeg, comp->dc) & 15;
+
+		comp->pred = (int16_t) (comp->pred + get_signed(jpeg, size));
+		block[0] = comp->pred * (1 << jpeg->low);
+	} else if (get_bits(jpeg, 1)) {
+		block[0] |= 1 << jpeg->low;
+	}
+}
+
+/** Decode some AC coefficients of a progressive picture. */
+static void decode_ac(jpeg_t *jpeg, component_t *comp, int16_t *block)
+{
+	if (jpeg->eobrun > 0) {
+		jpeg->eobrun--;
+		return;
+	}
+	for (int i = jpeg->first; i <= jpeg->last; i++) {
+		int code = get_code(jpeg, comp->ac);
+		int run = code >> 4;
+		int size = code & 15;
+
+		if (size == 0 && run < 15) {
+			jpeg->eobrun = (1 << run) - 1 + get_bits(jpeg, run);
+			break;
+		}
+		i += run;
+		if (size > 0) {
+			int value = get_signed(jpeg, size);
+
+			if (i <= jpeg->last)
+				block[order[i]] = value * (1 << jpeg->low);
+		}
+	}
+}
+
+/** Add one more bit to a coefficient which is not zero. */
+static void refine(jpeg_t *jpeg, int16_t *coef)
+{
+	int bit = 1 << jpeg->low;
+
+	if (get_bits(jpeg, 1) && (*coef & bit) == 0)
+		*coef += *coef > 0 ? bit : -bit;
+}
+
+/** Make AC coefficients of a progressive picture more precise. */
+static void refine_ac(jpeg_t *jpeg, component_t *comp, int16_t *block)
+{
+	int i = jpeg->first;
+
+	while (jpeg->eobrun == 0 && i <= jpeg->last) {
+		int code = get_code(jpeg, comp->ac);
+		int run = code >> 4;
+		int value = 0;
+
+		if ((code & 15) != 0) {
+			value = get_bits(jpeg, 1) ? 1 << jpeg->low :
+			    -(1 << jpeg->low);
+		} else if (run < 15) {
+			jpeg->eobrun = (1 << run) + get_bits(jpeg, run);
+			break;
 		}
 
-		ctx->quant_mapping[i] = tmp.qtb_id;
+		/* The run counts only coefficients which are still zero */
+		for (; i <= jpeg->last; i++) {
+			int16_t *coef = &block[order[i]];
 
-		/* 3 bytes were read */
-		len -= 3;
+			if (*coef != 0) {
+				refine(jpeg, coef);
+			} else if (run-- == 0) {
+				*coef = value;
+				i++;
+				break;
+			}
+		}
 	}
 
-	/* Skip whatever else might be in this section */
-	if (len > 0) {
-		fseek(ctx->st.file, len, SEEK_CUR);
+	if (jpeg->eobrun > 0) {
+		for (; i <= jpeg->last; i++) {
+			if (block[order[i]] != 0)
+				refine(jpeg, &block[order[i]]);
+		}
+		jpeg->eobrun--;
 	}
+}
 
+static void decode_any(jpeg_t *jpeg, component_t *comp, int x, int y)
+{
+	int16_t *block;
+
+	if (x >= comp->width || y >= comp->height)
+		return;
+	block = comp->coefs + ((size_t) y * comp->width + x) * 64;
+	if (!jpeg->progressive)
+		decode_block(jpeg, comp, block);
+	else if (jpeg->first == 0)
+		decode_dc(jpeg, comp, block);
+	else if (jpeg->high == 0)
+		decode_ac(jpeg, comp, block);
+	else
+		refine_ac(jpeg, comp, block);
+}
+
+/** Find the next marker, skip data before it.
+ *
+ * @return Marker or zero at the end of the file
+ */
+static int next_marker(jpeg_t *jpeg)
+{
+	while (jpeg->pos + 1 < jpeg->size) {
+		int c = jpeg->data[jpeg->pos + 1];
+
+		if (jpeg->data[jpeg->pos] == 0xff && c != 0 && c != 0xff) {
+			jpeg->pos += 2;
+			return c;
+		}
+		jpeg->pos++;
+	}
+	jpeg->pos = jpeg->size;
 	return 0;
 }
 
-static void define_huffman_table(struct jpeg_ctx * ctx, int len) {
-
-	TRACE("Loading Huffman tables...");
-	while (len > 0) {
-		/* Read header ID */
-		uint8_t hdr;
-		fread(&hdr, 1, 1, ctx->st.file);
-		len--;
-
-		/* Read length table */
-		fread(ctx->huffman_tables[hdr].lengths, 16, 1, ctx->st.file);
-		len -= 16;
-
-		/* Read Huffman table entries */
-		int o = 0;
-		for (int i = 0; i < 16; ++i) {
-			int l = ctx->huffman_tables[hdr].lengths[i];
-			fread(&ctx->huffman_tables[hdr].elements[o], l, 1, ctx->st.file);
-			o += l;
-			len -= l;
-		}
-	}
-
-	/* Skip rest of section */
-	if (len > 0) {
-		fseek(ctx->st.file, len, SEEK_CUR);
-	}
+static int round_up(int a, int b)
+{
+	return (a + b - 1) / b;
 }
 
-struct idct {
-	float base[64];
-};
-
-/**
- * norm_coeff[0] = 0.35355339059
- * norm_coeff[1] = 0.5
+/** Decode data of a scan.
+ *
+ * @param jpeg Picture
+ * @param comps Components in the scan
+ * @param count Number of them
  */
-static float cosines[8][8] = {
-	{ 0.35355339059,0.35355339059,0.35355339059,0.35355339059,0.35355339059,0.35355339059,0.35355339059,0.35355339059 },
-	{ 0.490392640202,0.415734806151,0.27778511651,0.0975451610081,-0.0975451610081,-0.27778511651,-0.415734806151,-0.490392640202 },
-	{ 0.461939766256,0.191341716183,-0.191341716183,-0.461939766256,-0.461939766256,-0.191341716183,0.191341716183,0.461939766256 },
-	{ 0.415734806151,-0.0975451610081,-0.490392640202,-0.27778511651,0.27778511651,0.490392640202,0.0975451610081,-0.415734806151 },
-	{ 0.353553390593,-0.353553390593,-0.353553390593,0.353553390593,0.353553390593,-0.353553390593,-0.353553390593,0.353553390593 },
-	{ 0.27778511651,-0.490392640202,0.0975451610081,0.415734806151,-0.415734806151,-0.0975451610081,0.490392640202,-0.27778511651 },
-	{ 0.191341716183,-0.461939766256,0.461939766256,-0.191341716183,-0.191341716183,0.461939766256,-0.461939766256,0.191341716183 },
-	{ 0.0975451610081,-0.27778511651,0.415734806151,-0.490392640202,0.490392640202,-0.415734806151,0.27778511651,-0.0975451610081 },
-};
+static void decode_scan(jpeg_t *jpeg, component_t **comps, int count)
+{
+	int across;
+	int down;
+	int left = jpeg->restart;
 
-static float premul[8][8][8][8]= {{{{0}}}};
-
-static void add_idc(struct idct * self, int n, int m, int coeff) {
-#if defined(NO_SSE) || !defined(__x86_64__)
-	for (int y = 0; y < 8; ++y) {
-		for (int x = 0; x < 8; ++x) {
-			self->base[xy_to_lin(x, y)] += premul[n][m][y][x] * coeff;
-		}
-	}
-#else
-	__m128 c = _mm_set_ps(coeff,coeff,coeff,coeff);
-	for (int y = 0; y < 8; ++y) {
-		__m128 a, b;
-		/* base[y][x] = base[y][x] + premul[n][m][y][x] * coeff */
-
-		/* x = 0..3 */
-		a = _mm_load_ps(&premul[n][m][y][0]);
-		a = _mm_mul_ps(a,c);
-		b = _mm_load_ps(&self->base[xy_to_lin(0,y)]);
-		a = _mm_add_ps(a,b);
-		_mm_store_ps(&self->base[xy_to_lin(0,y)], a);
-
-		/* x = 4..7 */
-		a = _mm_load_ps(&premul[n][m][y][4]);
-		a = _mm_mul_ps(a,c);
-		b = _mm_load_ps(&self->base[xy_to_lin(4,y)]);
-		a = _mm_add_ps(a,b);
-		_mm_store_ps(&self->base[xy_to_lin(4,y)], a);
-	}
-#endif
-}
-
-static void add_zigzag(struct idct * self, int zi, int coeff) {
-	int i = zigzag[zi];
-	int n = i & 0x7;
-	int m = i >> 3;
-	add_idc(self, n, m, coeff);
-}
-
-/* Read a bit from the stream */
-static int get_bit(struct jpeg_ctx * ctx) {
-	struct stream * st = &ctx->st;
-	while ((st->pos >> 3) >= st->have) {
-		/* We have finished using the current byte and need to read another one */
-		int t = fgetc(st->file);
-		if (t < 0) {
-			/* EOF */
-			st->byte = 0;
-		} else {
-			st->byte = t;
-		}
-
-		if (st->byte == 0xFF) {
-			/*
-			 * If we see 0xFF, it's followed by a 0x00
-			 * that should be skipped.
-			 */
-			int tmp = fgetc(st->file);
-			if (tmp != 0) {
-				/*
-				 * If it's *not*, we reached the end of the file - but
-				 * this shouldn't happen.
-				 */
-				st->byte = 0;
-			}
-		}
-
-		/* We've seen a new byte */
-		st->have++;
-	}
-
-	/* Extract appropriate bit from this byte */
-	uint8_t b = st->byte;
-	int s = 7 - (st->pos & 0x7);
-
-	/* We move forward one position in the bit stream */
-	st->pos += 1;
-	return (b >> s) & 1;
-}
-
-/* Advance forward and get the n'th next bit */
-static int get_bitn(struct jpeg_ctx * ctx, int l) {
-	int val = 0;
-	for (int i = 0; i < l; ++i) {
-		val = val * 2 + get_bit(ctx);
-	}
-	return val;
-}
-
-/*
- * Read a Huffman code by reading bits and using
- * the Huffman table.
- */
-static int get_code(struct jpeg_ctx * ctx, struct huffman_table * table) {
-	int val = 0;
-	int off = 0;
-	int ini = 0;
-
-	for (int i = 0; i < 16; ++i) {
-		val = val * 2 + get_bit(ctx);
-		if (table->lengths[i] > 0) {
-			if (val - ini < table->lengths[i]) {
-				return table->elements[off + val - ini];
-			}
-			ini = ini + table->lengths[i];
-			off += table->lengths[i];
-		}
-		ini *= 2;
-	}
-
-	/* Invalid */
-	return -1;
-}
-
-/* Decode Huffman codes to values */
-static int decode(int code, int bits) {
-	int l = 1L << (code - 1);
-	if (bits >= l) {
-		return bits;
+	if (count == 1) {
+		/* Only blocks which are really in the picture */
+		across = round_up(jpeg->width * comps[0]->h, jpeg->hmax * 8);
+		down = round_up(jpeg->height * comps[0]->v, jpeg->vmax * 8);
 	} else {
-		return bits - (2 * l - 1);
-	}
-}
-
-/* Build IDCT matrix */
-static struct idct * build_matrix(struct jpeg_ctx * ctx, struct idct * i, int idx, uint8_t * quant, int oldcoeff, int * outcoeff) {
-	memset(i, 0, sizeof(struct idct));
-
-	int code = get_code(ctx, &ctx->huffman_tables[idx]);
-	int bits = get_bitn(ctx, code);
-	int dccoeff = decode(code, bits) + oldcoeff;
-
-	add_zigzag(i, 0, dccoeff * quant[0]);
-	int l = 1;
-
-	while (l < 64) {
-		code = get_code(ctx, &ctx->huffman_tables[16+idx]);
-		if (code == 0) break;
-		if (code > 15) {
-			l += (code >> 4);
-			code = code & 0xF;
-		}
-		bits = get_bitn(ctx, code);
-		if (l < 64) {
-			int coeff = decode(code, bits);
-			add_zigzag(i, l, coeff * quant[l]);
-			l += 1;
-		}
+		across = round_up(jpeg->width, jpeg->hmax * 8);
+		down = round_up(jpeg->height, jpeg->vmax * 8);
 	}
 
-	*outcoeff = dccoeff;
-	return i;
-}
+	jpeg->bits = 0;
+	jpeg->nbits = 0;
+	jpeg->eobrun = 0;
+	for (int i = 0; i < count; i++)
+		comps[i]->pred = 0;
 
-/* Set pixel in sprite buffer with bounds checking */
-static void set_pixel(struct jpeg_ctx * ctx, int x, int y, uint32_t color) {
-	if ((x < ctx->sprite->width) && (y < ctx->sprite->height)) {
-		SPRITE(ctx->sprite,x,y) = color;
-	}
-}
+	for (int y = 0; y < down; y++) {
+		for (int x = 0; x < across; x++) {
+			if (jpeg->restart > 0 && left-- == 0) {
+				size_t pos = jpeg->pos;
+				int marker = next_marker(jpeg);
 
-/* Concvert YCbCr values to RGB pixels */
-static void draw_matrix(struct jpeg_ctx * ctx, int x, int y, struct idct * L, struct idct * cb, struct idct * cr) {
-	for (int yy = 0; yy < 8; ++yy) {
-		for (int xx = 0; xx < 8; ++xx) {
-			int o = xy_to_lin(xx,yy);
-			int r, g, b;
-			color_conversion(L->base[o], cb->base[o], cr->base[o], &r, &g, &b);
-			uint32_t c = 0xFF000000 | (r << 16) | (g << 8) | b;
-			set_pixel(ctx, (x * 8 + xx), (y * 8 + yy), c);
-		}
-	}
-}
-
-static void start_of_scan(struct jpeg_ctx * ctx, int len) {
-
-	TRACE("Reading image data");
-
-	/* Skip header */
-	fseek(ctx->st.file, len, SEEK_CUR);
-
-	/* Initialize bit stream */
-	struct stream * st = &ctx->st;
-	st->have = 0;
-	st->byte = 0;
-	st->pos = 0;
-
-	sprite_t * sprite = ctx->sprite;
-
-	int old_lum = 0;
-	int old_crd = 0;
-	int old_cbd = 0;
-	for (int y = 0; y < sprite->height / 8 + !!(sprite->height & 0x7); ++y) {
-		TRACE("Star row %d", y );
-		for (int x = 0; x < sprite->width / 8 + !!(sprite->width & 0x7); ++x) {
-			if (y >= 134) {
-				TRACE("Start col %d", x);
+				if (marker < 0xd0 || marker > 0xd7) {
+					jpeg->pos = pos;
+					return;
+				}
+				left = jpeg->restart - 1;
+				jpeg->bits = 0;
+				jpeg->nbits = 0;
+				jpeg->eobrun = 0;
+				for (int i = 0; i < count; i++)
+					comps[i]->pred = 0;
 			}
 
-			/* Build matrices */
-			struct idct matL, matCr, matCb;
-			build_matrix(ctx, &matL,  0, ctx->quant[ctx->quant_mapping[0]], old_lum, &old_lum);
-			if (ctx->components == 3) {
-				build_matrix(ctx, &matCb, 1, ctx->quant[ctx->quant_mapping[1]], old_cbd, &old_cbd);
-				build_matrix(ctx, &matCr, 1, ctx->quant[ctx->quant_mapping[2]], old_crd, &old_crd);
-			} else {
-				memset(&matCr, 0, sizeof(matCr));
-				memset(&matCb, 0, sizeof(matCb));
+			/* Nothing but zeros would follow */
+			if (jpeg->pos >= jpeg->size && jpeg->nbits == 0)
+				return;
+
+			if (count == 1) {
+				decode_any(jpeg, comps[0], x, y);
+				continue;
 			}
+			for (int i = 0; i < count; i++) {
+				component_t *c = comps[i];
 
-			if (y >= 134) {
-				TRACE("Draw col %d", x);
-			}
-			draw_matrix(ctx, x, y, &matL, &matCb, &matCr);
-		}
-	}
-
-	TRACE("Done.");
-}
-
-int check_sprite_jpeg(FILE * f) {
-	if (fgetc(f) != 0xFF) return 0;
-	if (fgetc(f) != 0xD8) return 0;
-	if (fgetc(f) != 0xFF) return 0;
-	return 1;
-}
-
-int load_sprite_jpeg(sprite_t * tsprite, FILE * f) {
-	struct jpeg_ctx *ctx = calloc(1, sizeof(struct jpeg_ctx));
-
-	ctx->sprite = tsprite;
-	ctx->st.file = f;
-
-	if (premul[0][0][0][0] == 0.0) {
-		for (int n = 0; n < 8; ++n) {
-			for (int m = 0; m < 8; ++m) {
-				for (int y = 0; y < 8; ++y) {
-					for (int x = 0; x < 8; ++x) {
-						premul[n][m][y][x] = cosines[n][x] * cosines[m][y];
+				for (int v = 0; v < c->v; v++) {
+					for (int h = 0; h < c->h; h++) {
+						decode_any(jpeg, c, x * c->h +
+						    h, y * c->v + v);
 					}
 				}
 			}
 		}
 	}
+}
 
-	while (1) {
+/** Read header of a frame, it has size and components of the picture. */
+static bool read_frame(jpeg_t *jpeg, const uint8_t *p, size_t len)
+{
+	int across;
+	int down;
 
-		/* Read a header */
-		uint16_t hdr;
-		int r = fread(&hdr, 2, 1, f);
-		if (r <= 0) {
-			/* EOF */
+	if (jpeg->ncomps != 0 || len < 6 || p[0] != 8)
+		return false;
+	jpeg->height = p[1] << 8 | p[2];
+	jpeg->width = p[3] << 8 | p[4];
+	if (jpeg->width == 0 || jpeg->height == 0 ||
+	    (uint32_t) jpeg->width * jpeg->height > MAX_PIXELS)
+		return false;
+	int count = p[5];
+	if ((count != 1 && count != 3 && count != 4) ||
+	    len < 6 + 3 * (size_t) count)
+		return false;
+
+	for (int i = 0; i < count; i++) {
+		component_t *c = &jpeg->comps[i];
+
+		c->id = p[6 + 3 * i];
+		c->h = p[7 + 3 * i] >> 4;
+		c->v = p[7 + 3 * i] & 15;
+		c->quant = p[8 + 3 * i];
+		if (c->h < 1 || c->h > 4 || c->v < 1 || c->v > 4 ||
+		    c->quant > 3)
+			return false;
+		/* It has no meaning for the only one */
+		if (count == 1)
+			c->h = c->v = 1;
+		if (c->h > jpeg->hmax)
+			jpeg->hmax = c->h;
+		if (c->v > jpeg->vmax)
+			jpeg->vmax = c->v;
+	}
+
+	across = round_up(jpeg->width, jpeg->hmax * 8);
+	down = round_up(jpeg->height, jpeg->vmax * 8);
+	jpeg->ncomps = count;
+	for (int i = 0; i < count; i++) {
+		component_t *c = &jpeg->comps[i];
+
+		c->width = across * c->h;
+		c->height = down * c->v;
+		c->coefs = calloc((size_t) c->width * c->height,
+		    64 * sizeof(int16_t));
+		if (c->coefs == NULL)
+			return false;
+	}
+	return true;
+}
+
+/** Read header of a scan and decode it. */
+static bool read_scan(jpeg_t *jpeg, const uint8_t *p, size_t len)
+{
+	component_t *comps[max_components];
+	int blocks = 0;
+	int count;
+
+	if (jpeg->ncomps == 0 || len < 1)
+		return false;
+	count = p[0];
+	if (count < 1 || count > jpeg->ncomps || len < 4 + 2 * (size_t) count)
+		return false;
+	jpeg->first = p[1 + 2 * count];
+	jpeg->last = p[2 + 2 * count];
+	jpeg->high = p[3 + 2 * count] >> 4;
+	jpeg->low = p[3 + 2 * count] & 15;
+	if (jpeg->progressive && (jpeg->first > jpeg->last || jpeg->last > 63 ||
+	    jpeg->low > 13 || (jpeg->first == 0 && jpeg->last != 0) ||
+	    (jpeg->first > 0 && count != 1)))
+		return false;
+
+	for (int i = 0; i < count; i++) {
+		int tables = p[2 + 2 * i];
+		component_t *c = NULL;
+
+		for (int k = 0; k < jpeg->ncomps; k++) {
+			if (jpeg->comps[k].id == p[1 + 2 * i])
+				c = &jpeg->comps[k];
+		}
+		if (c == NULL || (tables >> 4) > 3 || (tables & 15) > 3)
+			return false;
+		c->dc = &jpeg->dc[tables >> 4];
+		c->ac = &jpeg->ac[tables & 15];
+		if ((!jpeg->progressive || (jpeg->first == 0 &&
+		    jpeg->high == 0)) && !c->dc->valid)
+			return false;
+		if ((!jpeg->progressive || jpeg->first > 0) && !c->ac->valid)
+			return false;
+		comps[i] = c;
+		blocks += c->h * c->v;
+	}
+	if (count > 1 && blocks > 10)
+		return false;
+
+	decode_scan(jpeg, comps, count);
+	return true;
+}
+
+static bool read_quant(jpeg_t *jpeg, const uint8_t *p, size_t len)
+{
+	while (len > 0) {
+		int wide = p[0] >> 4;
+		int id = p[0] & 15;
+		size_t size = wide ? 129 : 65;
+
+		if (wide > 1 || id > 3 || len < size)
+			return false;
+		for (int i = 0; i < 64; i++) {
+			jpeg->quant[id][order[i]] = wide ?
+			    p[1 + 2 * i] << 8 | p[2 + 2 * i] : p[1 + i];
+		}
+		p += size;
+		len -= size;
+	}
+	return true;
+}
+
+static bool read_huffman(jpeg_t *jpeg, const uint8_t *p, size_t len)
+{
+	while (len > 0) {
+		int total = 0;
+
+		if (len < 17 || (p[0] >> 4) > 1 || (p[0] & 15) > 3)
+			return false;
+		for (int i = 1; i <= 16; i++)
+			total += p[i];
+		if (total > 256 || len < 17 + (size_t) total)
+			return false;
+		if (!huffman_init(p[0] >> 4 ? &jpeg->ac[p[0] & 15] :
+		    &jpeg->dc[p[0] & 15], p + 1, p + 17, total))
+			return false;
+		p += 17 + total;
+		len -= 17 + total;
+	}
+	return true;
+}
+
+/** Read the whole file up to its end or to an error.
+ *
+ * @return @c true if there is something to show
+ */
+static bool read_all(jpeg_t *jpeg)
+{
+	int scans = 0;
+	int marker;
+
+	while ((marker = next_marker(jpeg)) != 0 && marker != 0xd9) {
+		const uint8_t *p;
+		size_t len;
+		bool ok = true;
+
+		/* These have no data */
+		if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8))
+			continue;
+		if (jpeg->size - jpeg->pos < 2)
+			break;
+		p = jpeg->data + jpeg->pos;
+		len = p[0] << 8 | p[1];
+		if (len < 2 || len > jpeg->size - jpeg->pos)
+			break;
+		jpeg->pos += len;
+		p += 2;
+		len -= 2;
+
+		switch (marker) {
+		case 0xc0:
+		case 0xc1:
+		case 0xc2:
+			jpeg->progressive = marker == 0xc2;
+			if (!read_frame(jpeg, p, len))
+				return false;
+			break;
+		case 0xc4:
+			ok = read_huffman(jpeg, p, len);
+			break;
+		case 0xda:
+			ok = ++scans <= max_scans && read_scan(jpeg, p, len);
+			if (!ok)
+				scans--;
+			break;
+		case 0xdb:
+			ok = read_quant(jpeg, p, len);
+			break;
+		case 0xdd:
+			ok = len >= 2;
+			if (ok)
+				jpeg->restart = p[0] << 8 | p[1];
+			break;
+		case 0xee:
+			if (len >= 12 && memcmp(p, "Adobe", 5) == 0)
+				jpeg->adobe = p[11];
+			break;
+		default:
+			/* Lossless, arithmetic coding and so on */
+			if (marker > 0xc2 && marker < 0xd0 && marker != 0xc8 &&
+			    marker != 0xcc)
+				return false;
 			break;
 		}
-
-		/* These headers are stored big-endian */
-		swap16(&hdr);
-
-		if (hdr == 0xffd8) {
-			/* No data */
-			continue;
-		} else if (hdr == 0xffd9) {
-			/* End of file */
+		if (!ok)
 			break;
-		} else {
-			/* Regular sections with data start with a length */
-			uint16_t len;
-			fread(&len, 2, 1, f);
-			swap16(&len);
+	}
+	return scans > 0;
+}
 
-			/* Subtract two because the length includes itself */
-			len -= 2;
+static inline uint8_t clamp(int value)
+{
+	return value < 0 ? 0 : value > 255 ? 255 : value;
+}
 
-			if (hdr == 0xffdb) {
-				define_quant_table(ctx, len);
-			} else if (hdr == 0xffc0) {
-				if (baseline_dct(ctx, len)) break;
-			} else if (hdr == 0xffc4) {
-				define_huffman_table(ctx, len);
-			} else if (hdr == 0xffda) {
-				start_of_scan(ctx, len);
-				/* End immediately after reading the data */
-				break;
-			} else {
-				TRACE("Unknown header\n");
-				fseek(f, len, SEEK_CUR);
+/** Transform 8 coefficients to samples.
+ *
+ * Numbers are cos(k * pi / 16) / 2 with 13 bits after the point.
+ */
+static inline void transform(const int *in, int step, int *out, int out_step,
+    int shift)
+{
+	enum { c1 = 4017, c2 = 3784, c3 = 3406, c4 = 2896, c5 = 2276, c6 = 1567,
+	    c7 = 799 };
+	const int round = 1 << (shift - 1);
+	int s0 = in[0] * c4 + round;
+	int s4 = in[4 * step] * c4;
+	int a = in[2 * step] * c2 + in[6 * step] * c6;
+	int b = in[2 * step] * c6 - in[6 * step] * c2;
+	int even[4] = { s0 + s4 + a, s0 - s4 + b, s0 - s4 - b, s0 + s4 - a };
+	int x1 = in[step], x3 = in[3 * step], x5 = in[5 * step],
+	    x7 = in[7 * step];
+	int odd[4] = {
+		x1 * c1 + x3 * c3 + x5 * c5 + x7 * c7,
+		x1 * c3 - x3 * c7 - x5 * c1 - x7 * c5,
+		x1 * c5 - x3 * c1 + x5 * c7 + x7 * c3,
+		x1 * c7 - x3 * c5 + x5 * c3 - x7 * c1
+	};
+
+	for (int i = 0; i < 4; i++) {
+		out[i * out_step] = (even[i] + odd[i]) >> shift;
+		out[(7 - i) * out_step] = (even[i] - odd[i]) >> shift;
+	}
+}
+
+/** Compute samples of a component from its coefficients. */
+static bool make_samples(jpeg_t *jpeg, component_t *comp)
+{
+	const uint16_t *quant = jpeg->quant[comp->quant];
+	size_t stride = (size_t) comp->width * 8;
+
+	comp->samples = malloc(stride * comp->height * 8);
+	if (comp->samples == NULL)
+		return false;
+
+	for (int by = 0; by < comp->height; by++) {
+		for (int bx = 0; bx < comp->width; bx++) {
+			const int16_t *block = comp->coefs +
+			    ((size_t) by * comp->width + bx) * 64;
+			uint8_t *dest = comp->samples + by * 8 * stride +
+			    bx * 8;
+			int in[64];
+			int half[64];
+			int out[64];
+			int any = 0;
+
+			for (int i = 0; i < 64; i++) {
+				/* More is not possible in a valid picture */
+				int v = block[i] * quant[i];
+
+				in[i] = v > 2047 ? 2047 : v < -2048 ?
+				    -2048 : v;
+				if (i > 0)
+					any |= v;
+			}
+			if (any == 0) {
+				uint8_t v = clamp(((in[0] + 4) >> 3) + 128);
+
+				for (int y = 0; y < 8; y++)
+					memset(dest + y * stride, v, 8);
+				continue;
+			}
+			/* Three more bits are kept between both steps */
+			for (int x = 0; x < 8; x++)
+				transform(in + x, 8, half + x, 8, 10);
+			for (int y = 0; y < 8; y++) {
+				transform(half + y * 8, 1, out + y * 8, 1, 16);
+				for (int x = 0; x < 8; x++) {
+					dest[y * stride + x] =
+					    clamp(out[y * 8 + x] + 128);
+				}
 			}
 		}
 	}
-
-	free(ctx);
-	return 0;
+	free(comp->coefs);
+	comp->coefs = NULL;
+	return true;
 }
+
+/** Get a row of a component in the size of the picture.
+ *
+ * @param jpeg Picture
+ * @param comp Component
+ * @param y Row of the picture
+ * @param row Place for the samples
+ */
+static void get_row(jpeg_t *jpeg, const component_t *comp, int y, uint8_t *row)
+{
+	const size_t stride = (size_t) comp->width * 8;
+	/* Size without the rest of blocks */
+	const int w = round_up(jpeg->width * comp->h, jpeg->hmax);
+	const int h = round_up(jpeg->height * comp->v, jpeg->vmax);
+
+	if (comp->h == jpeg->hmax && comp->v == jpeg->vmax) {
+		memcpy(row, comp->samples + y * stride, jpeg->width);
+		return;
+	}
+
+	/* Position between centers of samples, with 8 bits after the point */
+	int sy = ((2 * y + 1) * comp->v * 128) / jpeg->vmax - 128;
+	if (sy < 0)
+		sy = 0;
+	int y0 = sy >> 8 < h ? sy >> 8 : h - 1;
+	int y1 = y0 + 1 < h ? y0 + 1 : y0;
+	int fy = sy & 255;
+	const uint8_t *a = comp->samples + y0 * stride;
+	const uint8_t *b = comp->samples + y1 * stride;
+
+	for (int x = 0; x < jpeg->width; x++) {
+		int sx = ((2 * x + 1) * comp->h * 128) / jpeg->hmax - 128;
+
+		if (sx < 0)
+			sx = 0;
+		int x0 = sx >> 8 < w ? sx >> 8 : w - 1;
+		int x1 = x0 + 1 < w ? x0 + 1 : x0;
+		int fx = sx & 255;
+		int top = a[x0] * (256 - fx) + a[x1] * fx;
+		int bottom = b[x0] * (256 - fx) + b[x1] * fx;
+
+		row[x] = (top * (256 - fy) + bottom * fy + 32768) >> 16;
+	}
+}
+
+/** Convert samples to colors. */
+static bool make_pixels(jpeg_t *jpeg, uint32_t *pixels)
+{
+	const int w = jpeg->width;
+	uint8_t *rows = malloc((size_t) w * max_components);
+	const uint8_t *s[max_components];
+	bool rgb = jpeg->ncomps == 3 && (jpeg->adobe == 0 ||
+	    (jpeg->adobe < 0 && jpeg->comps[0].id == 'R' &&
+	    jpeg->comps[1].id == 'G' && jpeg->comps[2].id == 'B'));
+	bool cmyk = jpeg->ncomps == 4 && jpeg->adobe != 2;
+
+	if (rows == NULL)
+		return false;
+	for (int i = 0; i < max_components; i++)
+		s[i] = rows + (size_t) i * w;
+
+	for (int y = 0; y < jpeg->height; y++) {
+		uint32_t *out = pixels + (size_t) y * w;
+
+		for (int i = 0; i < jpeg->ncomps; i++)
+			get_row(jpeg, &jpeg->comps[i], y, rows + (size_t) i * w);
+		for (int x = 0; x < w; x++) {
+			int r = s[0][x];
+			int g = r;
+			int b = r;
+
+			if (rgb || cmyk) {
+				g = s[1][x];
+				b = s[2][x];
+			} else if (jpeg->ncomps >= 3) {
+				int cb = s[1][x] - 128;
+				int cr = s[2][x] - 128;
+				int l = r * 65536 + 32768;
+
+				r = clamp((l + 91881 * cr) >> 16);
+				g = clamp((l - 22554 * cb - 46802 * cr) >> 16);
+				b = clamp((l + 116130 * cb) >> 16);
+			}
+			if (jpeg->ncomps == 4) {
+				/* Programs of Adobe store inverted colors */
+				int k = s[3][x];
+
+				if (jpeg->adobe < 0) {
+					r = 255 - r;
+					g = 255 - g;
+					b = 255 - b;
+					k = 255 - k;
+				}
+				r = (r * k + 127) / 255;
+				g = (g * k + 127) / 255;
+				b = (b * k + 127) / 255;
+			}
+			out[x] = 0xff000000 | r << 16 | g << 8 | b;
+		}
+	}
+	free(rows);
+	return true;
+}
+
+int check_sprite_jpeg(FILE *f)
+{
+	return fgetc(f) == 0xff && fgetc(f) == 0xd8 && fgetc(f) == 0xff;
+}
+
+/** Load a picture.
+ *
+ * @param sprite Place to store the picture
+ * @param f File
+ * @return Zero on success
+ */
+int load_sprite_jpeg(sprite_t *sprite, FILE *f)
+{
+	jpeg_t *jpeg = calloc(1, sizeof(jpeg_t));
+	uint32_t *pixels = NULL;
+	uint8_t *data = NULL;
+	bool ok = false;
+	long size;
+
+	if (jpeg == NULL)
+		return 1;
+	if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) <= 0 ||
+	    size > MAX_FILE || fseek(f, 0, SEEK_SET) != 0)
+		goto finish;
+	data = malloc(size);
+	if (data == NULL || fread(data, 1, size, f) != (size_t) size)
+		goto finish;
+
+	jpeg->data = data;
+	jpeg->size = size;
+	jpeg->adobe = -1;
+	ok = read_all(jpeg);
+	for (int i = 0; ok && i < jpeg->ncomps; i++)
+		ok = make_samples(jpeg, &jpeg->comps[i]);
+	if (ok) {
+		pixels = malloc((size_t) jpeg->width * jpeg->height *
+		    sizeof(uint32_t));
+		ok = pixels != NULL && make_pixels(jpeg, pixels);
+	}
+	if (ok) {
+		memset(sprite, 0, sizeof(*sprite));
+		sprite->width = jpeg->width;
+		sprite->height = jpeg->height;
+		sprite->bitmap = pixels;
+		pixels = NULL;
+	}
+finish:
+	for (int i = 0; i < max_components; i++) {
+		free(jpeg->comps[i].coefs);
+		free(jpeg->comps[i].samples);
+	}
+	free(pixels);
+	free(data);
+	free(jpeg);
+	return ok ? 0 : 1;
+}
+
+/** @}
+ */
