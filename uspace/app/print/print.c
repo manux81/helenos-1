@@ -55,6 +55,7 @@ static void print_syntax(void)
 	    "%s -p <printer> <file>...  print on printer with this number\n"
 	    "%s -d <file>               choose settings in a window\n"
 	    "%s -l                      show printers and jobs\n"
+	    "%s -f                      find printers in the network\n"
 	    "%s -a <address> [<name>]   add printer\n"
 	    "%s -r <printer>            remove printer\n"
 	    "%s -s <printer>            make it the default printer\n"
@@ -62,7 +63,7 @@ static void print_syntax(void)
 	    "%s -w <job>                wait until a job ends\n"
 	    "Address is for example ipp://192.168.1.20/ipp/print or "
 	    "file:/vol/DATA/Printed\n", NAME, NAME, NAME, NAME, NAME, NAME,
-	    NAME, NAME, NAME);
+	    NAME, NAME, NAME, NAME);
 }
 
 static errno_t list_all(print_t *print)
@@ -191,8 +192,8 @@ int main(int argc, char *argv[])
 	print_t *print;
 	errno_t rc;
 
-	if (argc < 2 || (option != '\0' && option != 'l' && arg == NULL) ||
-	    (option != '\0' && str_chr("adlprscw", option) == NULL)) {
+	if (argc < 2 || (option != '\0' && option != 'l' && option != 'f' && arg == NULL) ||
+	    (option != '\0' && str_chr("adflprscw", option) == NULL)) {
 		print_syntax();
 		return 1;
 	}
@@ -212,6 +213,14 @@ int main(int argc, char *argv[])
 	switch (option) {
 	case 'l':
 		rc = list_all(print);
+		break;
+	case 'f':
+		rc = print_discover(print);
+		/* The service listens for three seconds */
+		if (rc == EOK) {
+			fibril_usleep(3500000);
+			rc = list_all(print);
+		}
 		break;
 	case 'a':
 		rc = print_add_printer(print, argc > 3 ? argv[3] : NULL, arg,

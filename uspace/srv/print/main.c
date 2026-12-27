@@ -216,6 +216,12 @@ static void with_id(ipc_call_t *icall, errno_t (*func)(print_id_t))
 	async_answer_0(icall, rc);
 }
 
+static errno_t discover(print_id_t id)
+{
+	(void) id;
+	return queue_discover();
+}
+
 static void print_connection(ipc_call_t *icall, void *arg)
 {
 	client_t client = { .job = 0 };
@@ -256,6 +262,9 @@ static void print_connection(ipc_call_t *icall, void *arg)
 			break;
 		case PRINT_CHECK_PRINTER:
 			with_id(&call, queue_check_printer);
+			break;
+		case PRINT_DISCOVER:
+			with_id(&call, discover);
 			break;
 		case PRINT_GET_JOBS:
 			get_jobs(&call);

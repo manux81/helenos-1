@@ -110,6 +110,27 @@ static errno_t fill_rect(layout_t *l, vgfx_fix_t x, vgfx_fix_t y, vgfx_fix_t w,
 	return vgfx_fill(l->ctx, l->path, vgfx_fill_nonzero);
 }
 
+/** Get how much of an element should be on the same page as a heading above. */
+static vgfx_fix_t least_height(const layout_t *l, const element_t *el)
+{
+	int64_t height = VGFX_FIX(32);
+
+	if (el == NULL)
+		return 0;
+	if (el->kind == el_chart)
+		height = el->height + VGFX_FIX(8);
+	else if (el->kind == el_drawing)
+		height = el->height;
+	else if (el->kind == el_image)
+		height = (int64_t) (el->width < l->width ? el->width :
+		    l->width) * el->image.height / el->image.width +
+		    VGFX_FIX(20);
+	else if (el->kind == el_table)
+		height = (int64_t) el->table.size * 6;
+	/* Large things are alone on their page anyway */
+	return height < (l->bottom - l->top) * 3 / 4 ? height : VGFX_FIX(32);
+}
+
 static errno_t layout_text(layout_t *l, const element_t *el)
 {
 	const doc_style_t *st = &el->style;
@@ -135,7 +156,7 @@ static errno_t layout_text(layout_t *l, const element_t *el)
 			height *= 2;
 		if (i == 0 && st->keep)
 			height = (int64_t) text->height * text->nlines +
-			    st->after + VGFX_FIX(32);
+			    st->after + least_height(l, el->next);
 		rc = need(l, vgfx_fix_sat(height));
 		if (rc != EOK)
 			break;

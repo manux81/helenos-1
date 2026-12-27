@@ -88,6 +88,10 @@ typedef struct udp {
 	fibril_condvar_t cv;
 	/** Set to @a true when callback connection handler has terminated */
 	bool cb_done;
+	/** Messages are being received */
+	bool receiving;
+	/** Service is being closed, do not receive more messages */
+	bool closing;
 } udp_t;
 
 extern errno_t udp_create(udp_t **);

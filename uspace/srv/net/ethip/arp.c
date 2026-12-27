@@ -103,6 +103,17 @@ errno_t arp_translate(ethip_nic_t *nic, addr32_t src_addr, addr32_t ip_addr,
 		return EOK;
 	}
 
+	/* Multicast addresses are mapped to Ethernet, nobody answers for them */
+	if ((ip_addr >> 28) == 0xe) {
+		const uint8_t mac[ETH_ADDR_SIZE] = {
+			0x01, 0x00, 0x5e, (ip_addr >> 16) & 0x7f,
+			(ip_addr >> 8) & 0xff, ip_addr & 0xff
+		};
+
+		eth_addr_decode(mac, mac_addr);
+		return EOK;
+	}
+
 	errno_t rc = atrans_lookup(ip_addr, mac_addr);
 	if (rc == EOK)
 		return EOK;

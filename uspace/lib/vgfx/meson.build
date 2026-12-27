@@ -38,6 +38,7 @@ src = files(
 	'src/matrix.c',
 	'src/path.c',
 	'src/pdf.c',
+	'src/pwg.c',
 	'src/raster.c',
 	'src/record.c',
 	'src/sfnt.c',

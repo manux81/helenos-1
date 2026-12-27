@@ -174,6 +174,11 @@ static errno_t inet_find_dir(inet_addr_t *src, inet_addr_t *dest, uint8_t tos,
 			dir->ldest = sr->router;
 			dir->dtype = dt_router;
 		}
+		/* Multicast is for the local network, not for a router */
+		if (dest->version == ip_v4 && (dest->addr >> 28) == 0xe) {
+			dir->ldest = *dest;
+			dir->dtype = dt_direct;
+		}
 	}
 
 	if (dir->aobj == NULL) {

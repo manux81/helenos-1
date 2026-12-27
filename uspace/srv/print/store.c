@@ -130,6 +130,14 @@ void store_job_path(print_id_t id, char *path, size_t size)
 	(void) snprintf(path, size, "%s/%08" PRIu32 ".dat", dir, id);
 }
 
+/** Get name of the file with certificates of printers, which the user can
+ * add if they are not signed by a known authority.
+ */
+void store_cert_path(char *path, size_t size)
+{
+	(void) snprintf(path, size, "%s/ca.pem", dir);
+}
+
 static errno_t set_num(sif_node_t *node, const char *name, int64_t value)
 {
 	char buf[24];

@@ -40,6 +40,7 @@
 #include <inet/endpoint.h>
 #include <inet/host.h>
 #include <inet/tcp.h>
+#include <inttypes.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
@@ -82,6 +83,8 @@ struct https {
 	body_t body;
 	/** Response is being received or was not read to the end */
 	bool busy;
+	/** Body of the request is being sent in chunks */
+	bool chunked;
 	/** Error of the network below TLS */
 	errno_t net_rc;
 	char error[256];
@@ -333,7 +336,8 @@ static bool is_private(const inet_addr_t *addr)
 	if (inet_addr_get(addr, &v4, NULL) != ip_v4)
 		return false;
 	return (v4 >> 24) == 10 || (v4 >> 24) == 127 ||
-	    (v4 >> 20) == ((172 << 4) | 1) || (v4 >> 16) == ((192 << 8) | 168);
+	    (v4 >> 20) == ((172 << 4) | 1) || (v4 >> 16) == ((192 << 8) | 168) ||
+	    (v4 >> 16) == ((169 << 8) | 254);
 }
 
 /** Connect to a server using the given version of IP.
@@ -352,7 +356,8 @@ static errno_t net_connect(https_t *https, const char *host, ip_ver_t ver)
 
 	inet_ep2_init(&epp);
 	epp.remote.port = https->params.port;
-	rc = inet_host_plookup_one(host, ver, &epp.remote.addr, NULL, &msg);
+	rc = inet_host_plookup_one(https->params.address != NULL ?
+	    https->params.address : host, ver, &epp.remote.addr, NULL, &msg);
 	if (rc != EOK) {
 		return set_error(https, rc, "Cannot find address of %s, is the "
 		    "network connected?", host);
@@ -516,6 +521,7 @@ errno_t https_connect(const https_params_t *params, https_t **rhttps,
 	/* The name does not have to be valid any more */
 	https->params.host = NULL;
 	https->params.ca_file = NULL;
+	https->params.address = NULL;
 	*rhttps = https;
 	return EOK;
 }
@@ -550,6 +556,19 @@ static errno_t ssl_body_read(void *arg, void *data, size_t size, size_t *rn)
 		return set_tls_error(https, "Cannot receive", ret);
 	*rn = ret;
 	return EOK;
+}
+
+/** Receive headers of the response. */
+static errno_t receive_response(https_t *https, int *rstatus)
+{
+	errno_t rc;
+
+	body_fini(&https->body);
+	body_init(&https->body, ssl_body_read, https);
+	rc = body_start(&https->body, false, rstatus);
+	if (rc != EOK && https->error[0] == '\0')
+		(void) set_error(https, rc, "The response is not valid");
+	return rc;
 }
 
 /** Send a request and receive headers of the response.
@@ -588,13 +607,79 @@ errno_t https_request(https_t *https, const char *method, const char *target,
 		rc = https_write(https, data, size);
 	if (rc != EOK)
 		return rc;
+	return receive_response(https, rstatus);
+}
 
-	body_fini(&https->body);
-	body_init(&https->body, ssl_body_read, https);
-	rc = body_start(&https->body, false, rstatus);
-	if (rc != EOK && https->error[0] == '\0')
-		(void) set_error(https, rc, "The response is not valid");
+/** Start sending a request.
+ *
+ * Its body is sent by https_request_data() in parts of any size.
+ *
+ * @param https Connection
+ * @param method Method
+ * @param target Path including query
+ * @param headers Lines with headers ended by CR LF, must include Host
+ * @param size Size of the body or HTTPS_UNKNOWN_SIZE
+ * @return EOK on success or an error code
+ */
+errno_t https_request_begin(https_t *https, const char *method,
+    const char *target, const char *headers, uint64_t size)
+{
+	char length[64];
+	char *head;
+	errno_t rc;
+
+	https->chunked = size == HTTPS_UNKNOWN_SIZE;
+	if (https->chunked)
+		str_cpy(length, sizeof(length), "Transfer-Encoding: chunked");
+	else
+		(void) snprintf(length, sizeof(length), "Content-Length: %"
+		    PRIu64, size);
+	if (asprintf(&head, "%s %s HTTP/1.1\r\n%s%s\r\n"
+	    "Accept-Encoding: identity\r\n\r\n", method, target, headers,
+	    length) < 0)
+		return ENOMEM;
+	https->busy = true;
+	rc = https_write(https, head, str_size(head));
+	free(head);
 	return rc;
+}
+
+/** Send next part of the body of a request. */
+errno_t https_request_data(https_t *https, const void *data, size_t size)
+{
+	uint8_t *chunk;
+	size_t len;
+	errno_t rc;
+
+	/* An empty chunk would be the end */
+	if (size == 0)
+		return EOK;
+	if (!https->chunked)
+		return https_write(https, data, size);
+
+	/* Some servers do not wait for the rest of a divided length, so it is
+	 * sent together with the data
+	 */
+	chunk = malloc(size + 24);
+	if (chunk == NULL)
+		return ENOMEM;
+	len = snprintf((char *) chunk, 20, "%zx\r\n", size);
+	memcpy(chunk + len, data, size);
+	memcpy(chunk + len + size, "\r\n", 2);
+	rc = https_write(https, chunk, len + size + 2);
+	free(chunk);
+	return rc;
+}
+
+/** Finish the request and receive headers of the response. */
+errno_t https_request_end(https_t *https, int *rstatus)
+{
+	errno_t rc = https->chunked ? https_write(https, "0\r\n\r\n", 5) :
+	    EOK;
+
+	if (rc != EOK)
+		return rc;
+	return receive_response(https, rstatus);
 }
 
 /** Read from the body of the response.

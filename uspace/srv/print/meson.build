@@ -26,10 +26,19 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'print', 'doc', 'sif' ]
+deps = [ 'print', 'doc', 'sif', 'https', 'inet', 'vgfx' ]
 src = files(
 	'file.c',
+	'ipp.c',
+	'ippdrv.c',
 	'main.c',
+	'mdns.c',
 	'queue.c',
 	'store.c',
+)
+
+test_src = files(
+	'ipp.c',
+	'test/ipp.c',
+	'test/main.c',
 )

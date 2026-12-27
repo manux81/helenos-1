@@ -126,6 +126,13 @@ void udp_destroy(udp_t *udp)
 	if (udp == NULL)
 		return;
 
+	/* The session must not be used by a message that has just come */
+	fibril_mutex_lock(&udp->lock);
+	udp->closing = true;
+	while (udp->receiving)
+		fibril_condvar_wait(&udp->cv, &udp->lock);
+	fibril_mutex_unlock(&udp->lock);
+
 	async_hangup(udp->sess);
 
 	fibril_mutex_lock(&udp->lock);
@@ -467,18 +474,20 @@ static void udp_ev_data(udp_t *udp, ipc_call_t *icall)
 	udp_assoc_t *assoc;
 	errno_t rc;
 
-	while (true) {
+	fibril_mutex_lock(&udp->lock);
+	udp->receiving = true;
+	fibril_mutex_unlock(&udp->lock);
+
+	while (!udp->closing) {
 		rc = udp_rmsg_info(udp, &rmsg);
 		if (rc != EOK) {
 			break;
 		}
 
+		/* Messages for an association that is gone are discarded */
 		rc = udp_assoc_get(udp, rmsg.assoc_id, &assoc);
-		if (rc != EOK) {
-			continue;
-		}
-
-		if (assoc->cb != NULL && assoc->cb->recv_msg != NULL)
+		if (rc == EOK && assoc->cb != NULL &&
+		    assoc->cb->recv_msg != NULL)
 			assoc->cb->recv_msg(assoc, &rmsg);
 
 		rc = udp_rmsg_discard(udp);
@@ -486,6 +495,11 @@ static void udp_ev_data(udp_t *udp, ipc_call_t *icall)
 			break;
 		}
 	}
+
+	fibril_mutex_lock(&udp->lock);
+	udp->receiving = false;
+	fibril_mutex_unlock(&udp->lock);
+	fibril_condvar_broadcast(&udp->cv);
 
 	async_answer_0(icall, EOK);
 }

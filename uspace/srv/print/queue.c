@@ -49,6 +49,7 @@
 #include <time.h>
 #include <vfs/vfs.h>
 #include <print/print.h>
+#include "mdns.h"
 #include "print.h"
 
 enum {
@@ -67,7 +68,8 @@ sysarg_t version = 1;
 static print_id_t last_id;
 
 static const backend_t *const backends[] = {
-	&file_backend
+	&file_backend,
+	&ipp_backend
 };
 
 static errno_t printer_fibril(void *);
@@ -341,6 +343,77 @@ errno_t queue_check_printer(print_id_t id)
 	if (printer == NULL)
 		return ENOENT;
 	start_check(printer);
+	return EOK;
+}
+
+/** Add printer found in the network. Called with the lock held. */
+static void add_found(const print_printer_info_t *found)
+{
+	print_printer_info_t info = *found;
+	printer_t *printer;
+	errno_t rc;
+
+	info.found = true;
+	info.id = 0;
+	printer = add_printer(&info, &rc);
+	if (printer == NULL)
+		return;
+	list_foreach(printers, printers, printer_t, other) {
+		if (other != printer && !other->removed &&
+		    str_cmp(other->info.uri, printer->info.uri) == 0) {
+			list_remove(&printer->printers);
+			free(printer);
+			return;
+		}
+	}
+	printer->info.id = ++last_id;
+	queue_changed();
+}
+
+static bool discovering;
+
+static errno_t discover_fibril(void *arg)
+{
+	print_printer_info_t *found = NULL;
+	size_t count = 0;
+
+	(void) arg;
+	(void) mdns_discover(&found, &count);
+
+	fibril_mutex_lock(&lock);
+	list_foreach_safe(printers, cur, next) {
+		printer_t *printer = list_get_instance(cur, printer_t, printers);
+		bool here = !printer->info.found;
+
+		/* Printers that were turned off are not offered any more */
+		for (size_t i = 0; i < count && !here; i++)
+			here = str_cmp(found[i].uri, printer->info.uri) == 0;
+		if (!here && !printer->removed) {
+			printer->removed = true;
+			release_printer(printer);
+		}
+	}
+	for (size_t i = 0; i < count; i++)
+		add_found(&found[i]);
+	discovering = false;
+	queue_changed();
+	fibril_mutex_unlock(&lock);
+	free(found);
+	return EOK;
+}
+
+/** Look for printers in the network. */
+errno_t queue_discover(void)
+{
+	fid_t fibril;
+
+	if (discovering)
+		return EOK;
+	fibril = fibril_create(discover_fibril, NULL);
+	if (fibril == 0)
+		return ENOMEM;
+	discovering = true;
+	fibril_add_ready(fibril);
 	return EOK;
 }
 

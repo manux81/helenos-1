@@ -110,11 +110,13 @@ typedef struct backend {
 } backend_t;
 
 extern const backend_t file_backend;
+extern const backend_t ipp_backend;
 
 /* store.c */
 extern void store_open(void);
 extern bool store_persistent(void);
 extern void store_job_path(print_id_t, char *, size_t);
+extern void store_cert_path(char *, size_t);
 extern errno_t store_save_job(const job_t *);
 extern void store_remove_data(print_id_t);
 extern void store_remove_job(print_id_t);
@@ -136,6 +138,7 @@ extern errno_t queue_add_printer(const print_new_printer_t *, print_id_t *);
 extern errno_t queue_remove_printer(print_id_t);
 extern errno_t queue_set_default(print_id_t);
 extern errno_t queue_check_printer(print_id_t);
+extern errno_t queue_discover(void);
 extern errno_t queue_create_job(const print_params_t *, print_id_t *, FILE **);
 extern errno_t queue_close_job(print_id_t, FILE *, bool);
 extern errno_t queue_cancel_job(print_id_t);
