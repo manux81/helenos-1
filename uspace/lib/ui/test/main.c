@@ -33,6 +33,7 @@ PCUT_INIT;
 PCUT_IMPORT(accel);
 PCUT_IMPORT(control);
 PCUT_IMPORT(checkbox);
+PCUT_IMPORT(choice);
 PCUT_IMPORT(clickmatic);
 PCUT_IMPORT(entry);
 PCUT_IMPORT(file_dialog);

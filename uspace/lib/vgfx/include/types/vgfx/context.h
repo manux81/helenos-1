@@ -39,6 +39,7 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <types/vgfx/font.h>
 #include <types/vgfx/matrix.h>
 #include <types/vgfx/path.h>
 #include <types/vgfx/stroke.h>
@@ -149,6 +150,10 @@ typedef struct {
 	/** Draw image to a rectangle */
 	errno_t (*image)(void *, const vgfx_state_t *, const vgfx_image_t *,
 	    const vgfx_rect_t *);
+	/** Draw glyphs with the paint for filling, can be @c NULL. ENOTSUP
+	 * means that their outlines should be filled instead.
+	 */
+	errno_t (*glyphs)(void *, const vgfx_state_t *, const vgfx_run_t *);
 	/** Destroy backend, can be @c NULL */
 	void (*destroy)(void *);
 } vgfx_backend_ops_t;

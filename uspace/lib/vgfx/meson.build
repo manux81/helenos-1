@@ -34,10 +34,13 @@ src = files(
 	'src/context.c',
 	'src/fix.c',
 	'src/flatten.c',
+	'src/font.c',
 	'src/matrix.c',
 	'src/path.c',
 	'src/pdf.c',
 	'src/raster.c',
+	'src/record.c',
+	'src/sfnt.c',
 	'src/stroke.c',
 )
 
@@ -48,5 +51,6 @@ test_src = files(
 	'test/main.c',
 	'test/matrix.c',
 	'test/path.c',
+	'test/record.c',
 	'test/stroke.c',
 )

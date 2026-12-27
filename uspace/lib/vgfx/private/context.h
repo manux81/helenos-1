@@ -39,6 +39,7 @@
 #include <types/vgfx/context.h>
 
 extern const vgfx_state_t *vgfx_context_get_state(vgfx_context_t *);
+extern errno_t vgfx_context_glyphs(vgfx_context_t *, const vgfx_run_t *);
 extern void vgfx_clip_release(vgfx_clip_t *);
 
 #endif

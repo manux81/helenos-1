@@ -1,2 +1,2 @@
-deps = [ 'vgfx', 'toaru' ]
+deps = [ 'doc', 'print', 'vgfx' ]
 src = files('pdfdemo.c')

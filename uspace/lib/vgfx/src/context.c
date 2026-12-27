@@ -399,6 +399,14 @@ errno_t vgfx_draw_image(vgfx_context_t *ctx, const vgfx_image_t *image,
 	return ctx->ops->image(ctx->arg, &ctx->state, image, &rect);
 }
 
+/** Pass glyphs to a backend which can use them. */
+errno_t vgfx_context_glyphs(vgfx_context_t *ctx, const vgfx_run_t *run)
+{
+	if (ctx->ops->glyphs == NULL)
+		return ENOTSUP;
+	return ctx->ops->glyphs(ctx->arg, &ctx->state, run);
+}
+
 /** Initialize paint with a single color. */
 void vgfx_paint_solid_init(vgfx_paint_t *paint, vgfx_color_t color)
 {

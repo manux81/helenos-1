@@ -42,6 +42,7 @@ PCUT_IMPORT(context);
 PCUT_IMPORT(fix);
 PCUT_IMPORT(matrix);
 PCUT_IMPORT(path);
+PCUT_IMPORT(record);
 PCUT_IMPORT(stroke);
 
 PCUT_MAIN();

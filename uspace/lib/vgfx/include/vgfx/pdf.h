@@ -37,33 +37,13 @@
 
 /** A PDF document owns its page context, but not the output stream. */
 typedef struct vgfx_pdf vgfx_pdf_t;
-typedef struct vgfx_pdf_font vgfx_pdf_font_t;
-
-/** Metrics in 1/1000 em, supplied by the existing font engine. */
-typedef struct {
-	const char *name; /* PostScript name, ASCII letters/digits/hyphens */
-	int bbox[4];
-	int ascent, descent;
-} vgfx_pdf_font_info_t;
-
-/** A mapped glyph from the existing font engine, not a second font parser. */
-typedef struct {
-	uint32_t unicode;
-	uint16_t glyph;
-	uint16_t width; /* advance in 1/1000 em */
-} vgfx_pdf_glyph_t;
-
-/** Embed a complete, licensed TrueType font from a readable stream. */
-extern errno_t vgfx_pdf_embed_font(vgfx_pdf_t *, FILE *,
-    const vgfx_pdf_font_info_t *, vgfx_pdf_font_t **);
-/** Draw a mapped run at its baseline with the current page fill and CTM. */
-extern errno_t vgfx_pdf_draw_glyphs(vgfx_pdf_t *, vgfx_pdf_font_t *,
-    vgfx_fix_t, vgfx_fix_t, vgfx_fix_t, const vgfx_pdf_glyph_t *, size_t);
 
 typedef enum {
 	vgfx_paper_a4,
 	vgfx_paper_a3,
-	vgfx_paper_letter
+	vgfx_paper_letter,
+	vgfx_paper_a5,
+	vgfx_paper_legal
 } vgfx_paper_t;
 
 /** Physical dimensions in 1/72-inch points. */

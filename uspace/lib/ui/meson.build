@@ -30,6 +30,7 @@ deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'clipboard', 'toaru', 
 src = files(
 	'src/accel.c',
 	'src/checkbox.c',
+	'src/choice.c',
 	'src/clickmatic.c',
 	'src/control.c',
 	'src/dummygc.c',
@@ -67,6 +68,7 @@ src = files(
 test_src = files(
 	'test/accel.c',
 	'test/checkbox.c',
+	'test/choice.c',
 	'test/clickmatic.c',
 	'test/control.c',
 	'test/entry.c',

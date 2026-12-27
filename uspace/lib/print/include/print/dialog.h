@@ -26,45 +26,32 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* Host-only lifecycle and unsupported-operation regression. */
-#include <assert.h>
-#include <errno.h>
-#include <stdio.h>
-#include <vgfx/context.h>
-#include <vgfx/fix.h>
-#include <vgfx/path.h>
-#include <vgfx/pdf.h>
+/** @addtogroup libprint
+ * @{
+ */
+/**
+ * @file Print dialog
+ */
 
-int main(void)
-{
-	FILE *file = tmpfile();
-	assert(file);
-	vgfx_pdf_t *pdf = NULL;
-	assert(vgfx_pdf_create(file, "bad \xc3\xa0", &pdf) == ENOTSUP);
-	assert(pdf == NULL);
-	assert(ftell(file) == 0);
-	assert(vgfx_pdf_create(file, "Lifecycle", &pdf) == EOK);
-	assert(vgfx_pdf_finish(pdf) == EINVAL);
-	vgfx_context_t *ctx = NULL;
-	assert(vgfx_pdf_begin_page(pdf, 0, VGFX_FIX(20), &ctx) == EINVAL);
-	assert(vgfx_pdf_begin_page(pdf, VGFX_FIX(20), VGFX_FIX(20), &ctx) == EOK);
-	vgfx_context_t *other;
-	assert(vgfx_pdf_begin_page(pdf, VGFX_FIX(20), VGFX_FIX(20), &other) == EINVAL);
-	assert(vgfx_pdf_finish(pdf) == EINVAL);
-	vgfx_path_t *path;
-	assert(vgfx_path_create(&path) == EOK);
-	assert(vgfx_path_rect(path, 0, 0, VGFX_FIX(10), VGFX_FIX(10)) == EOK);
-	vgfx_paint_t paint;
-	vgfx_paint_linear_init(&paint, 0, 0, VGFX_FIX(10), 0);
-	assert(vgfx_paint_add_stop(&paint, 0, 0xff000000) == EOK);
-	assert(vgfx_paint_add_stop(&paint, vgfx_fix_one, 0xffffffff) == EOK);
-	assert(vgfx_set_fill_paint(ctx, &paint) == EOK);
-	assert(vgfx_fill(ctx, path, vgfx_fill_nonzero) == ENOTSUP);
-	assert(vgfx_pdf_end_page(pdf) == ENOTSUP);
-	assert(vgfx_pdf_finish(pdf) == ENOTSUP);
-	vgfx_path_destroy(path);
-	vgfx_pdf_destroy(pdf);
-	assert(fclose(file) == 0);
-	puts("PDF error and lifecycle tests passed");
-	return 0;
-}
+#ifndef _PRINT_DIALOG_H
+#define _PRINT_DIALOG_H
+
+#include <errno.h>
+#include <stdbool.h>
+#include <types/doc/story.h>
+#include <types/print/dialog.h>
+#include <types/ui/ui.h>
+
+extern errno_t print_dialog_create(ui_t *, const print_source_t *,
+    const doc_setup_t *, print_dialog_t **);
+extern void print_dialog_set_cb(print_dialog_t *, print_dialog_cb_t *, void *);
+extern void print_dialog_destroy(print_dialog_t *);
+
+extern errno_t print_dialog_run(const print_source_t *, const doc_setup_t *,
+    bool *);
+extern void print_source_story(const doc_story_t *, print_source_t *);
+
+#endif
+
+/** @}
+ */

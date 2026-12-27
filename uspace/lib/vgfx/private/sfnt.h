@@ -26,21 +26,24 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/* Bridge between the existing Toaru TrueType engine and libvgfx PDF output. */
-#ifndef _TOARU_PDF_H
-#define _TOARU_PDF_H
+/** @addtogroup libvgfx
+ * @{
+ */
+/**
+ * @file Subset of a TrueType font
+ */
 
-#include <vgfx/pdf.h>
+#ifndef _VGFX_PRIVATE_SFNT_H
+#define _VGFX_PRIVATE_SFNT_H
 
-typedef struct tt_pdf_font tt_pdf_font_t;
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
 
-/** Open a trusted, embeddable TrueType file with the existing parser. Name
- * is its PostScript name. The PDF document owns the embedded resource. */
-extern errno_t tt_pdf_font_open(vgfx_pdf_t *, const char *, const char *,
-    tt_pdf_font_t **);
-extern void tt_pdf_font_close(tt_pdf_font_t *);
-/** Draw a single UTF-8 line at the baseline, using the active page context. */
-extern errno_t tt_pdf_text(tt_pdf_font_t *, vgfx_fix_t, vgfx_fix_t,
-    vgfx_fix_t, const char *);
+extern errno_t vgfx_sfnt_subset(const uint8_t *, size_t, uint8_t *, uint8_t **,
+    size_t *);
 
 #endif
+
+/** @}
+ */

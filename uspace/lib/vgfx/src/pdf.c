@@ -38,9 +38,13 @@
 #include <str.h>
 #include <vgfx/context.h>
 #include <vgfx/fix.h>
+#include <vgfx/font.h>
+#include <vgfx/matrix.h>
 #include <vgfx/path.h>
 #include <vgfx/pdf.h>
+#include <vgfx/stroke.h>
 #include "../private/context.h"
+#include "../private/sfnt.h"
 
 /* The catalog, page tree and shared resources use reserved object IDs. */
 enum { catalog_id = 1, pages_id, resources_id, info_id, first_id };
@@ -50,14 +54,22 @@ typedef struct {
 	size_t len, cap;
 } buffer_t;
 
-struct vgfx_pdf_font {
+/** Font used by the document */
+typedef struct vgfx_pdf_font {
 	struct vgfx_pdf_font *next;
-	vgfx_pdf_t *pdf;
+	vgfx_font_t *font;
 	char name[80];
-	size_t id, descendant, descriptor, cmap, gidmap;
-	vgfx_pdf_glyph_t *glyphs;
+	size_t id, descendant, descriptor, cmap, gidmap, file;
+	vgfx_glyph_t *glyphs;
 	size_t nglyphs, cap;
-};
+} vgfx_pdf_font_t;
+
+/** Image that is already in the document */
+typedef struct {
+	size_t id;
+	int width, height;
+	uint64_t hash;
+} pdf_image_t;
 
 struct vgfx_pdf {
 	FILE *out;
@@ -67,7 +79,9 @@ struct vgfx_pdf {
 	uint64_t *offsets;
 	size_t nobjects, object_cap;
 	size_t *pages, npages, page_cap;
-	size_t *images, nimages, image_cap;
+	pdf_image_t *images;
+	size_t nimages, image_cap;
+	size_t *shadings, nshadings, shading_cap;
 	size_t alpha[256];
 	vgfx_pdf_font_t *fonts;
 	vgfx_context_t *context;
@@ -265,9 +279,97 @@ static errno_t supported(vgfx_pdf_t *pdf, const vgfx_state_t *state,
 {
 	if (pdf->error != EOK)
 		return pdf->error;
-	if (state->op != vgfx_op_over || (paint && paint->kind != vgfx_paint_solid))
+	if (state->op != vgfx_op_over)
 		return fail(pdf, ENOTSUP);
+	/* Gradients can only be transparent as a whole */
+	for (size_t i = 1; paint && paint->kind != vgfx_paint_solid &&
+	    i < paint->nstops; ++i)
+		if (paint->stops[i].color >> 24 != paint->stops[0].color >> 24)
+			return fail(pdf, ENOTSUP);
 	return EOK;
+}
+
+/* Colors of a gradient stop as an array for a shading function. */
+static void stop_color(vgfx_pdf_t *pdf, const char *key, vgfx_color_t c)
+{
+	emit(pdf, false, "/%s [", key);
+	for (int shift = 16; shift >= 0; shift -= 8)
+		number(pdf, false, VGFX_FRAC((c >> shift) & 255, 255));
+	emit(pdf, false, "] ");
+}
+
+/* Write gradient as a native shading, colors between stops are computed by
+ * the reader. */
+static size_t shading(vgfx_pdf_t *pdf, const vgfx_paint_t *paint)
+{
+	vgfx_stop_t stops[vgfx_stops_max + 2];
+	size_t n = 0;
+
+	/* The function has to be defined from 0 to 1 */
+	if (paint->stops[0].offset > 0)
+		stops[n++] = (vgfx_stop_t) { 0, paint->stops[0].color };
+	for (size_t i = 0; i < paint->nstops; ++i)
+		stops[n++] = paint->stops[i];
+	if (n == 1 || stops[n - 1].offset < vgfx_fix_one) {
+		stops[n] = (vgfx_stop_t) { vgfx_fix_one, stops[n - 1].color };
+		++n;
+	}
+
+	size_t id = reserve(pdf);
+	errno_t rc = grow((void **)&pdf->shadings, &pdf->shading_cap,
+	    pdf->nshadings + 1, sizeof(size_t));
+	if (rc != EOK) {
+		fail(pdf, rc);
+		return 0;
+	}
+	pdf->shadings[pdf->nshadings++] = id;
+
+	object(pdf, id);
+	emit(pdf, false, "<< /ShadingType %d /ColorSpace /DeviceRGB "
+	    "/Extend [true true] /Coords [",
+	    paint->kind == vgfx_paint_linear ? 2 : 3);
+	number(pdf, false, paint->p0.x);
+	number(pdf, false, paint->p0.y);
+	if (paint->kind == vgfx_paint_linear) {
+		number(pdf, false, paint->p1.x);
+		number(pdf, false, paint->p1.y);
+	} else {
+		emit(pdf, false, "0 ");
+		number(pdf, false, paint->p0.x);
+		number(pdf, false, paint->p0.y);
+		number(pdf, false, paint->radius);
+	}
+	emit(pdf, false, "] /Function << /FunctionType 3 /Domain [0 1] "
+	    "/Bounds [");
+	for (size_t i = 1; i + 1 < n; ++i)
+		number(pdf, false, stops[i].offset);
+	emit(pdf, false, "] /Encode [");
+	for (size_t i = 1; i < n; ++i)
+		emit(pdf, false, "0 1 ");
+	emit(pdf, false, "] /Functions [\n");
+	for (size_t i = 1; i < n; ++i) {
+		emit(pdf, false, "<< /FunctionType 2 /N 1 /Domain [0 1] ");
+		stop_color(pdf, "C0", stops[i - 1].color);
+		stop_color(pdf, "C1", stops[i].color);
+		emit(pdf, false, ">>\n");
+	}
+	emit(pdf, false, "] >> >>");
+	endobj(pdf);
+	return id;
+}
+
+/* Fill a path with a gradient. */
+static errno_t fill_gradient(vgfx_pdf_t *pdf, const vgfx_state_t *state,
+    const vgfx_paint_t *paint, const vgfx_path_t *p, vgfx_fill_rule_t rule)
+{
+	size_t id = shading(pdf, paint);
+
+	begin_draw(pdf, state);
+	opacity(pdf, state->alpha, paint->stops[0].color >> 24);
+	path(pdf, p);
+	emit(pdf, true, "%s n\n/S%zu sh\nQ\n", rule == vgfx_fill_even_odd ?
+	    "W*" : "W", id);
+	return pdf->error;
 }
 
 static errno_t pdf_fill(void *arg, const vgfx_state_t *state,
@@ -278,6 +380,8 @@ static errno_t pdf_fill(void *arg, const vgfx_state_t *state,
 		return pdf->error;
 	if (vgfx_path_is_empty(p))
 		return EOK;
+	if (state->fill.kind != vgfx_paint_solid)
+		return fill_gradient(pdf, state, &state->fill, p, rule);
 	begin_draw(pdf, state);
 	opacity(pdf, state->alpha, state->fill.color >> 24);
 	color(pdf, state->fill.color, false);
@@ -294,6 +398,19 @@ static errno_t pdf_stroke(void *arg, const vgfx_state_t *state,
 		return pdf->error;
 	if (vgfx_path_is_empty(p) || state->style.width == 0)
 		return EOK;
+	if (state->stroke.kind != vgfx_paint_solid) {
+		vgfx_path_t *outline;
+		errno_t rc = vgfx_path_create(&outline);
+		if (rc != EOK)
+			return fail(pdf, rc);
+		rc = vgfx_stroke_to_path(p, &state->style, VGFX_FIX(8),
+		    outline);
+		if (rc == EOK)
+			rc = fill_gradient(pdf, state, &state->stroke, outline,
+			    vgfx_fill_nonzero);
+		vgfx_path_destroy(outline);
+		return rc == EOK ? EOK : fail(pdf, rc);
+	}
 	begin_draw(pdf, state);
 	opacity(pdf, state->alpha, state->stroke.color >> 24);
 	color(pdf, state->stroke.color, true);
@@ -369,22 +486,33 @@ static errno_t pdf_image(void *arg, const vgfx_state_t *state,
 	    (size_t)img->height)
 		return fail(pdf, EINVAL);
 	errno_t rc = grow((void **)&pdf->images, &pdf->image_cap,
-	    pdf->nimages + 1, sizeof(size_t));
+	    pdf->nimages + 1, sizeof(pdf_image_t));
 	if (rc != EOK)
 		return fail(pdf, rc);
 	bool transparent = false;
-	for (int y = 0; y < img->height && !transparent; ++y)
-		for (int x = 0; x < img->width; ++x)
-			if ((img->pixels[(size_t)y * img->stride + x] >> 24) != 255) {
-				transparent = true;
-				break;
-			}
-	size_t id = reserve(pdf);
-	size_t mask_id = transparent ? reserve(pdf) : 0;
-	if (mask_id)
-		image_stream(pdf, mask_id, img, true, 0);
-	image_stream(pdf, id, img, false, mask_id);
-	pdf->images[pdf->nimages++] = id;
+	uint64_t hash = UINT64_C(14695981039346656037);
+	for (int y = 0; y < img->height; ++y)
+		for (int x = 0; x < img->width; ++x) {
+			uint32_t pixel = img->pixels[(size_t)y * img->stride + x];
+			transparent |= (pixel >> 24) != 255;
+			hash = (hash ^ pixel) * UINT64_C(1099511628211);
+		}
+	/* A logo on every page is written only once. */
+	size_t id = 0;
+	for (size_t i = 0; i < pdf->nimages; ++i)
+		if (pdf->images[i].hash == hash &&
+		    pdf->images[i].width == img->width &&
+		    pdf->images[i].height == img->height)
+			id = pdf->images[i].id;
+	if (!id) {
+		id = reserve(pdf);
+		size_t mask_id = transparent ? reserve(pdf) : 0;
+		if (mask_id)
+			image_stream(pdf, mask_id, img, true, 0);
+		image_stream(pdf, id, img, false, mask_id);
+		pdf->images[pdf->nimages++] = (pdf_image_t) { id, img->width,
+		    img->height, hash };
+	}
 	begin_draw(pdf, state);
 	opacity(pdf, state->alpha, 255);
 	/* PDF images run top-to-bottom inside a bottom-up unit square. */
@@ -397,41 +525,33 @@ static errno_t pdf_image(void *arg, const vgfx_state_t *state,
 	return pdf->error;
 }
 
-/* The SFNT is embedded without interpreting its tables. The already-loaded
- * font supplies glyph IDs and metrics, keeping layout in the font engine. */
-errno_t vgfx_pdf_embed_font(vgfx_pdf_t *pdf, FILE *file,
-    const vgfx_pdf_font_info_t *info, vgfx_pdf_font_t **result)
+/* Find font in the document or add it. The file is written at the end, when
+ * it is known which glyphs are needed. */
+static vgfx_pdf_font_t *use_font(vgfx_pdf_t *pdf, vgfx_font_t *vfont)
 {
-	if (!pdf || !file || file == pdf->out || !info || !info->name ||
-	    !result || pdf->finished)
-		return EINVAL;
-	if (pdf->error != EOK)
-		return pdf->error;
-	size_t namelen = str_size(info->name);
-	if (!namelen || namelen >= sizeof(((vgfx_pdf_font_t *)0)->name))
-		return EINVAL;
-	for (size_t i = 0; i < namelen; ++i) {
-		char c = info->name[i];
-		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-		    (c >= '0' && c <= '9') || c == '-'))
-			return EINVAL;
+	for (vgfx_pdf_font_t *font = pdf->fonts; font; font = font->next)
+		if (font->font == vfont)
+			return font;
+	const char *name = vgfx_font_get_info(vfont)->name;
+	size_t len = str_size(name);
+	if (!len || len >= sizeof(((vgfx_pdf_font_t *)0)->name)) {
+		fail(pdf, EINVAL);
+		return NULL;
 	}
-	if (fseek(file, 0, SEEK_END) != 0)
-		return EIO;
-	long len = ftell(file);
-	if (len < 12 || fseek(file, 0, SEEK_SET) != 0)
-		return EINVAL;
-	unsigned char signature[4];
-	if (fread(signature, 1, 4, file) != 4)
-		return EIO;
-	if (memcmp(signature, "\x00\x01\x00\x00", 4) != 0 ||
-	    fseek(file, 0, SEEK_SET) != 0)
-		return ENOTSUP;
+	for (size_t i = 0; i < len; ++i) {
+		char c = name[i];
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+		    (c >= '0' && c <= '9') || c == '-')) {
+			fail(pdf, EINVAL);
+			return NULL;
+		}
+	}
 	vgfx_pdf_font_t *font = calloc(1, sizeof(*font));
-	if (!font)
-		return fail(pdf, ENOMEM);
-	memcpy(font->name, info->name, namelen + 1);
-	font->pdf = pdf;
+	if (!font) {
+		fail(pdf, ENOMEM);
+		return NULL;
+	}
+	font->font = vgfx_font_ref(vfont);
 	font->next = pdf->fonts;
 	pdf->fonts = font;
 	font->id = reserve(pdf);
@@ -439,40 +559,82 @@ errno_t vgfx_pdf_embed_font(vgfx_pdf_t *pdf, FILE *file,
 	font->descriptor = reserve(pdf);
 	font->cmap = reserve(pdf);
 	font->gidmap = reserve(pdf);
-	size_t file_id = reserve(pdf);
-	object(pdf, file_id);
-	emit(pdf, false, "<< /Length %ld /Length1 %ld >>\nstream\n", len, len);
-	unsigned char buf[4096];
-	long left = len;
-	while (left > 0 && pdf->error == EOK) {
-		size_t count = left > (long)sizeof(buf) ? sizeof(buf) : (size_t)left;
-		if (fread(buf, 1, count, file) != count) {
-			fail(pdf, EIO);
-			break;
-		}
-		output(pdf, buf, count);
-		left -= count;
+	font->file = reserve(pdf);
+	/* Six letters say that it is a subset */
+	if (vgfx_font_get_info(vfont)->subset)
+		snprintf(font->name, sizeof(font->name), "HEL%c%c%c+%s",
+		    (int)('A' + font->id / 676 % 26), (int)('A' + font->id / 26 % 26),
+		    (int)('A' + font->id % 26), name);
+	else
+		snprintf(font->name, sizeof(font->name), "%s", name);
+	return font;
+}
+
+/* Embed file of a font, only with the used glyphs if the license allows it. */
+static void embed_font(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font)
+{
+	const vgfx_font_info_t *info = vgfx_font_get_info(font->font);
+	FILE *file;
+	errno_t rc = vgfx_font_open(font->font, &file);
+	if (rc != EOK) {
+		fail(pdf, rc);
+		return;
 	}
+	long len = 0;
+	uint8_t *data = NULL;
+	if (fseek(file, 0, SEEK_END) == 0)
+		len = ftell(file);
+	if (len >= 12 && fseek(file, 0, SEEK_SET) == 0)
+		data = malloc(len);
+	if (data && fread(data, 1, len, file) != (size_t)len) {
+		free(data);
+		data = NULL;
+	}
+	fclose(file);
+	if (!data) {
+		fail(pdf, EIO);
+		return;
+	}
+	size_t size = len;
+	if (memcmp(data, "\x00\x01\x00\x00", 4) != 0) {
+		fail(pdf, ENOTSUP);
+	} else if (info->subset) {
+		uint8_t *used = calloc(65536, 1);
+		uint8_t *subset = NULL;
+		rc = used ? EOK : ENOMEM;
+		for (size_t i = 0; used && i < font->nglyphs; ++i)
+			used[font->glyphs[i].glyph] = 1;
+		if (rc == EOK)
+			rc = vgfx_sfnt_subset(data, len, used, &subset, &size);
+		free(used);
+		if (rc != EOK) {
+			fail(pdf, rc);
+		} else {
+			free(data);
+			data = subset;
+		}
+	}
+	object(pdf, font->file);
+	emit(pdf, false, "<< /Length %zu /Length1 %zu >>\nstream\n", size, size);
+	output(pdf, data, size);
 	emit(pdf, false, "\nendstream");
 	endobj(pdf);
+	free(data);
 	object(pdf, font->descriptor);
 	emit(pdf, false, "<< /Type /FontDescriptor /FontName /%s /Flags 32 ",
 	    font->name);
 	emit(pdf, false, "/FontBBox [%d %d %d %d] /ItalicAngle 0 /Ascent %d "
 	    "/Descent %d /CapHeight %d /StemV 80 /FontFile2 %zu 0 R >>",
 	    info->bbox[0], info->bbox[1], info->bbox[2], info->bbox[3],
-	    info->ascent, info->descent, info->ascent, file_id);
+	    info->ascent, info->descent, info->ascent, font->file);
 	endobj(pdf);
-	if (pdf->error == EOK)
-		*result = font;
-	return pdf->error;
 }
 
 static unsigned glyph_cid(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font,
-    const vgfx_pdf_glyph_t *g)
+    const vgfx_glyph_t *g)
 {
 	for (size_t i = 0; i < font->nglyphs; ++i) {
-		const vgfx_pdf_glyph_t *old = &font->glyphs[i];
+		const vgfx_glyph_t *old = &font->glyphs[i];
 		if (old->unicode == g->unicode && old->glyph == g->glyph &&
 		    old->width == g->width)
 			return (unsigned)i + 1;
@@ -491,31 +653,34 @@ static unsigned glyph_cid(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font,
 	return (unsigned)font->nglyphs;
 }
 
-errno_t vgfx_pdf_draw_glyphs(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font,
-    vgfx_fix_t x, vgfx_fix_t y, vgfx_fix_t size,
-    const vgfx_pdf_glyph_t *glyphs, size_t count)
+static errno_t pdf_glyphs(void *arg, const vgfx_state_t *state,
+    const vgfx_run_t *run)
 {
-	if (!pdf || !font || font->pdf != pdf || !pdf->context || size <= 0 ||
-	    (!glyphs && count))
-		return EINVAL;
-	const vgfx_state_t *state = vgfx_context_get_state(pdf->context);
+	vgfx_pdf_t *pdf = arg;
+	const vgfx_glyph_t *glyphs = run->glyphs;
+	/* Letters with gradients are drawn as paths */
+	if (state->fill.kind != vgfx_paint_solid)
+		return ENOTSUP;
 	if (supported(pdf, state, &state->fill) != EOK)
 		return pdf->error;
-	for (size_t i = 0; i < count; ++i) {
+	vgfx_pdf_font_t *font = use_font(pdf, run->font);
+	if (!font)
+		return pdf->error;
+	for (size_t i = 0; i < run->count; ++i) {
 		uint32_t u = glyphs[i].unicode;
 		if (!glyphs[i].glyph || u > 0x10ffff || (u >= 0xd800 && u <= 0xdfff))
-			return fail(pdf, ENOTSUP);
+			return fail(pdf, EINVAL);
 	}
 	begin_draw(pdf, state);
 	opacity(pdf, state->alpha, state->fill.color >> 24);
 	color(pdf, state->fill.color, false);
 	emit(pdf, true, "BT /F%zu ", font->id);
-	number(pdf, true, size);
+	number(pdf, true, run->size);
 	emit(pdf, true, "Tf 1 0 0 -1 ");
-	number(pdf, true, x);
-	number(pdf, true, y);
+	number(pdf, true, run->pos.x);
+	number(pdf, true, run->pos.y);
 	emit(pdf, true, "Tm <");
-	for (size_t i = 0; i < count; ++i) {
+	for (size_t i = 0; i < run->count; ++i) {
 		/* Bound PDF string length; successive Tj operators retain position. */
 		if (i && i % 2048 == 0)
 			emit(pdf, true, "> Tj <");
@@ -527,6 +692,7 @@ errno_t vgfx_pdf_draw_glyphs(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font,
 
 static void finish_font(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font)
 {
+	embed_font(pdf, font);
 	object(pdf, font->id);
 	emit(pdf, false, "<< /Type /Font /Subtype /Type0 /BaseFont /%s "
 	    "/Encoding /Identity-H /DescendantFonts [%zu 0 R] /ToUnicode %zu 0 R >>",
@@ -597,7 +763,8 @@ static void finish_font(vgfx_pdf_t *pdf, vgfx_pdf_font_t *font)
 static const vgfx_backend_ops_t ops = {
 	.fill = pdf_fill,
 	.stroke = pdf_stroke,
-	.image = pdf_image
+	.image = pdf_image,
+	.glyphs = pdf_glyphs
 };
 
 errno_t vgfx_pdf_paper_size(vgfx_paper_t paper, bool landscape,
@@ -612,6 +779,9 @@ errno_t vgfx_pdf_paper_size(vgfx_paper_t paper, bool landscape,
 	case vgfx_paper_a3: width = VGFX_FRAC(297 * 720, 254);
 		height = VGFX_FRAC(420 * 720, 254); break;
 	case vgfx_paper_letter: width = VGFX_FIX(612); height = VGFX_FIX(792); break;
+	case vgfx_paper_a5: width = VGFX_FRAC(148 * 720, 254);
+		height = VGFX_FRAC(210 * 720, 254); break;
+	case vgfx_paper_legal: width = VGFX_FIX(612); height = VGFX_FIX(1008); break;
 	default: return EINVAL;
 	}
 	*w = landscape ? height : width;
@@ -624,12 +794,6 @@ errno_t vgfx_pdf_create(FILE *out, const char *title, vgfx_pdf_t **result)
 	if (!out || !result)
 		return EINVAL;
 	*result = NULL;
-	/* Metadata is currently ASCII; reject non-ASCII rather than corrupt it. */
-	if (title) {
-		for (const unsigned char *p = (const unsigned char *)title; *p; ++p)
-			if (*p >= 128)
-				return ENOTSUP;
-	}
 	vgfx_pdf_t *pdf = calloc(1, sizeof(*pdf));
 	if (!pdf)
 		return ENOMEM;
@@ -639,10 +803,16 @@ errno_t vgfx_pdf_create(FILE *out, const char *title, vgfx_pdf_t **result)
 		reserve(pdf);
 	emit(pdf, false, "%%PDF-1.4\n%%\342\343\317\323\n");
 	object(pdf, info_id);
-	emit(pdf, false, "<< /Producer (HelenOS libvgfx) /Title <");
-	if (title) {
-		for (const unsigned char *p = (const unsigned char *)title; *p; ++p)
-			emit(pdf, false, "%02X", (unsigned)*p);
+	emit(pdf, false, "<< /Producer (HelenOS libvgfx) /Title <FEFF");
+	size_t off = 0;
+	char32_t c;
+	while (title && (c = str_decode(title, &off, STR_NO_LIMIT)) != 0) {
+		if (c > 0xffff) {
+			c -= 0x10000;
+			emit(pdf, false, "%04X", (unsigned)(0xd800 + (c >> 10)));
+			c = 0xdc00 + (c & 1023);
+		}
+		emit(pdf, false, "%04X", (unsigned)c);
 	}
 	emit(pdf, false, "> >>");
 	endobj(pdf);
@@ -736,7 +906,12 @@ errno_t vgfx_pdf_finish(vgfx_pdf_t *pdf)
 			emit(pdf, false, "/A%u %zu 0 R ", i, pdf->alpha[i]);
 	emit(pdf, false, ">> /XObject << ");
 	for (size_t i = 0; i < pdf->nimages; ++i)
-		emit(pdf, false, "/I%zu %zu 0 R ", pdf->images[i], pdf->images[i]);
+		emit(pdf, false, "/I%zu %zu 0 R ", pdf->images[i].id,
+		    pdf->images[i].id);
+	emit(pdf, false, ">> /Shading << ");
+	for (size_t i = 0; i < pdf->nshadings; ++i)
+		emit(pdf, false, "/S%zu %zu 0 R ", pdf->shadings[i],
+		    pdf->shadings[i]);
 	emit(pdf, false, ">> >>");
 	endobj(pdf);
 	uint64_t xref = pdf->pos;
@@ -763,12 +938,14 @@ void vgfx_pdf_destroy(vgfx_pdf_t *pdf)
 	while (pdf->fonts) {
 		vgfx_pdf_font_t *font = pdf->fonts;
 		pdf->fonts = font->next;
+		vgfx_font_unref(font->font);
 		free(font->glyphs);
 		free(font);
 	}
 	free(pdf->offsets);
 	free(pdf->pages);
 	free(pdf->images);
+	free(pdf->shadings);
 	free(pdf->content.data);
 	free(pdf);
 }

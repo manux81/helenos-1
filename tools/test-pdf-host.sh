@@ -1,69 +1,114 @@
 #!/bin/sh
-# Compile the actual libvgfx PDF and Toaru font sources on the host.
-# This is a focused format check, not a substitute for the HelenOS QEMU test.
+# Test libdoc and the PDF backend of libvgfx on the host.
+# It is quick, but it does not replace tests in HelenOS. Needs qpdf and Python
+# with PyMuPDF. Fonts have to be in /usr/share/fonts/default like in HelenOS,
+# for example as symbolic links to uspace/app/toarudesk/data/fonts.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$ROOT"
 DIR=$(mktemp -d)
 trap 'rm -rf "$DIR"' EXIT HUP INT TERM
 OUT=${1:-"$DIR/demo.pdf"}
-CC=${CC:-clang}
+CC=${CC:-cc}
 PYTHON=${PYTHON:-python3}
-mkdir -p "$DIR/include/types"
-cat > "$DIR/include/errno.h" <<'SHIM'
+INC="$DIR/include"
+LIB="$ROOT/uspace/lib"
+mkdir -p "$INC/types" "$INC/vfs"
+# Only what the libraries use from the C library of HelenOS.
+cat > "$INC/errno.h" <<'SHIM'
 #include_next <errno.h>
-#ifndef HELENOS_HOST_ERRNO
-#define HELENOS_HOST_ERRNO
+#ifndef HOST_ERRNO
+#define HOST_ERRNO
 typedef int errno_t;
 #define EOK 0
 #define ELIMIT EOVERFLOW
 #endif
 SHIM
-printf '#include <sys/types.h>\n' > "$DIR/include/offset.h"
-printf '#include <string.h>\n' > "$DIR/include/mem.h"
-printf '#include <string.h>\n#define str_size strlen\n' > "$DIR/include/str.h"
-printf '#include <sys/types.h>\n' > "$DIR/include/types/common.h"
-printf '#define _Begin_C_Header\n#define _End_C_Header\n' > "$DIR/include/_cheader.h"
+cat > "$INC/time.h" <<'SHIM'
+#include_next <time.h>
+#ifndef HOST_TIME
+#define HOST_TIME
+#define time_local2tm(t, tm) (localtime_r(&(time_t) { t }, tm) ? 0 : EIO)
+#endif
+SHIM
+cat > "$INC/fibril_synch.h" <<'SHIM'
+typedef int fibril_mutex_t;
+#define fibril_mutex_initialize(m) (*(m) = 0)
+#define fibril_mutex_lock(m) ((void) (m))
+#define fibril_mutex_unlock(m) ((void) (m))
+SHIM
+cat > "$INC/str.h" <<'SHIM'
+#ifndef HOST_STR
+#define HOST_STR
+#include <stdint.h>
+#include <string.h>
+#include <strings.h>
+#include <uchar.h>
+#define STR_NO_LIMIT SIZE_MAX
+#define str_size strlen
+#define str_dup strdup
+#define str_cmp strcmp
+#define str_lcmp strncmp
+#define str_chr strchr
+#define str_casecmp strcasecmp
+static inline char32_t str_decode(const char *s, size_t *off, size_t size)
+{
+	unsigned char b;
+	char32_t c;
+	int n;
+	if (*off >= size)
+		return 0;
+	b = s[(*off)++];
+	if (b < 0x80)
+		return b;
+	n = b >= 0xf0 ? 3 : b >= 0xe0 ? 2 : 1;
+	c = b & (0x3f >> n);
+	while (n-- > 0 && *off < size && (s[*off] & 0xc0) == 0x80)
+		c = (c << 6) | (s[(*off)++] & 0x3f);
+	return c;
+}
+static inline size_t str_length(const char *s)
+{
+	size_t n = 0;
+	for (; *s; s++)
+		n += (*s & 0xc0) != 0x80;
+	return n;
+}
+#endif
+SHIM
+echo '#include <string.h>' > "$INC/mem.h"
+echo '#include <sys/types.h>' | tee "$INC/offset.h" > "$INC/types/common.h"
+printf '#define _Begin_C_Header\n#define _End_C_Header\n' > "$INC/_cheader.h"
+printf '#include <unistd.h>\n#define vfs_unlink_path unlink\n' > "$INC/vfs/vfs.h"
 case $(uname -s) in
-  Darwin) LINK=-Wl,-dead_strip ; VIS=-Wno-unsupported-visibility ;;
-  *) LINK=-Wl,--gc-sections ; VIS= ;;
+Darwin) LINK=-Wl,-dead_strip ;;
+*) LINK=-Wl,--gc-sections ;;
 esac
-# The host shim substitutes libc platform types only. Font parsing and all
-# document bytes come from the production HelenOS sources.
-for src in pdf context path stroke matrix fix flatten; do
-  "$CC" -std=c11 -Wall -Wextra -Werror -I "$DIR/include" \
-    -I uspace/lib/vgfx/include -c "uspace/lib/vgfx/src/$src.c" -o "$DIR/$src.o"
-done
-"$CC" -std=gnu11 -DTOARU_HELENOS $VIS -ffunction-sections -fdata-sections \
-  -I "$DIR/include" -I uspace/lib/vgfx/include -I uspace/lib/toaru/include \
-  -c uspace/lib/toaru/src/text.c -o "$DIR/tt.o"
-"$CC" -std=c11 -Wall -Wextra -Werror -I "$DIR/include" \
-  -I uspace/lib/vgfx/include -I uspace/lib/toaru/include \
-  -c uspace/app/pdfdemo/pdfdemo.c -o "$DIR/demo.o"
-"$CC" "$LINK" "$DIR"/*.o -lm -o "$DIR/demo"
-"$CC" -std=c11 -Wall -Wextra -Werror -I "$DIR/include" \
-  -I uspace/lib/vgfx/include tools/test-pdf-errors.c \
-  "$DIR/pdf.o" "$DIR/context.o" "$DIR/path.o" "$DIR/stroke.o" \
-  "$DIR/matrix.o" "$DIR/fix.o" "$DIR/flatten.o" -o "$DIR/errors"
-"$DIR/errors"
-"$DIR/demo" "$OUT" uspace/app/toarudesk/data/fonts/DejaVuSans.ttf
+FLAGS="-std=gnu11 -D_GNU_SOURCE -g -fsanitize=address,undefined -I$INC
+    -I$LIB/vgfx/include -I$LIB/toaru/include -I$LIB/doc/include"
+VGFX="$LIB/vgfx/src"
+# shellcheck disable=SC2086
+"$CC" $FLAGS -w -DTOARU_HELENOS -ffunction-sections -fdata-sections \
+    -c "$LIB/toaru/src/text.c" -o "$DIR/text.o"
+# shellcheck disable=SC2086
+"$CC" $FLAGS -Wall "$ROOT/tools/test-doc-host.c" "$LIB"/doc/src/*.c \
+    "$VGFX/bitmap.c" "$VGFX/context.c" "$VGFX/fix.c" "$VGFX/flatten.c" \
+    "$VGFX/font.c" "$VGFX/matrix.c" "$VGFX/path.c" "$VGFX/pdf.c" \
+    "$VGFX/raster.c" "$VGFX/record.c" "$VGFX/sfnt.c" "$VGFX/stroke.c" \
+    "$DIR/text.o" $LINK -lm -o "$DIR/test"
+ASAN_OPTIONS=detect_leaks=0 "$DIR/test" "$OUT"
+cmp "$OUT" "$OUT.copy"
+rm "$OUT.copy"
 qpdf --check "$OUT"
 "$PYTHON" - "$OUT" <<'PY'
 import sys
 import pymupdf
 with pymupdf.open(sys.argv[1]) as doc:
-    assert len(doc) == 2
-    assert doc.metadata['title'] == 'HelenOS document report'
-    assert doc[0].rect.width < doc[0].rect.height
-    assert doc[1].rect.width > doc[1].rect.height
-    for page in doc:
-        assert 'qualità, Ω, €' in page.get_text()
-        assert len(page.get_drawings()) >= 3
-        assert page.get_images()
-        assert any(doc.extract_font(f[0])[3] for f in page.get_fonts())
-        pix = page.get_pixmap()
-        for x, y, expected in ((45, 325, (255,0,0)), (85, 325, (0,255,0)),
-                               (45, 365, (0,0,255))):
-            assert pix.pixel(x,y)[:3] == expected
-        print(f'Page {page.number + 1}: rendered, Unicode text and embedded font verified')
+    text = ''.join(page.get_text() for page in doc)
+    assert doc.metadata['title'] == 'Relazione, qualità'
+    assert 'Unicode: qualità, Ω, €' in text
+    assert f'Page 1 of {len(doc)}' in text
+    assert any(page.get_images() for page in doc)
+    fonts = {f[3] for page in doc for f in page.get_fonts()}
+    assert all('+DejaVu' in f for f in fonts), fonts
+    print('PDF verified:', len(doc), 'pages, fonts', ', '.join(sorted(fonts)))
 PY
