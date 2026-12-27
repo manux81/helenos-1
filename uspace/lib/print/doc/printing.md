@@ -63,7 +63,7 @@ instead of the certificates of the system.
 
 ## Tests
 
-`/test/test-print_print` (messages of IPP), `/test/test-libdoc` and
+`/test/test-srv_print` (messages of IPP), `/test/test-libdoc` and
 `/test/test-libvgfx` in HelenOS. End to end with programs of CUPS on the host:
 
     ippeveprinter -k -d /tmp/spool -f image/pwg-raster "Test Printer"

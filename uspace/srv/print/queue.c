@@ -111,14 +111,24 @@ static void save_printers(void)
 	(void) store_save_printers(&printers, last_id);
 }
 
-/** Set state of a job and save it. */
+/** Set state of a job and save it.
+ *
+ * It is not saved while it only waits for the printer, after a restart it would
+ * be sent again anyway.
+ */
 static void set_state(job_t *job, print_job_state_t state, const char *message)
 {
+	bool save = !((job->info.state == print_job_waiting &&
+	    state == print_job_sending) ||
+	    (job->info.state == print_job_sending &&
+	    state == print_job_waiting));
+
 	job->info.state = state;
 	str_cpy(job->info.message, sizeof(job->info.message), message);
 	if (!print_job_active(&job->info))
 		job->info.finished = time(NULL);
-	(void) store_save_job(job);
+	if (save)
+		(void) store_save_job(job);
 	if (state == print_job_done)
 		store_remove_data(job->info.id);
 	queue_changed();

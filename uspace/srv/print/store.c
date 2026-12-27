@@ -67,8 +67,10 @@ static bool try_dir(const char *path)
 	FILE *f;
 	bool ok;
 
-	if (vfs_stat_path(path, &st) != EOK &&
-	    vfs_link_path(path, KIND_DIRECTORY, NULL) != EOK)
+	/* Do not write to the disk every time when the system starts */
+	if (vfs_stat_path(path, &st) == EOK)
+		return st.is_directory;
+	if (vfs_link_path(path, KIND_DIRECTORY, NULL) != EOK)
 		return false;
 	(void) snprintf(test, sizeof(test), "%s/test", path);
 	f = fopen(test, "wb");
@@ -160,6 +162,17 @@ static void get_str(sif_node_t *node, const char *name, char *str, size_t size)
 	str_cpy(str, size, value != NULL ? value : "");
 }
 
+/** Make sure that a file is really on the disk. */
+static void sync_file(const char *path)
+{
+	int fd;
+
+	if (vfs_lookup_open(path, WALK_REGULAR, MODE_WRITE, &fd) == EOK) {
+		(void) vfs_sync(fd);
+		vfs_put(fd);
+	}
+}
+
 /** Write a file so that at least one complete version of it always exists.
  *
  * Not all file systems can rename, therefore it is written twice.
@@ -175,8 +188,10 @@ static errno_t save(sif_doc_t *doc, const char *name)
 	rc = sif_save(doc, temp);
 	if (rc == EOK)
 		rc = sif_save(doc, path);
-	if (rc == EOK)
+	if (rc == EOK) {
+		sync_file(path);
 		(void) vfs_unlink_path(temp);
+	}
 	if (rc != EOK)
 		log_msg(LOG_DEFAULT, LVL_ERROR, "Cannot write %s: %d", path,
 		    (int) rc);
