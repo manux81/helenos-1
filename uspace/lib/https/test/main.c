@@ -31,5 +31,6 @@
 PCUT_INIT;
 
 PCUT_IMPORT(https);
+PCUT_IMPORT(url);
 
 PCUT_MAIN();

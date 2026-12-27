@@ -34,7 +34,8 @@
  *
  * Certificates of servers are always verified. There is no way to turn it
  * off, only a file with other trusted certificates can be given. HTTP without
- * TLS can be used only for servers in the local network.
+ * TLS can be used only for servers in the local network, unless the caller
+ * allows it for public data.
  */
 
 #ifndef _HTTPS_HTTPS_H
@@ -59,6 +60,8 @@ typedef struct {
 	uint16_t port;
 	/** Do not use TLS, only for private addresses */
 	bool plain;
+	/** Allow @c plain for all addresses, never use it for secrets */
+	bool plain_public;
 	/** File with trusted certificates (PEM) or @c NULL for the system one */
 	const char *ca_file;
 	/** Seconds without data after which the connection fails */
@@ -67,16 +70,32 @@ typedef struct {
 	const volatile bool *cancel;
 } https_params_t;
 
+/** Address of a web page */
+typedef struct {
+	char *host;
+	uint16_t port;
+	/** It is http, not https */
+	bool plain;
+	/** Path and query as they are sent to the server */
+	char *target;
+} https_url_t;
+
 extern void https_params_init(https_params_t *);
 extern errno_t https_connect(const https_params_t *, https_t **, char *,
     size_t);
 extern errno_t https_request(https_t *, const char *, const char *,
     const char *, const void *, size_t, int *);
 extern errno_t https_read(https_t *, void *, size_t, size_t *);
+extern const char *https_location(https_t *);
+extern bool https_length(https_t *, uint64_t *);
 extern bool https_reusable(https_t *);
 extern void https_set_cancel(https_t *, const volatile bool *);
 extern const char *https_error(https_t *);
 extern void https_close(https_t *);
+
+extern errno_t https_url_parse(const char *, https_url_t *);
+extern errno_t https_url_follow(https_url_t *, const char *);
+extern void https_url_fini(https_url_t *);
 
 extern errno_t https_random(void *, size_t);
 extern errno_t https_sha256(const void *, size_t, uint8_t *);

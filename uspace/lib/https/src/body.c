@@ -40,7 +40,8 @@
 #include "body.h"
 
 enum {
-	max_line = 8192,
+	/* Some servers send very long policies */
+	max_line = 32768,
 	max_headers = 200
 };
 
@@ -55,6 +56,13 @@ void body_init(body_t *body, body_read_t read, void *arg)
 	memset(body, 0, sizeof(*body));
 	body->read = read;
 	body->arg = arg;
+}
+
+/** Free what was received with the response. */
+void body_fini(body_t *body)
+{
+	free(body->location);
+	body->location = NULL;
 }
 
 /** Make sure that there is at least one byte in the buffer.
@@ -173,7 +181,9 @@ again:
 	body->until_close = true;
 	body->more_chunks = false;
 	body->left = 0;
+	body->length = 0;
 	body->done = false;
+	body_fini(body);
 
 	for (int i = 0;; i++) {
 		if (i >= max_headers) {
@@ -197,6 +207,15 @@ again:
 			body->until_close = false;
 		}
 
+		value = header_value(line, "Location");
+		if (value != NULL && body->location == NULL) {
+			body->location = str_dup(value);
+			if (body->location == NULL) {
+				rc = ENOMEM;
+				goto finish;
+			}
+		}
+
 		value = header_value(line, "Connection");
 		if (value != NULL && str_casecmp(value, "close") == 0)
 			body->keep_alive = false;
@@ -209,6 +228,7 @@ again:
 				goto finish;
 			}
 			body->left = length;
+			body->length = length;
 			body->until_close = false;
 		}
 	}

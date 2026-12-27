@@ -79,6 +79,7 @@ static errno_t receive(const char *response, size_t piece, int *status,
 		len += n;
 		text[len] = '\0';
 	}
+	body_fini(&body);
 	return rc;
 }
 

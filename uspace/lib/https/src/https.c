@@ -71,7 +71,7 @@ struct https {
 	tcp_t *tcp;
 	tcp_conn_t *conn;
 	/** Received data which nobody has asked for yet */
-	unsigned char received[4096];
+	unsigned char received[16384];
 	size_t received_pos;
 	size_t received_len;
 	mbedtls_ssl_context ssl;
@@ -357,7 +357,8 @@ static errno_t net_connect(https_t *https, const char *host, ip_ver_t ver)
 		return set_error(https, rc, "Cannot find address of %s, is the "
 		    "network connected?", host);
 	}
-	if (https->params.plain && !is_private(&epp.remote.addr)) {
+	if (https->params.plain && !https->params.plain_public &&
+	    !is_private(&epp.remote.addr)) {
 		return set_error(https, EPERM, "%s is not in the local "
 		    "network, use https", host);
 	}
@@ -588,6 +589,7 @@ errno_t https_request(https_t *https, const char *method, const char *target,
 	if (rc != EOK)
 		return rc;
 
+	body_fini(&https->body);
 	body_init(&https->body, ssl_body_read, https);
 	rc = body_start(&https->body, false, rstatus);
 	if (rc != EOK && https->error[0] == '\0')
@@ -612,6 +614,22 @@ errno_t https_read(https_t *https, void *data, size_t size, size_t *rn)
 	if (rc != EOK && https->error[0] == '\0')
 		(void) set_error(https, rc, "The response is not complete");
 	return rc;
+}
+
+/** Get the address to which the response redirects or @c NULL. */
+const char *https_location(https_t *https)
+{
+	return https->body.location;
+}
+
+/** Get length of the body of the response.
+ *
+ * @return @c false if the server did not say it
+ */
+bool https_length(https_t *https, uint64_t *length)
+{
+	*length = https->body.length;
+	return !https->body.chunked && !https->body.until_close;
 }
 
 /** Set what stops operations of the connection. */
@@ -653,6 +671,7 @@ void https_close(https_t *https)
 	}
 	net_close(https->tcp, https->conn);
 
+	body_fini(&https->body);
 	mbedtls_ssl_free(&https->ssl);
 	mbedtls_ssl_config_free(&https->config);
 	mbedtls_x509_crt_free(&https->ca);

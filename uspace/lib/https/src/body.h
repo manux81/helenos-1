@@ -49,11 +49,15 @@ typedef struct {
 	body_read_t read;
 	void *arg;
 	/** Data which were received, but not used yet */
-	uint8_t buf[4096];
+	uint8_t buf[16384];
 	size_t pos;
 	size_t len;
 	/** Bytes left in the body or in the current chunk */
 	uint64_t left;
+	/** Length of the whole body if it is known */
+	uint64_t length;
+	/** Header Location or @c NULL */
+	char *location;
 	bool chunked;
 	/** The body ends when the connection is closed */
 	bool until_close;
@@ -65,6 +69,7 @@ typedef struct {
 } body_t;
 
 extern void body_init(body_t *, body_read_t, void *);
+extern void body_fini(body_t *);
 extern errno_t body_start(body_t *, bool, int *);
 extern errno_t body_get(body_t *, void *, size_t, size_t *);
 
