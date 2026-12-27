@@ -157,6 +157,7 @@ error:
 errno_t ui_create(const char *ospec, ui_t **rui)
 {
 	errno_t rc;
+	display_info_t info;
 	display_t *display;
 	console_ctrl_t *console;
 	console_gc_t *cgc;
@@ -176,6 +177,10 @@ errno_t ui_create(const char *ospec, ui_t **rui)
 		    DISPLAY_DEFAULT, &display);
 		if (rc != EOK)
 			goto disp_fail;
+
+		/* All controls have colors of the system theme */
+		if (display_get_info(display, &info) == EOK)
+			(void) theme_apply(info.appearance);
 
 		rc = ui_create_disp(display, &ui);
 		if (rc != EOK) {
@@ -284,7 +289,6 @@ errno_t ui_create_cons(console_ctrl_t *console, ui_t **rui)
 errno_t ui_create_disp(display_t *disp, ui_t **rui)
 {
 	ui_t *ui;
-	display_info_t info;
 	errno_t rc;
 
 	ui = calloc(1, sizeof(ui_t));
@@ -300,10 +304,6 @@ errno_t ui_create_disp(display_t *disp, ui_t **rui)
 	ui->display = disp;
 	list_initialize(&ui->windows);
 	fibril_mutex_initialize(&ui->lock);
-	/* All controls have colors of the system theme from the beginning */
-	if (disp != NULL && display_get_info(disp, &info) == EOK)
-		(void) theme_apply(info.appearance);
-
 	*rui = ui;
 	return EOK;
 }
