@@ -105,7 +105,7 @@ static void new_entry(startup_entry_t *entry, const char *path)
 {
 	memset(entry, 0, sizeof(*entry));
 	str_cpy(entry->path, sizeof(entry->path), path);
-	str_cpy(entry->name, sizeof(entry->name), "A \"name\" [x]");
+	str_cpy(entry->name, sizeof(entry->name), "A \"name\" & <x>");
 	entry->mode = startup_widget;
 	entry->delay = 7;
 	entry->enabled = true;
@@ -137,7 +137,7 @@ PCUT_TEST(startup_put_find)
 	free(entries);
 
 	PCUT_ASSERT_ERRNO_VAL(EOK, startup_find("/a", &found));
-	PCUT_ASSERT_STR_EQUALS("A \"name\" [x]", found.name);
+	PCUT_ASSERT_STR_EQUALS("A \"name\" & <x>", found.name);
 	PCUT_ASSERT_INT_EQUALS(startup_widget, found.mode);
 	PCUT_ASSERT_INT_EQUALS(7, found.delay);
 	PCUT_ASSERT_TRUE(found.enabled);

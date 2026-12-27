@@ -623,6 +623,9 @@ static errno_t sif_export_string(const char *str, FILE *f)
 		} else if (*cp == '"') {
 			if (fputs("&quot;", f) == EOF)
 				return EIO;
+		} else if (*cp == '&') {
+			if (fputs("&amp;", f) == EOF)
+				return EIO;
 		} else {
 			if (fputc(*cp, f) == EOF)
 				return EIO;
@@ -767,10 +770,17 @@ static errno_t sif_import_string(FILE *f, char **rstr)
 				rc = sif_get_verify_chars(f, "uot;");
 				if (rc != EOK)
 					goto error;
+				c = '"';
 			} else if (c == 'l') {
 				rc = sif_get_verify_chars(f, "t;");
 				if (rc != EOK)
 					goto error;
+				c = '<';
+			} else if (c == 'a') {
+				rc = sif_get_verify_chars(f, "mp;");
+				if (rc != EOK)
+					goto error;
+				c = '&';
 			} else {
 				rc = EIO;
 				goto error;
