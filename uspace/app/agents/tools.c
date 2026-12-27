@@ -147,10 +147,10 @@ static const struct {
 		    "/usr/share/lua/print.txt if it prints or makes PDF, "
 		    "/usr/share/lua/preview.txt if it shows or reads PDF.",
 		"\"change\":{\"type\":\"string\",\"description\":"
-		    "\"What is new in this version, a short sentence in the "
-		    "language of the user\"},"
+		    "\"What is new in this version, a short sentence in "
+		    "English\"},"
 		    "\"name\":{\"type\":\"string\",\"description\":\"Short name in "
-		    "the language of the user\"},\"icon\":{\"type\":\"string\","
+		    "English\"},\"icon\":{\"type\":\"string\","
 		    "\"description\":\"Name of an icon from ui.txt\"},\"code\":"
 		    "{\"type\":\"string\",\"description\":\"The whole "
 		    "program\"}",
@@ -166,8 +166,8 @@ static const struct {
 		    "the first use, and /usr/share/lua/print.txt if it prints or "
 		    "makes PDF.",
 		"\"change\":{\"type\":\"string\",\"description\":"
-		    "\"What is new in this version, a short sentence in the "
-		    "language of the user\"},"
+		    "\"What is new in this version, a short sentence in "
+		    "English\"},"
 		    "\"name\":{\"type\":\"string\",\"description\":\"What the user "
 		    "types, short, small letters\"},\"code\":{\"type\":"
 		    "\"string\",\"description\":\"The whole program\"},"
