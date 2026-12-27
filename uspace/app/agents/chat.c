@@ -73,6 +73,14 @@ static const char instructions[] =
     "are, colors only from ui.colors, sizes from ui.theme, icons from ui.txt "
     "and the system font. Do not invent a palette, a theme, buttons, title "
     "bars or cards of your own, even if you think that they are prettier.\n"
+    "- A clock, weather, prices, a small list and other things which should "
+    "be always visible are widgets: ui.window with mode = \"widget\", see "
+    "WIDGETS in /usr/share/lua/ui.txt. Use real data from ui.fetch and say "
+    "when they are not available, never invent them.\n"
+    "- The system has a theme, widgets and a startup manager, tool desktop "
+    "looks at them and changes them. Never write your own window manager, "
+    "launcher, dock or theme. Offer to start a program with the desktop when "
+    "it makes sense, only the user can allow it.\n"
     "- When the user wants a command for the terminal or a shell command which "
     "does not exist, make it by create_command. First read "
     "/usr/share/lua/commands.txt.\n"
@@ -235,7 +243,8 @@ static bool run_call(chat_t *chat, const call_t *call, strbuf_t *out)
 		return false;
 	}
 
-	if (plan.ask && !chat->always && !ask_user(chat, &plan)) {
+	if (plan.ask && (!chat->always || plan.always_ask) &&
+	    !ask_user(chat, &plan)) {
 		strbuf_add(out, "The user did not allow it. Do not try to do "
 		    "it in another way, ask what to do instead.");
 		if (asprintf(&text, "Not allowed: %s", plan.summary) >= 0) {

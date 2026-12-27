@@ -49,6 +49,7 @@
 #include <time.h>
 #include <vfs/vfs.h>
 #include "accounts.h"
+#include "desktop.h"
 #include "apps.h"
 #include "document.h"
 #include "tools.h"
@@ -84,6 +85,7 @@ static const struct {
 	{ "preview", "/app/preview", true, false },
 	{ "text_editor", "/app/edit", true, true },
 	{ "terminal", "/app/bdsh", false, true },
+	{ "settings", "/app/lua", false, false, "/usr/share/lua/settings.lua" },
 	{ "display_settings", "/app/display-cfg", false, false },
 	{ "vector_graphics", "/app/vgfxdemo", false, false }
 };
@@ -195,6 +197,25 @@ static const struct {
 		    "list\"},\"version\":{\"type\":\"integer\","
 		    "\"description\":\"For restore, 0 is the previous one\"}",
 		"\"action\",\"name\",\"version\""
+	},
+	{
+		"desktop",
+		"Settings of the desktop. Actions: look (theme, widgets of the "
+		    "system, applications which start with the desktop), "
+		    "set_theme (name is dark or light), add_startup (start an "
+		    "installed application every time with the desktop, mode "
+		    "widget puts it on the desktop now too), remove_startup. "
+		    "The user is asked to allow every change.",
+		"\"action\":{\"type\":\"string\",\"enum\":[\"look\","
+		    "\"set_theme\",\"add_startup\",\"remove_startup\"]},"
+		    "\"name\":{\"type\":\"string\",\"description\":\"Name of an "
+		    "installed application, path of a program, or the theme\"},"
+		    "\"mode\":{\"type\":\"string\",\"enum\":[\"normal\","
+		    "\"minimized\",\"widget\"]},\"delay\":{\"type\":"
+		    "\"integer\",\"description\":\"Seconds to wait\"},"
+		    "\"reason\":{\"type\":\"string\",\"description\":\"For the "
+		    "user, a short sentence in English\"}",
+		"\"action\",\"name\",\"mode\",\"delay\",\"reason\""
 	},
 	{
 		"run_command",
@@ -524,6 +545,7 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 		plan->ask = true;
 		(void) snprintf(plan->summary, sizeof(plan->summary), "%s %s",
 		    exists ? "Replace" : "Create", path);
+		plan->always_ask = desktop_is_config(path);
 		add_limited(&plan->detail, json_str(args, "text"), "+ ");
 	} else if (str_cmp(name, "edit_file") == 0 && path != NULL) {
 		strbuf_t text = { 0 };
@@ -544,6 +566,7 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 		plan->ask = true;
 		(void) snprintf(plan->summary, sizeof(plan->summary),
 		    "Edit %s", path);
+		plan->always_ask = desktop_is_config(path);
 		add_limited(&plan->detail, json_str(args, "old_text"), "- ");
 		add_limited(&plan->detail, json_str(args, "new_text"), "+ ");
 	} else if (str_cmp(name, "create_app") == 0) {
@@ -617,8 +640,13 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 			strbuf_add(out, "Unknown action.");
 			ok = false;
 		}
+	} else if (str_cmp(name, "desktop") == 0) {
+		ok = desktop_plan(args, plan, out);
 	} else if (str_cmp(name, "run_command") == 0) {
 		plan->ask = true;
+		plan->always_ask = str_str(json_str(args, "command"),
+		    "startup") != NULL ||
+		    desktop_is_config(json_str(args, "command"));
 		(void) snprintf(plan->summary, sizeof(plan->summary),
 		    "Run a command");
 		add_limited(&plan->detail, json_str(args, "command"), "");
@@ -1044,6 +1072,8 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 	}
 	if (str_cmp(name, "open_installed_app") == 0)
 		return app_open(json_str(args, "name"), out);
+	if (str_cmp(name, "desktop") == 0)
+		return desktop_run(args, out);
 	if (str_cmp(name, "run_command") == 0)
 		return run_command(json_str(args, "command"), cancel, out);
 

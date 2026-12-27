@@ -49,6 +49,8 @@ typedef struct {
 	char summary[200];
 	/** Has to be allowed by the user */
 	bool ask;
+	/** Even if the user has allowed all changes in the conversation */
+	bool always_ask;
 	/** What exactly will be changed, for the user */
 	strbuf_t detail;
 } tool_plan_t;
