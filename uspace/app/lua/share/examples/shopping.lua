@@ -1,6 +1,7 @@
 -- Shopping list: an application with a table and saved data
 
 local ui = require "ui"
+local print = require "helenos.print"
 
 local win = ui.window { title = "Shopping list", width = 620, height = 460,
 	resizable = true, icon = "cart" }
@@ -67,6 +68,31 @@ local function add()
 end
 win:button { x = -136, y = -99, w = -20, text = "Add", primary = true,
 	on_click = add }
+
+-- The preview can also save it as PDF
+local function print_list()
+	local rows, sum = {}, 0
+	for i, item in ipairs(data.items) do
+		local price = (item.count or 0) * (item.price or 0)
+		sum = sum + price
+		rows[i] = { item.done and "x" or "", item.name, item.count or 0,
+			money(item.price), money(price) }
+	end
+	local doc = print.document { title = "Shopping list",
+		header = { nil, nil, "{date}" }, footer = "Page {page} of {pages}" }
+	doc:heading("Shopping list")
+	doc:table { rows = rows, columns = {
+		{ title = "", width = 1 }, { title = "Product", width = 8 },
+		{ title = "Quantity", width = 3, align = "right" },
+		{ title = "Price", width = 3, align = "right" },
+		{ title = "Total", width = 3, align = "right" } } }
+	doc:paragraph({ "Total ", { money(sum), bold = true } },
+		{ size = 14, align = "right", before = 8 })
+	local ok, message = doc:preview()
+	if ok == nil then ui.message("Print", message) end
+end
+win:button { x = -262, y = -44, w = 116, text = "Print...", icon = "print",
+	on_click = print_list }
 
 win:button { x = -136, y = -44, w = -20, text = "Export CSV",
 	on_click = function()

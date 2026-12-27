@@ -96,7 +96,7 @@ static int push_error(lua_State *L, errno_t rc)
 		lua_pushstring(L, "there is no such file or printer");
 		break;
 	case ENOTSUP:
-		lua_pushstring(L, "it is not supported");
+		lua_pushstring(L, "this kind is not supported");
 		break;
 	case EBUSY:
 		lua_pushstring(L, "it cannot be done in this state");

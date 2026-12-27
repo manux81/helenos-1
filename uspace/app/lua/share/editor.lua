@@ -2,6 +2,7 @@
 
 local ui = require "ui"
 local history = require "history"
+local printing = require "helenos.print"
 
 local EXAMPLES = "/usr/share/lua/examples/"
 local OUTPUT = "/tmp/lua-output-" .. os.time() .. ".txt"
@@ -242,6 +243,16 @@ ui.timer(0.5, function()
 	end
 end)
 
+-- Text is printed as it is now, saved or not
+local function print_program()
+	local doc = printing.document { title = path and path:match("[^/]+$") or
+		"Program", header = { "{title}", nil, "{date}" },
+		footer = { nil, nil, "Page {page} of {pages}" } }
+	doc:code(editor:get_text())
+	local ok, message = doc:preview()
+	if ok == nil then ui.message("Print", message) end
+end
+
 local function button(x, w, text, icon, on_click, primary)
 	win:button { x = x, y = 8, w = w, text = text, icon = icon,
 		on_click = on_click, primary = primary }
@@ -264,6 +275,7 @@ end)
 button(278, 82, "Save", "save", save)
 button(366, 90, "Save as", nil, save_as)
 button(462, 84, "Install", nil, install)
+button(552, 80, "Print", "print", print_program)
 
 editor.on_change = function()
 	editor.mark = nil
@@ -274,6 +286,7 @@ win.on_close = function()
 end
 function win.on_key(e)
 	if e.ctrl and e.key == "s" then save() end
+	if e.ctrl and e.key == "p" then print_program() end
 	if e.key == "f5" or (e.ctrl and e.key == "r") then run() end
 end
 

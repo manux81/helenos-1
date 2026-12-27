@@ -37,7 +37,9 @@
 
 #include <align.h>
 #include <clipboard.h>
+#include <doc/story.h>
 #include <errno.h>
+#include <fibril.h>
 #include <gfx/color.h>
 #include <gfx/cursor.h>
 #include <gfx/font.h>
@@ -48,8 +50,11 @@
 #include <io/pos_event.h>
 #include <io/style.h>
 #include <macros.h>
+#include <print/dialog.h>
+#include <print/file.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <str.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <types/common.h>
@@ -152,11 +157,13 @@ typedef struct {
 typedef struct {
 	char *file_name;
 	sheet_t *sh;
-} doc_t;
+} edit_doc_t;
 
 static edit_t edit;
-static doc_t doc;
+static edit_doc_t doc;
 static pane_t pane;
+/** The print dialog is open */
+static bool printing;
 
 #define ROW_BUF_SIZE 4096
 #define BUF_SIZE 64
@@ -181,6 +188,7 @@ static void file_open(void);
 static errno_t file_open_file(const char *fname);
 static errno_t file_save(char const *fname);
 static void file_save_as(void);
+static void file_print(void);
 static errno_t file_insert(const char *fname);
 static errno_t file_save_range(char const *fname, spt_t const *spos,
     spt_t const *epos);
@@ -265,6 +273,7 @@ static void edit_file_new(ui_menu_entry_t *, void *);
 static void edit_file_open(ui_menu_entry_t *, void *);
 static void edit_file_save(ui_menu_entry_t *, void *);
 static void edit_file_save_as(ui_menu_entry_t *, void *);
+static void edit_file_print(ui_menu_entry_t *, void *);
 static void edit_file_exit(ui_menu_entry_t *, void *);
 static void edit_edit_cut(ui_menu_entry_t *, void *);
 static void edit_edit_copy(ui_menu_entry_t *, void *);
@@ -421,6 +430,7 @@ static errno_t edit_ui_create(edit_t *edit)
 	ui_menu_entry_t *mopen = NULL;
 	ui_menu_entry_t *msave = NULL;
 	ui_menu_entry_t *msaveas = NULL;
+	ui_menu_entry_t *mprint = NULL;
 	ui_menu_entry_t *mfsep = NULL;
 	ui_menu_entry_t *mexit = NULL;
 	ui_menu_entry_t *mcut = NULL;
@@ -509,6 +519,14 @@ static errno_t edit_ui_create(edit_t *edit)
 	}
 
 	ui_menu_entry_set_cb(msaveas, edit_file_save_as, (void *) edit);
+
+	rc = ui_menu_entry_create(mfile, "~P~rint", "Ctrl-P", &mprint);
+	if (rc != EOK) {
+		printf("Error creating menu.\n");
+		goto error;
+	}
+
+	ui_menu_entry_set_cb(mprint, edit_file_print, (void *) edit);
 
 	rc = ui_menu_entry_sep_create(mfile, &mfsep);
 	if (rc != EOK) {
@@ -790,6 +808,9 @@ static void key_handle_ctrl(kbd_event_t const *ev)
 		break;
 	case KC_E:
 		file_save_as();
+		break;
+	case KC_P:
+		file_print();
 		break;
 	case KC_C:
 		selection_copy();
@@ -1116,6 +1137,77 @@ static void file_save_as(void)
 	}
 
 	ui_file_dialog_set_cb(dialog, &save_as_dialog_cb, &edit);
+}
+
+/** Show the print dialog and wait until it is closed.
+ *
+ * The dialog has its own window, therefore it also works when the editor runs
+ * in a terminal. Everything slow is done outside of the user interface of the
+ * editor.
+ *
+ * @param arg Document (doc_story_t *), it is destroyed
+ */
+static errno_t file_print_fibril(void *arg)
+{
+	doc_story_t *story = arg;
+	print_source_t source;
+	bool printed = false;
+	errno_t rc;
+
+	print_source_story(story, &source);
+	rc = print_dialog_run(&source, NULL, &printed);
+	doc_story_destroy(story);
+
+	ui_lock(edit.ui);
+	printing = false;
+	if (rc != EOK)
+		status_display("Cannot open the print window.");
+	else
+		pane_status_display(&pane);
+	(void) gfx_update(ui_window_get_gc(edit.window));
+	ui_unlock(edit.ui);
+	return rc;
+}
+
+/** Print the text as it is in the editor, it does not have to be saved. */
+static void file_print(void)
+{
+	const char *title = "Text";
+	doc_story_t *story;
+	spt_t start, end;
+	const char *slash;
+	fid_t fibril;
+	char *text;
+	errno_t rc;
+
+	if (printing) {
+		status_display("The print window is already open.");
+		return;
+	}
+	if (doc.file_name != NULL) {
+		slash = str_rchr(doc.file_name, '/');
+		title = slash != NULL ? slash + 1 : doc.file_name;
+	}
+
+	pt_get_sof(&start);
+	pt_get_eof(&end);
+	text = range_get_str(&start, &end);
+	rc = text != NULL ? print_text_story(title, text, &story) : ENOMEM;
+	free(text);
+	if (rc != EOK) {
+		status_display("Not enough memory for printing.");
+		return;
+	}
+
+	fibril = fibril_create(file_print_fibril, story);
+	if (fibril == 0) {
+		doc_story_destroy(story);
+		status_display("Not enough memory for printing.");
+		return;
+	}
+	printing = true;
+	status_display("Opening the print window...");
+	fibril_add_ready(fibril);
 }
 
 /** Insert file at caret position.
@@ -2553,6 +2645,17 @@ static void edit_file_save_as(ui_menu_entry_t *mentry, void *arg)
 
 	(void)edit;
 	file_save_as();
+}
+
+/** File / Print menu entry selected.
+ *
+ * @param mentry Menu entry
+ * @param arg Argument (edit_t *)
+ */
+static void edit_file_print(ui_menu_entry_t *mentry, void *arg)
+{
+	(void) arg;
+	file_print();
 }
 
 /** File / Exit menu entry selected.

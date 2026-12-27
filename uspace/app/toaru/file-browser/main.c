@@ -1580,6 +1580,20 @@ static void _menu_action_edit(struct MenuEntry * self) {
 	}
 }
 
+/* [Context] > Print */
+static void _menu_action_print(struct MenuEntry * self) {
+	int base_is_root = !strcmp(current_directory, "/");
+	for (int i = 0; i < file_pointers_len; ++i) {
+		if (file_pointers[i]->selected && file_pointers[i]->type != 1) {
+			char tmp[4096];
+			snprintf(tmp, sizeof(tmp), "/app/lua -g /usr/share/lua/print-file.lua \"%s%s%s\"",
+				current_directory, base_is_root ? "" : "/",
+				file_pointers[i]->type == 2 ? file_pointers[i]->filename : file_pointers[i]->name);
+			launch_application(tmp);
+		}
+	}
+}
+
 /* View > (Show/Hide) Hidden Files */
 static void _menu_action_toggle_hidden(struct MenuEntry * self) {
 	show_hidden = !show_hidden;
@@ -2028,6 +2042,7 @@ int main(int argc, char * argv[]) {
 	context_menu = menu_create(); /* Right-click menu */
 	menu_insert(context_menu, menu_create_normal(NULL,NULL,"Open",_menu_action_open));
 	menu_insert(context_menu, menu_create_normal(NULL,NULL,"Edit",_menu_action_edit));
+	menu_insert(context_menu, menu_create_normal("print",NULL,"Print...",_menu_action_print));
 	if (!is_desktop_background) {
 		menu_insert(context_menu, menu_create_separator());
 		menu_insert(context_menu, (_menu_entry_up_ctx_a = menu_create_normal("up",NULL,"Up",_menu_action_up)));
