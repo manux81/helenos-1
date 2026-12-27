@@ -199,7 +199,8 @@ static void wndmgt_get_window_info_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 		return;
 	}
 
-	async_answer_2(icall, EOK, info->flags, info->nfocus);
+	async_answer_5(icall, EOK, info->flags, info->nfocus, info->task_id,
+	    info->pos.x, info->pos.y);
 	wndmgt_free_window_info(info);
 }
 
@@ -234,6 +235,29 @@ static void wndmgt_close_window_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	}
 
 	rc = srv->ops->close_window(srv->arg, wnd_id);
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_move_window_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	gfx_coord2_t pos;
+	errno_t rc = ENOTSUP;
+
+	pos.x = (gfx_coord_t) ipc_get_arg2(icall);
+	pos.y = (gfx_coord_t) ipc_get_arg3(icall);
+	if (srv->ops->move_window != NULL) {
+		rc = srv->ops->move_window(srv->arg, ipc_get_arg1(icall),
+		    &pos);
+	}
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_minimize_window_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->minimize_window != NULL)
+		rc = srv->ops->minimize_window(srv->arg, ipc_get_arg1(icall));
 	async_answer_0(icall, rc);
 }
 
@@ -307,6 +331,12 @@ void wndmgt_conn(ipc_call_t *icall, wndmgt_srv_t *srv)
 			break;
 		case WNDMGT_ACTIVATE_WINDOW:
 			wndmgt_activate_window_srv(srv, &call);
+			break;
+		case WNDMGT_MOVE_WINDOW:
+			wndmgt_move_window_srv(srv, &call);
+			break;
+		case WNDMGT_MINIMIZE_WINDOW:
+			wndmgt_minimize_window_srv(srv, &call);
 			break;
 		case WNDMGT_CLOSE_WINDOW:
 			wndmgt_close_window_srv(srv, &call);

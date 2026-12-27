@@ -28,6 +28,7 @@ installed_data += [
 	{ 'src': 'share/print-file.lua', 'name': 'print-file.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/system-report.lua', 'name': 'system-report.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/startup-ask.lua', 'name': 'startup-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings.lua', 'name': 'settings.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/widgets/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/widgets' },

@@ -48,6 +48,8 @@ static errno_t dispwm_get_window_info(void *, sysarg_t, wndmgt_window_info_t **)
 static errno_t dispwm_activate_window(void *, sysarg_t, sysarg_t);
 static errno_t dispwm_close_window(void *, sysarg_t);
 static errno_t dispwm_get_event(void *, wndmgt_ev_t *);
+static errno_t dispwm_move_window(void *, sysarg_t, gfx_coord2_t *);
+static errno_t dispwm_minimize_window(void *, sysarg_t);
 
 wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_list = dispwm_get_window_list,
@@ -55,6 +57,8 @@ wndmgt_ops_t wndmgt_srv_ops = {
 	.activate_window = dispwm_activate_window,
 	.close_window = dispwm_close_window,
 	.get_event = dispwm_get_event,
+	.move_window = dispwm_move_window,
+	.minimize_window = dispwm_minimize_window,
 };
 
 /** Get window list.
@@ -145,6 +149,8 @@ static errno_t dispwm_get_window_info(void *arg, sysarg_t wnd_id,
 
 	info->flags = wnd->flags;
 	info->nfocus = wnd->nfocus;
+	info->task_id = wnd->client->task_id;
+	info->pos = wnd->dpos;
 
 	ds_display_unlock(wmclient->display);
 	*rinfo = info;
@@ -200,6 +206,54 @@ static errno_t dispwm_close_window(void *arg, sysarg_t wnd_id)
 	(void)arg;
 	(void)wnd_id;
 	return EOK;
+}
+
+/** Move window.
+ *
+ * @param arg Argument (WM client)
+ * @param wnd_id Window ID
+ * @param pos New position
+ * @return EOK on success or an error code
+ */
+static errno_t dispwm_move_window(void *arg, sysarg_t wnd_id,
+    gfx_coord2_t *pos)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	errno_t rc = ENOENT;
+	ds_window_t *wnd;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_move_window()");
+
+	ds_display_lock(wmclient->display);
+	wnd = ds_display_find_window(wmclient->display, wnd_id);
+	if (wnd != NULL) {
+		ds_window_move(wnd, pos);
+		rc = EOK;
+	}
+	ds_display_unlock(wmclient->display);
+	return rc;
+}
+
+/** Minimize window.
+ *
+ * @param arg Argument (WM client)
+ * @param wnd_id Window ID
+ * @return EOK on success or an error code
+ */
+static errno_t dispwm_minimize_window(void *arg, sysarg_t wnd_id)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	errno_t rc = ENOENT;
+	ds_window_t *wnd;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_minimize_window()");
+
+	ds_display_lock(wmclient->display);
+	wnd = ds_display_find_window(wmclient->display, wnd_id);
+	if (wnd != NULL)
+		rc = ds_window_minimize(wnd);
+	ds_display_unlock(wmclient->display);
+	return rc;
 }
 
 /** Get window management event.

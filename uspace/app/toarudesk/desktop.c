@@ -32,6 +32,7 @@
 #define MENU_DIR      "/cfg/toaru/"
 #define TERMINAL      "/app/terminal"
 #define AGENTS        "/app/agents"
+#define STARTUP       "/app/startup session"
 #define SETTINGS      "/app/lua -g /usr/share/lua/settings.lua"
 
 #define PANEL_HEIGHT  32
@@ -731,8 +732,11 @@ int main(int argc, char *argv[])
 	}
 
 	/* If the disk is not there yet, the startup manager does it later */
-	if (deskcfg_load_appearance(&appearance) == EOK)
+	if (deskcfg_load_appearance(&appearance) == EOK) {
 		(void) toaru_set_appearance(appearance);
+		/* There is no window yet which could get the event */
+		(void) theme_apply(appearance);
+	}
 
 	background = yutani_window_create(yctx, yctx->display_width,
 	    yctx->display_height);
@@ -785,6 +789,8 @@ int main(int argc, char *argv[])
 	/* The prompt is a program of its own, it can fail without us */
 	if (toaru_run(AGENTS) != 0)
 		printf("toarudesk: cannot start '%s'\n", AGENTS);
+	if (toaru_run(STARTUP) != 0)
+		printf("toarudesk: cannot start '%s'\n", STARTUP);
 
 	while (true) {
 		bool redraw = false;

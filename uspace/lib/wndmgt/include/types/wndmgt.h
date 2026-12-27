@@ -35,6 +35,8 @@
 #ifndef _LIBWNDMGT_TYPES_WNDMGT_H_
 #define _LIBWNDMGT_TYPES_WNDMGT_H_
 
+#include <gfx/coord.h>
+#include <task.h>
 #include <ipc/services.h>
 #include <types/common.h>
 
@@ -90,6 +92,10 @@ typedef struct {
 	unsigned flags;
 	/** Number of foci on this window */
 	unsigned nfocus;
+	/** Task that has created the window */
+	task_id_t task_id;
+	/** Position of the window on the display */
+	gfx_coord2_t pos;
 } wndmgt_window_info_t;
 
 #endif

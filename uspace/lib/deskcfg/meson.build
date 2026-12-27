@@ -29,6 +29,7 @@
 deps = [ 'sif' ]
 src = files(
 	'src/deskcfg.c',
+	'src/startup.c',
 )
 
 test_src = files(

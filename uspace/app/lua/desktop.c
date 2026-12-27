@@ -37,7 +37,10 @@
 #include <errno.h>
 #include <lauxlib.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <str.h>
 #include <str_error.h>
+#include <task.h>
 #include <toaru/helenos.h>
 #include <toaru/theme.h>
 #include "core.h"
@@ -95,7 +98,166 @@ static int desktop_arrange(lua_State *L)
 	return push_result(L, toaru_set_appearance(now) ? EOK : ENOENT);
 }
 
+/** Refuse programs which are not parts of the system. */
+static void check_system(lua_State *L)
+{
+	if (!core_is_system) {
+		luaL_error(L, "only System Settings can do it, use "
+		    "desktop.request_startup()");
+	}
+}
+
+static void get_text(lua_State *L, const char *name, char *buf, size_t size)
+{
+	lua_getfield(L, 1, name);
+	str_cpy(buf, size, luaL_optstring(L, -1, ""));
+	lua_pop(L, 1);
+}
+
+static bool get_flag(lua_State *L, const char *name)
+{
+	bool value;
+
+	lua_getfield(L, 1, name);
+	value = lua_toboolean(L, -1);
+	lua_pop(L, 1);
+	return value;
+}
+
+/** Get an application from the table in the first argument. */
+static void get_entry(lua_State *L, startup_entry_t *entry)
+{
+	char mode[16];
+	lua_Number delay;
+
+	luaL_checktype(L, 1, LUA_TTABLE);
+	memset(entry, 0, sizeof(*entry));
+	get_text(L, "path", entry->path, sizeof(entry->path));
+	get_text(L, "name", entry->name, sizeof(entry->name));
+	get_text(L, "reason", entry->reason, sizeof(entry->reason));
+	get_text(L, "mode", mode, sizeof(mode));
+	if (mode[0] != '\0' && !startup_mode_parse(mode, &entry->mode)) {
+		luaL_error(L, "mode \"normal\", \"minimized\" or \"widget\" "
+		    "expected");
+	}
+	lua_getfield(L, 1, "delay");
+	delay = luaL_optnumber(L, -1, 0);
+	lua_pop(L, 1);
+	entry->delay = delay > 0 ? delay < 3600 ? delay : 3600 : 0;
+	entry->enabled = get_flag(L, "enabled");
+	entry->requested = get_flag(L, "requested");
+	entry->restore = get_flag(L, "restore");
+}
+
+static void set_text(lua_State *L, const char *name, const char *value)
+{
+	lua_pushstring(L, value);
+	lua_setfield(L, -2, name);
+}
+
+static void set_flag(lua_State *L, const char *name, bool value)
+{
+	lua_pushboolean(L, value);
+	lua_setfield(L, -2, name);
+}
+
+/** startup_list(): applications which can start with the desktop */
+static int desktop_startup_list(lua_State *L)
+{
+	startup_entry_t *entries;
+	size_t count;
+	errno_t rc;
+
+	rc = startup_load(&entries, &count);
+	if (rc != EOK)
+		return push_result(L, rc);
+	lua_createtable(L, count, 0);
+	for (size_t i = 0; i < count; i++) {
+		startup_entry_t *entry = &entries[i];
+
+		lua_createtable(L, 0, 9);
+		set_text(L, "path", entry->path);
+		set_text(L, "name", entry->name);
+		set_text(L, "reason", entry->reason);
+		set_text(L, "mode", startup_mode_name(entry->mode));
+		set_flag(L, "enabled", entry->enabled);
+		set_flag(L, "requested", entry->requested);
+		set_flag(L, "restore", entry->restore);
+		set_flag(L, "failing", entry->failures >= STARTUP_FAILURES);
+		lua_pushinteger(L, entry->delay);
+		lua_setfield(L, -2, "delay");
+		lua_rawseti(L, -2, i + 1);
+	}
+	free(entries);
+	return 1;
+}
+
+/** startup_set(entry): add an application or change it */
+static int desktop_startup_set(lua_State *L)
+{
+	startup_entry_t entry;
+
+	check_system(L);
+	get_entry(L, &entry);
+	return push_result(L, startup_put(&entry));
+}
+
+/** startup_remove(path): without the path it is this program */
+static int desktop_startup_remove(lua_State *L)
+{
+	const char *path = luaL_optstring(L, 1, core_script);
+	errno_t rc;
+
+	if (str_cmp(path, core_script) != 0)
+		check_system(L);
+	rc = startup_remove(path);
+	return push_result(L, rc == ENOENT ? EOK : rc);
+}
+
+/** request_startup(entry): ask the user to allow that this program starts with
+ * the desktop
+ *
+ * It returns "enabled", "denied" if the user did not want it, or "asked" if
+ * the question is on the screen or in Settings.
+ */
+static int desktop_request_startup(lua_State *L)
+{
+	startup_entry_t entry;
+	startup_entry_t old;
+	errno_t rc;
+
+	get_entry(L, &entry);
+	str_cpy(entry.path, sizeof(entry.path), core_script);
+	if (entry.path[0] != '/') {
+		lua_pushnil(L);
+		lua_pushliteral(L, "only installed applications can start with "
+		    "the desktop");
+		return 2;
+	}
+	rc = startup_find(entry.path, &old);
+	if (rc == EOK && !old.requested) {
+		lua_pushstring(L, old.enabled ? "enabled" : "denied");
+		return 1;
+	}
+	if (rc != EOK) {
+		entry.enabled = false;
+		entry.requested = true;
+		rc = startup_put(&entry);
+		if (rc != EOK)
+			return push_result(L, rc);
+	}
+	/* The question is not in this program, it could answer itself */
+	(void) task_spawnl(NULL, NULL, "/app/lua", "/app/lua", "-g",
+	    "/usr/share/lua/startup-ask.lua", entry.path, NULL);
+	lua_pushliteral(L, "asked");
+	return 1;
+}
+
 static const luaL_Reg desktop_functions[] = {
+	{ "startup_list", desktop_startup_list },
+	{ "startup_set", desktop_startup_set },
+	{ "startup_remove", desktop_startup_remove },
+	{ "request_startup", desktop_request_startup },
 	{ "arrange", desktop_arrange },
 	{ "accent", desktop_accent },
 	{ "set_theme", desktop_set_theme },

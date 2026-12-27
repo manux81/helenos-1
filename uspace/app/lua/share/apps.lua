@@ -40,7 +40,39 @@ local function selected_version()
 	return versions[rows.selected or 0]
 end
 
+-- Starting with the desktop, more about it is in Settings
+local desktop = require "helenos.desktop"
+local startup = win:check { x = LEFT + 340, y = 86, w = -14,
+	text = "Start with the desktop", hidden = true }
+
+local function startup_entry()
+	for _, e in ipairs(desktop.startup_list() or {}) do
+		if current and e.path == current.path then return e end
+	end
+end
+
+function startup:on_change(checked)
+	local entry = startup_entry()
+	if not entry then
+		local file = io.open(current.path)
+		local text = file and file:read("a") or ""
+		if file then file:close() end
+		local widget = text:find("mode%s*=%s*[\"']widget[\"']") ~= nil
+		entry = { path = current.path, name = current.title, delay = 0,
+			mode = widget and "widget" or "normal", restore = not widget }
+	end
+	entry.enabled, entry.requested = checked, false
+	local ok, message = desktop.startup_set(entry)
+	if not ok then
+		self.checked = not checked
+		ui.message("My Apps", "It was not saved.\n" .. message)
+	end
+end
+
 local function show_buttons()
+	local entry = startup_entry()
+	startup.hidden = not current or current.removed or current.kind ~= "Apps"
+	startup.checked = entry ~= nil and entry.enabled
 	local v = selected_version()
 	local app = current and current.kind == "Apps"
 	local gone = current and current.removed
@@ -216,7 +248,10 @@ edit_button = win:button { x = LEFT + 130, y = 82, w = 90, text = "Edit",
 			current.path .. '"')
 	end }
 remove_button = win:button { x = LEFT + 230, y = 82, w = 90, text = "Remove",
-	on_click = function() change(history.remove, current.path) end }
+	on_click = function()
+		local path = current.path
+		if change(history.remove, path) then desktop.startup_remove(path) end
+	end }
 delete_button = win:button { x = LEFT + 20, y = 82, w = 130,
 	text = "Delete forever", on_click = delete }
 

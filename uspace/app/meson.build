@@ -101,6 +101,7 @@ apps = [
 	'taskbar',
 	'taskbar-cfg',
 	'taskdump',
+	'startup',
 	'taskmgr',
 	'terminal',
 	'tester',

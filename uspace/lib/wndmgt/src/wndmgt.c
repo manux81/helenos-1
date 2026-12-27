@@ -271,6 +271,9 @@ errno_t wndmgt_get_window_info(wndmgt_t *wndmgt, sysarg_t wnd_id,
 	info->caption = caption;
 	info->flags = ipc_get_arg1(&answer);
 	info->nfocus = ipc_get_arg2(&answer);
+	info->task_id = ipc_get_arg3(&answer);
+	info->pos.x = (gfx_coord_t) ipc_get_arg4(&answer);
+	info->pos.y = (gfx_coord_t) ipc_get_arg5(&answer);
 	*rinfo = info;
 	return EOK;
 }
@@ -303,6 +306,42 @@ errno_t wndmgt_activate_window(wndmgt_t *wndmgt, sysarg_t dev_id,
 	rc = async_req_2_0(exch, WNDMGT_ACTIVATE_WINDOW, dev_id,
 	    wnd_id);
 
+	async_exchange_end(exch);
+	return rc;
+}
+
+/** Move window.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @param pos New position of the window on the display
+ * @return EOK on success or an error code
+ */
+errno_t wndmgt_move_window(wndmgt_t *wndmgt, sysarg_t wnd_id,
+    gfx_coord2_t *pos)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_3_0(exch, WNDMGT_MOVE_WINDOW, wnd_id, pos->x, pos->y);
+	async_exchange_end(exch);
+	return rc;
+}
+
+/** Minimize window.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @return EOK on success or an error code
+ */
+errno_t wndmgt_minimize_window(wndmgt_t *wndmgt, sysarg_t wnd_id)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_1_0(exch, WNDMGT_MINIMIZE_WINDOW, wnd_id);
 	async_exchange_end(exch);
 	return rc;
 }

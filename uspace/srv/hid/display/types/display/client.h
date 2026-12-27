@@ -37,6 +37,7 @@
 #define TYPES_DISPLAY_CLIENT_H
 
 #include <adt/list.h>
+#include <task.h>
 
 typedef sysarg_t ds_wnd_id_t;
 
@@ -53,6 +54,8 @@ typedef struct ds_client {
 	ds_client_cb_t *cb;
 	/** Callback argument */
 	void *cb_arg;
+	/** Task to which the client belongs or zero */
+	task_id_t task_id;
 	/** Link to @c display->clients */
 	link_t lclients;
 	/** Windows (of ds_window_t) */

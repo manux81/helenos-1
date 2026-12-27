@@ -44,6 +44,8 @@ typedef enum {
 	WNDMGT_ACTIVATE_WINDOW,
 	WNDMGT_CLOSE_WINDOW,
 	WNDMGT_GET_EVENT,
+	WNDMGT_MOVE_WINDOW,
+	WNDMGT_MINIMIZE_WINDOW,
 } wndmgt_request_t;
 
 typedef enum {

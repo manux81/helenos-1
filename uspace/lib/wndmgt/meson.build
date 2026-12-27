@@ -26,6 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
+deps = [ 'gfx' ]
 src = files(
 	'src/wndmgt.c',
 	'src/wndmgt_srv.c',

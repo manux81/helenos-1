@@ -37,14 +37,60 @@
 #define LIBDESKCFG_DESKCFG_H
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+/** How an application starts */
+typedef enum {
+	startup_normal,
+	startup_minimized,
+	/** On the desktop, only for programs in Lua */
+	startup_widget
+} startup_mode_t;
+
+/** Application which starts with the desktop */
+typedef struct {
+	char name[64];
+	/** Program or script in Lua, it is different in all entries */
+	char path[256];
+	startup_mode_t mode;
+	/** Seconds after the desktop is ready */
+	unsigned delay;
+	/** The user has allowed it */
+	bool enabled;
+	/** An application or an agent asks for it, the user has not answered */
+	bool requested;
+	/** Why it should start, from who asks for it */
+	char reason[160];
+	/** Put its window where it was */
+	bool restore;
+	/** Last position of its window */
+	bool has_pos;
+	int x;
+	int y;
+	/** How many times in a row it has failed after the start */
+	unsigned failures;
+} startup_entry_t;
+
+/** It is disabled after so many failures */
+#define STARTUP_FAILURES 3
 
 extern errno_t deskcfg_open_dir(void);
 extern errno_t deskcfg_set_dir(const char *);
 
 extern errno_t deskcfg_load_appearance(uint32_t *);
 extern errno_t deskcfg_save_appearance(uint32_t);
+
+extern const char *startup_mode_name(startup_mode_t);
+extern bool startup_mode_parse(const char *, startup_mode_t *);
+extern errno_t startup_load(startup_entry_t **, size_t *);
+extern errno_t startup_find(const char *, startup_entry_t *);
+extern errno_t startup_put(const startup_entry_t *);
+extern errno_t startup_remove(const char *);
+extern errno_t startup_save_state(const startup_entry_t *);
+extern unsigned startup_load_unfinished(void);
+extern errno_t startup_save_unfinished(unsigned);
 
 #endif
 

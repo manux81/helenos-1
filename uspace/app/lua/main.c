@@ -49,6 +49,22 @@
 /** Where modules are */
 #define MODULES "/usr/share/lua/?.lua;./?.lua"
 
+const char *core_script = "";
+bool core_is_system;
+
+/** Remember which script is running, some functions are only for the system. */
+static void set_script(const char *path)
+{
+	static const char dir[] = "/usr/share/lua/";
+	size_t len = sizeof(dir) - 1;
+
+	if (path[0] != '/')
+		return;
+	core_script = path;
+	core_is_system = strncmp(path, dir, len) == 0 &&
+	    strchr(path + len, '/') == NULL;
+}
+
 static void print_usage(void)
 {
 	printf("Usage: " NAME " [options] [script [arguments]]\n"
@@ -281,6 +297,7 @@ int main(int argc, char *argv[])
 		rc = luaL_loadbuffer(L, code, strlen(code), name);
 	} else {
 		name = argv[arg];
+		set_script(name);
 		rc = luaL_loadfile(L, name);
 	}
 	if (rc == LUA_OK) {

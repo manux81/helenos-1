@@ -65,6 +65,9 @@ ui.theme.space, .space_small        around and between controls: 14 and 8
 ui.theme.button_height, .field_height              30 and 32
 ui.theme.font_small, .font, .font_title            sizes of texts: 12, 14, 20
 
+The whole interface is in English: the title, menus, buttons, labels and
+messages. Do not mix it with another language.
+
 Other colors, for example 0x1e3a5f, are replaced by the nearest one of the
 system and the test of the program reports them as [Style]. Only pictures have
 colors of their own: photos, drawings and boards of games. Put them to a canvas
@@ -173,6 +176,23 @@ Draw it in win.on_draw(g, w, h) or by a few controls. An example is in
 /usr/share/lua/widgets/clock.lua.
 
 win:popup({ { text, icon, on_click }, ... }, x, y) shows a menu in any window.
+
+
+STARTING WITH THE DESKTOP
+
+The system has a startup manager, see Startup in Settings. Do not make another
+one. An installed application can ask to start with the desktop, for example
+after a click on a button or a check:
+
+    local desktop = require "helenos.desktop"
+    local answer = desktop.request_startup { name = "Weather", mode = "widget",
+        delay = 5, reason = "Shows the weather after the start." }
+
+Mode is "normal", "minimized" or "widget", delay is in seconds, restore = true
+puts the window where it was the last time. Only the user can allow it, the
+system asks in its own window. The answer is "enabled", "denied" (do not ask
+again) or "asked" (nobody knows yet), or nil and a message.
+desktop.startup_remove() removes this program. Each program is started once.
 
 
 DATA FROM THE INTERNET

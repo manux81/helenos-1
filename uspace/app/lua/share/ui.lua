@@ -1203,7 +1203,7 @@ local PANEL = 44 -- space for the panel at the top
 local function widget_name(w)
 	local script = arg and arg[0] or ""
 	local id = w.id or script:match("([^/]*)%.lua$") or w.name
-	return "widget-" .. id:gsub("[^%w_%-]", "_")
+	return "widget-" .. (id:gsub("[^%w_%-]", "_"))
 end
 
 -- Find a place for a new widget: columns from the right side of the screen
@@ -1236,9 +1236,34 @@ local function find_place(w)
 	return sw - w.width - 16, PANEL
 end
 
+-- Files in memory which say that a widget is running, and that it should end
+local function widget_file(name, what)
+	return "/tmp/" .. name .. "." .. what
+end
+
+-- A widget is on the desktop only once
+local function widget_register(w)
+	local path = widget_file(w.place_name, "run")
+	local file = io.open(path)
+	local id = file and file:read("n")
+	if file then file:close() end
+	if math.type(id) == "integer" and id ~= core.task_id() and
+	    core.is_running(id) then
+		print("This widget is already on the desktop.")
+		os.exit(0)
+	end
+	os.remove(widget_file(w.place_name, "end"))
+	file = io.open(path, "w")
+	if file then
+		file:write(core.task_id())
+		file:close()
+	end
+end
+
 function widget_place(w)
 	w.width, w.height = w.width or 300, w.height or 180
 	w.place_name = widget_name(w)
+	widget_register(w)
 	local place = ui.load(w.place_name)
 	local sw, sh = core.screen()
 	if not sw then return end
@@ -1259,7 +1284,23 @@ function widget_place(w)
 end
 
 -- Save the place if it has changed. The user can still be moving it.
+-- Tell a running widget to end, its name is the name of its script
+function ui.end_widget(script)
+	local id = script:match("([^/]*)%.lua$") or ""
+	local file = io.open(widget_file("widget-" ..
+		(id:gsub("[^%w_%-]", "_")), "end"), "w")
+	if file then file:close() end
+end
+
 local function widget_watch(w)
+	-- Settings can remove it
+	local path = widget_file(w.place_name, "end")
+	local file = io.open(path)
+	if file then
+		file:close()
+		os.remove(path)
+		return w:close(true)
+	end
 	local x, y = w.handle:position()
 	if not x then return end
 	local width, height = w:size()
@@ -1301,7 +1342,24 @@ local function widget_menu(w, x, y)
 	add(desktop.arrange() and "Done Arranging" or "Arrange Widgets",
 		desktop.arrange() and "check" or "widgets",
 		function() desktop.arrange(not desktop.arrange()) end)
-	add("Remove Widget", "close", function() w:close() end)
+	local entry
+	for _, e in ipairs(desktop.startup_list() or {}) do
+		if arg and e.path == arg[0] then entry = e end
+	end
+	if arg and arg[0] and arg[0]:sub(1, 1) == "/" and
+	    not (entry and entry.enabled) then
+		add("Keep on the Desktop...", "power", function()
+			if entry and not entry.requested then
+				ui.run_program("/app/lua -g /usr/share/lua/settings.lua startup")
+			else
+				desktop.request_startup { name = w.name, mode = "widget" }
+			end
+		end)
+	end
+	add("Remove Widget", "close", function()
+		desktop.startup_remove()
+		w:close()
+	end)
 	w.menu_actions = actions
 	w.handle:popup(items, x, y)
 end
@@ -1606,7 +1664,7 @@ local function loop(done)
 	while not done() do
 		if core.time() - watched >= 1 then
 			watched = core.time()
-			for _, w in ipairs(windows) do
+			for _, w in ipairs({ table.unpack(windows) }) do
 				if w.widget then widget_watch(w) end
 			end
 		end

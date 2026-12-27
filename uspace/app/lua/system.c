@@ -314,6 +314,16 @@ static const luaL_Reg work_methods[] = {
 	{ NULL, NULL }
 };
 
+/** is_running(task): is there a task with this number? */
+static int system_is_running(lua_State *L)
+{
+	stats_task_t *stats = stats_get_task(luaL_checkinteger(L, 1));
+
+	lua_pushboolean(L, stats != NULL);
+	free(stats);
+	return 1;
+}
+
 /** task_id(): number of this program */
 static int system_task_id(lua_State *L)
 {
@@ -323,6 +333,7 @@ static int system_task_id(lua_State *L)
 
 static const luaL_Reg functions[] = {
 	{ "start", system_start },
+	{ "is_running", system_is_running },
 	{ "list_dir", system_list_dir },
 	{ "make_dir", system_make_dir },
 	{ "sync", system_sync },

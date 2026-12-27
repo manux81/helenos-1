@@ -245,6 +245,8 @@ static void display_client_conn(ipc_call_t *icall, void *arg)
 	/* Create client object */
 	ds_display_lock(disp);
 	rc = ds_client_create(disp, &display_client_cb, &srv, &client);
+	if (rc == EOK)
+		client->task_id = icall->task_id;
 	ds_display_unlock(disp);
 
 	if (rc != EOK) {

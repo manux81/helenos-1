@@ -48,6 +48,7 @@
 #include <stdlib.h>
 #include <str.h>
 #include <vfs/vfs.h>
+#include "../private/file.h"
 
 #define VOLUMES "/vol"
 #define DATA_DIR "AppData"
@@ -135,7 +136,7 @@ errno_t deskcfg_open_dir(void)
  * @param rnode Place to store the first element
  * @return EOK on success or an error code
  */
-static errno_t load_file(const char *name, sif_doc_t **rdoc,
+errno_t deskcfg_load_file(const char *name, sif_doc_t **rdoc,
     sif_node_t **rnode)
 {
 	static const char *const suffixes[] = { "sif", "bak" };
@@ -164,7 +165,8 @@ static errno_t load_file(const char *name, sif_doc_t **rdoc,
 	return rc;
 }
 
-static errno_t new_file(const char *name, sif_doc_t **rdoc,
+/** Create a document with its first element. */
+errno_t deskcfg_new_file(const char *name, sif_doc_t **rdoc,
     sif_node_t **rnode)
 {
 	errno_t rc = deskcfg_open_dir();
@@ -180,18 +182,31 @@ static errno_t new_file(const char *name, sif_doc_t **rdoc,
 	return rc;
 }
 
-/** Save a document twice. */
-static errno_t save_file(const char *name, sif_doc_t *doc)
+/** Save a document to one file and make sure that it is on the disk. */
+static errno_t save_copy(const char *name, const char *suffix, sif_doc_t *doc)
 {
 	char path[max_path + 32];
+	int file;
 	errno_t rc;
 
-	(void) snprintf(path, sizeof(path), "%s/%s.bak", config_dir, name);
+	(void) snprintf(path, sizeof(path), "%s/%s.%s", config_dir, name,
+	    suffix);
 	rc = sif_save(doc, path);
 	if (rc != EOK)
 		return rc;
-	(void) snprintf(path, sizeof(path), "%s/%s.sif", config_dir, name);
-	return sif_save(doc, path);
+	if (vfs_lookup_open(path, WALK_REGULAR, MODE_READ, &file) == EOK) {
+		(void) vfs_sync(file);
+		(void) vfs_put(file);
+	}
+	return EOK;
+}
+
+/** Save a document twice. */
+errno_t deskcfg_save_file(const char *name, sif_doc_t *doc)
+{
+	errno_t rc = save_copy(name, "bak", doc);
+
+	return rc == EOK ? save_copy(name, "sif", doc) : rc;
 }
 
 /** Load appearance of the desktop.
@@ -206,7 +221,7 @@ errno_t deskcfg_load_appearance(uint32_t *rvalue)
 	sif_doc_t *doc;
 	errno_t rc;
 
-	rc = load_file("appearance", &doc, &node);
+	rc = deskcfg_load_file("appearance", &doc, &node);
 	if (rc != EOK)
 		return rc;
 	text = sif_node_get_attr(node, "value");
@@ -227,13 +242,13 @@ errno_t deskcfg_save_appearance(uint32_t value)
 	sif_doc_t *doc;
 	errno_t rc;
 
-	rc = new_file("appearance", &doc, &node);
+	rc = deskcfg_new_file("appearance", &doc, &node);
 	if (rc != EOK)
 		return rc;
 	(void) snprintf(text, sizeof(text), "%" PRIx32, value);
 	rc = sif_node_set_attr(node, "value", text);
 	if (rc == EOK)
-		rc = save_file("appearance", doc);
+		rc = deskcfg_save_file("appearance", doc);
 	sif_delete(doc);
 	return rc;
 }

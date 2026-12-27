@@ -54,6 +54,8 @@ struct wndmgt_ops {
 	errno_t (*activate_window)(void *, sysarg_t, sysarg_t);
 	errno_t (*close_window)(void *, sysarg_t);
 	errno_t (*get_event)(void *, wndmgt_ev_t *);
+	errno_t (*move_window)(void *, sysarg_t, gfx_coord2_t *);
+	errno_t (*minimize_window)(void *, sysarg_t);
 };
 
 extern void wndmgt_conn(ipc_call_t *, wndmgt_srv_t *);
