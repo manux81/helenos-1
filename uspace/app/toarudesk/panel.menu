@@ -26,5 +26,6 @@ terminal /app/tetris,mines,Tetris
 :system
 /app/taskmgr,system-monitor,Task Manager
 /app/lua -g /usr/share/lua/ipc.lua,ipc,IPC Inspector
+/app/lua -g /usr/share/lua/printers.lua,print,Printers
 /app/diskutil,drive-harddisk,Disk Utility
 /app/display-cfg,config,Display Configuration

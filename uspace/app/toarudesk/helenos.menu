@@ -3,5 +3,6 @@
 terminal /app/edit /usr/share/licenses.txt,file,Licenses
 -
 /app/display-cfg,config,Settings
+/app/lua -g /usr/share/lua/printers.lua,print,Printers
 -
 /app/shutdown-dlg,exit,Shut Down...

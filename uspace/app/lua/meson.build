@@ -18,6 +18,7 @@ installed_data += [
 	{ 'src': 'share/ipc.lua', 'name': 'ipc.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/print.lua', 'name': 'print.lua', 'dir': '/usr/share/lua/helenos' },
 	{ 'src': 'share/print.txt', 'name': 'print.txt', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/examples/calculator.lua', 'name': 'calculator.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/examples' },
