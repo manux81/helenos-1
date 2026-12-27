@@ -248,6 +248,80 @@ static uint32_t image_color(const source_t *src, const vgfx_point_t *p)
 	    image_pixel(image, ix + 1, iy + 1), x & 255), y & 255);
 }
 
+/** Combine one component of an old and a new color (0 - 255).
+ *
+ * The functions are the same as in PDF.
+ */
+static uint32_t blend(uint32_t b, uint32_t s, vgfx_op_t op)
+{
+	uint32_t d;
+
+	switch (op) {
+	case vgfx_op_multiply:
+		return div255(b * s);
+	case vgfx_op_screen:
+		return b + s - div255(b * s);
+	case vgfx_op_overlay:
+		return blend(s, b, vgfx_op_hard_light);
+	case vgfx_op_darken:
+		return b < s ? b : s;
+	case vgfx_op_lighten:
+		return b > s ? b : s;
+	case vgfx_op_color_dodge:
+		if (b == 0)
+			return 0;
+		return b >= 255 - s ? 255 : b * 255 / (255 - s);
+	case vgfx_op_color_burn:
+		if (b == 255)
+			return 255;
+		return 255 - b >= s ? 0 : 255 - (255 - b) * 255 / s;
+	case vgfx_op_hard_light:
+		if (s < 128)
+			return div255(b * 2 * s);
+		return blend(b, 2 * s - 255, vgfx_op_screen);
+	case vgfx_op_soft_light:
+		if (s < 128)
+			return b - (255 - 2 * s) * b * (255 - b) / 65025;
+		d = b < 64 ? ((16 * b - 12 * 255) * b / 255 + 4 * 255) * b /
+		    255 : vgfx_isqrt(b * 255);
+		return b + (2 * s - 255) * (d - b) / 255;
+	case vgfx_op_difference:
+		return b > s ? b - s : s - b;
+	case vgfx_op_exclusion:
+		return b + s - div255(2 * b * s);
+	default:
+		return s;
+	}
+}
+
+/** Change new color depending on what is already there. */
+static uint32_t blend_pixel(uint32_t d, uint32_t s, vgfx_op_t op)
+{
+	const uint32_t da = d >> 24;
+	const uint32_t sa = s >> 24;
+	uint32_t r = sa << 24;
+
+	if (da == 0 || sa == 0)
+		return s;
+	for (unsigned shift = 0; shift < 24; shift += 8) {
+		uint32_t dc = d >> shift & 255;
+		uint32_t sc = s >> shift & 255;
+		uint32_t c;
+
+		/* Colors without alpha */
+		if (da != 255)
+			dc = dc * 255 / da;
+		c = sa != 255 ? sc * 255 / sa : sc;
+		c = blend(dc > 255 ? 255 : dc, c > 255 ? 255 : c, op);
+		if (sa != 255)
+			c = div255(c * sa);
+		if (da != 255)
+			c = div255(sc * (255 - da) + c * da);
+		r |= (c > sa ? sa : c) << shift;
+	}
+	return r;
+}
+
 /** Combine color with a pixel.
  *
  * @param d Pixel
@@ -266,6 +340,8 @@ static inline uint32_t composite(uint32_t d, uint32_t s, uint32_t cover,
 	case vgfx_op_add:
 		return pixel_add(d, pixel_mul(s, cover));
 	default:
+		if (op != vgfx_op_over)
+			s = blend_pixel(d, s, op);
 		if (cover != 255)
 			s = pixel_mul(s, cover);
 		if ((s >> 24) == 255)
@@ -469,16 +545,103 @@ static errno_t bitmap_stroke(void *arg, const vgfx_state_t *state,
 	return rc;
 }
 
+/** Find out how many pixels of an image fall to one pixel of the output. */
+static int reduction(int64_t size, vgfx_fix_t length, vgfx_fix_t x,
+    vgfx_fix_t y)
+{
+	/* Length in pixels with 8 bits after the point */
+	int64_t out = (int64_t) vgfx_fix_hypot(x, y) * length >> 24;
+
+	if (out < 256)
+		out = 256;
+	size = size * 256 / out;
+	return size > 256 ? 256 : size;
+}
+
+/** Make image smaller, every new pixel is the average of old ones. */
+static errno_t reduce_image(const vgfx_image_t *image, int nx, int ny,
+    vgfx_image_t *small)
+{
+	uint32_t *pixels;
+
+	small->width = (image->width + nx - 1) / nx;
+	small->height = (image->height + ny - 1) / ny;
+	small->stride = small->width;
+	pixels = malloc((size_t) small->width * small->height *
+	    sizeof(uint32_t));
+	if (pixels == NULL)
+		return ENOMEM;
+	small->pixels = pixels;
+
+	for (int y = 0; y < small->height; y++) {
+		int y1 = (y + 1) * ny < image->height ? (y + 1) * ny :
+		    image->height;
+
+		for (int x = 0; x < small->width; x++) {
+			int x1 = (x + 1) * nx < image->width ? (x + 1) * nx :
+			    image->width;
+			uint32_t sums[4] = { 0, 0, 0, 0 };
+			uint32_t count = (x1 - x * nx) * (y1 - y * ny);
+
+			for (int i = y * ny; i < y1; i++) {
+				const uint32_t *p = image->pixels +
+				    (size_t) i * image->stride;
+
+				for (int j = x * nx; j < x1; j++) {
+					sums[0] += p[j] & 255;
+					sums[1] += p[j] >> 8 & 255;
+					sums[2] += p[j] >> 16 & 255;
+					sums[3] += p[j] >> 24;
+				}
+			}
+			for (int i = 0; i < 4; i++)
+				sums[i] = (sums[i] + count / 2) / count;
+			*pixels++ = sums[3] << 24 | sums[2] << 16 |
+			    sums[1] << 8 | sums[0];
+		}
+	}
+	return EOK;
+}
+
 static errno_t bitmap_image(void *arg, const vgfx_state_t *state,
     const vgfx_image_t *image, const vgfx_rect_t *rect)
 {
 	source_t src = { .image = image, .image_rect = *rect };
+	vgfx_image_t small;
 	vgfx_path_t *path;
+	int nx, ny;
 	errno_t rc;
 
+	/* Interpolation alone would skip most pixels of a big image */
+	nx = reduction(image->width, rect->p1.x - rect->p0.x, state->ctm.a,
+	    state->ctm.b);
+	ny = reduction(image->height, rect->p1.y - rect->p0.y, state->ctm.c,
+	    state->ctm.d);
+	small.pixels = NULL;
+	if (nx > 1 || ny > 1) {
+		int w = image->width;
+		int h = image->height;
+
+		nx = nx < 1 ? 1 : nx;
+		ny = ny < 1 ? 1 : ny;
+		rc = reduce_image(image, nx, ny, &small);
+		if (rc != EOK)
+			return rc;
+		/* The last pixels can be made of less of them */
+		src.image = &small;
+		src.image_rect.p1.x = vgfx_fix_sat(rect->p0.x +
+		    ((int64_t) rect->p1.x - rect->p0.x) * small.width * nx /
+		    w);
+		src.image_rect.p1.y = vgfx_fix_sat(rect->p0.y +
+		    ((int64_t) rect->p1.y - rect->p0.y) * small.height * ny /
+		    h);
+	}
+
 	rc = vgfx_path_create(&path);
-	if (rc != EOK)
+	if (rc != EOK) {
+		free((void *) small.pixels);
 		return rc;
+	}
 
 	rc = vgfx_path_rect(path, rect->p0.x, rect->p0.y,
 	    vgfx_fix_sat((int64_t) rect->p1.x - rect->p0.x),
@@ -489,6 +652,7 @@ static errno_t bitmap_image(void *arg, const vgfx_state_t *state,
 	}
 
 	vgfx_path_destroy(path);
+	free((void *) small.pixels);
 	return rc;
 }
 

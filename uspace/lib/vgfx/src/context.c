@@ -321,7 +321,7 @@ errno_t vgfx_set_alpha(vgfx_context_t *ctx, vgfx_fix_t alpha)
 /** Set compositing operator. */
 errno_t vgfx_set_op(vgfx_context_t *ctx, vgfx_op_t op)
 {
-	if (op > vgfx_op_add)
+	if (op > vgfx_op_exclusion)
 		return EINVAL;
 
 	ctx->state.op = op;

@@ -27,7 +27,7 @@
 #
 
 
-deps = [ 'gfx' ]
+deps = [ 'gfx', 'compress' ]
 src = files(
 	'src/bitmap.c',
 	'src/canvas.c',

@@ -28,6 +28,7 @@
 
 /* Native PDF 1.4 backend for libvgfx. No rasterization of vector paths. */
 #include <errno.h>
+#include <flate.h>
 #include <inttypes.h>
 #include <mem.h>
 #include <stdarg.h>
@@ -87,6 +88,12 @@ struct vgfx_pdf {
 	vgfx_context_t *context;
 	vgfx_fix_t width, height;
 	buffer_t content;
+};
+
+/* Names of operators from vgfx_op_multiply. */
+static const char *blend_modes[] = {
+	"Multiply", "Screen", "Overlay", "Darken", "Lighten", "ColorDodge",
+	"ColorBurn", "HardLight", "SoftLight", "Difference", "Exclusion"
 };
 
 static errno_t fail(vgfx_pdf_t *pdf, errno_t rc)
@@ -271,6 +278,8 @@ static void begin_draw(vgfx_pdf_t *pdf, const vgfx_state_t *state)
 			path(pdf, c->path);
 		emit(pdf, true, c->rule == vgfx_fill_even_odd ? "W* n\n" : "W n\n");
 	}
+	if (state->op != vgfx_op_over)
+		emit(pdf, true, "/B%d gs\n", state->op);
 	matrix(pdf, &state->ctm);
 }
 
@@ -279,7 +288,7 @@ static errno_t supported(vgfx_pdf_t *pdf, const vgfx_state_t *state,
 {
 	if (pdf->error != EOK)
 		return pdf->error;
-	if (state->op != vgfx_op_over)
+	if (state->op != vgfx_op_over && state->op < vgfx_op_multiply)
 		return fail(pdf, ENOTSUP);
 	/* Gradients can only be transparent as a whole */
 	for (size_t i = 1; paint && paint->kind != vgfx_paint_solid &&
@@ -439,41 +448,61 @@ static unsigned char unpremultiply(unsigned component, unsigned alpha)
 	return c > 255 ? 255 : c;
 }
 
+/* Write compressed data, the dictionary is already opened. */
+static void stream(vgfx_pdf_t *pdf, const void *data, size_t size)
+{
+	void *packed;
+	size_t npacked;
+
+	if (pdf->error != EOK)
+		return;
+	errno_t rc = flate_encode(data, size, true, &packed, &npacked);
+	if (rc != EOK) {
+		fail(pdf, rc);
+		return;
+	}
+	emit(pdf, false, "/Filter /FlateDecode /Length %zu >>\nstream\n",
+	    npacked);
+	output(pdf, packed, npacked);
+	emit(pdf, false, "\nendstream");
+	free(packed);
+}
+
 static void image_stream(vgfx_pdf_t *pdf, size_t id, const vgfx_image_t *img,
     bool mask, size_t mask_id)
 {
 	unsigned channels = mask ? 1 : 3;
-	uint64_t len = (uint64_t)img->width * img->height * channels;
-	object(pdf, id);
-	emit(pdf, false, "<< /Type /XObject /Subtype /Image /Width %d /Height %d "
-	    "/ColorSpace /Device%s /BitsPerComponent 8 /Length %" PRIu64 " ",
-	    img->width, img->height, mask ? "Gray" : "RGB", len);
-	if (mask_id)
-		emit(pdf, false, "/SMask %zu 0 R ", mask_id);
-	emit(pdf, false, ">>\nstream\n");
-	unsigned char chunk[768];
-	size_t used = 0;
-	for (int y = 0; y < img->height && pdf->error == EOK; ++y) {
+	size_t len = (size_t)img->width * img->height * channels;
+	uint8_t *data = malloc(len);
+	uint8_t *out = data;
+
+	if (!data) {
+		fail(pdf, ENOMEM);
+		return;
+	}
+	for (int y = 0; y < img->height; ++y) {
 		const uint32_t *row = img->pixels + (size_t)y * img->stride;
 		for (int x = 0; x < img->width; ++x) {
 			uint32_t p = row[x];
 			unsigned a = p >> 24;
 			if (mask) {
-				chunk[used++] = a;
+				*out++ = a;
 			} else {
-				chunk[used++] = unpremultiply((p >> 16) & 255, a);
-				chunk[used++] = unpremultiply((p >> 8) & 255, a);
-				chunk[used++] = unpremultiply(p & 255, a);
-			}
-			if (used == sizeof(chunk)) {
-				output(pdf, chunk, used);
-				used = 0;
+				*out++ = unpremultiply((p >> 16) & 255, a);
+				*out++ = unpremultiply((p >> 8) & 255, a);
+				*out++ = unpremultiply(p & 255, a);
 			}
 		}
 	}
-	output(pdf, chunk, used);
-	emit(pdf, false, "\nendstream");
+	object(pdf, id);
+	emit(pdf, false, "<< /Type /XObject /Subtype /Image /Width %d /Height %d "
+	    "/ColorSpace /Device%s /BitsPerComponent 8 ",
+	    img->width, img->height, mask ? "Gray" : "RGB");
+	if (mask_id)
+		emit(pdf, false, "/SMask %zu 0 R ", mask_id);
+	stream(pdf, data, len);
 	endobj(pdf);
+	free(data);
 }
 
 static errno_t pdf_image(void *arg, const vgfx_state_t *state,
@@ -862,9 +891,8 @@ errno_t vgfx_pdf_end_page(vgfx_pdf_t *pdf)
 		return fail(pdf, rc);
 	size_t content = reserve(pdf), page = reserve(pdf);
 	object(pdf, content);
-	emit(pdf, false, "<< /Length %zu >>\nstream\n", pdf->content.len);
-	output(pdf, pdf->content.data, pdf->content.len);
-	emit(pdf, false, "\nendstream");
+	emit(pdf, false, "<< ");
+	stream(pdf, pdf->content.data, pdf->content.len);
 	endobj(pdf);
 	object(pdf, page);
 	emit(pdf, false, "<< /Type /Page /Parent %d 0 R /Resources %d 0 R "
@@ -904,6 +932,10 @@ errno_t vgfx_pdf_finish(vgfx_pdf_t *pdf)
 	for (unsigned i = 0; i < 256; ++i)
 		if (pdf->alpha[i])
 			emit(pdf, false, "/A%u %zu 0 R ", i, pdf->alpha[i]);
+	for (unsigned i = 0; i < sizeof(blend_modes) / sizeof(blend_modes[0]);
+	    ++i)
+		emit(pdf, false, "/B%u << /BM /%s >> ", vgfx_op_multiply + i,
+		    blend_modes[i]);
 	emit(pdf, false, ">> /XObject << ");
 	for (size_t i = 0; i < pdf->nimages; ++i)
 		emit(pdf, false, "/I%zu %zu 0 R ", pdf->images[i].id,

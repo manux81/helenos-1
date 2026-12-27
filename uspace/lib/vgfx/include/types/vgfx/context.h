@@ -64,7 +64,30 @@ typedef enum {
 	/** Make transparent */
 	vgfx_op_clear,
 	/** Add colors */
-	vgfx_op_add
+	vgfx_op_add,
+	/* The rest draws over, but the color depends also on the old one */
+	/** Multiply colors, like two foils */
+	vgfx_op_multiply,
+	/** Multiply inverted colors, like two projectors */
+	vgfx_op_screen,
+	/** Multiply dark and screen light ones by the old color */
+	vgfx_op_overlay,
+	/** Darker component */
+	vgfx_op_darken,
+	/** Lighter component */
+	vgfx_op_lighten,
+	/** Make the old color lighter */
+	vgfx_op_color_dodge,
+	/** Make the old color darker */
+	vgfx_op_color_burn,
+	/** Multiply dark and screen light ones by the new color */
+	vgfx_op_hard_light,
+	/** Like hard light, but softer */
+	vgfx_op_soft_light,
+	/** Difference of colors */
+	vgfx_op_difference,
+	/** Difference with less contrast */
+	vgfx_op_exclusion
 } vgfx_op_t;
 
 /** Kind of paint */

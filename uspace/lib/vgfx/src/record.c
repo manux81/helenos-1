@@ -734,7 +734,7 @@ static void get_state(stream_t *s, vgfx_state_t *st, vgfx_clip_t *last)
 		st->style.dash[i] = get32(s);
 	st->style.dash_phase = get32(s);
 	st->alpha = get32(s);
-	st->op = get_below(s, vgfx_op_add + 1);
+	st->op = get_below(s, vgfx_op_exclusion + 1);
 	if (get_num(s, 1) != 0) {
 		st->clip = last;
 		if (last != NULL)
