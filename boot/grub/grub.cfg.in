@@ -31,6 +31,22 @@ set timeout=10
 
 @INSMODS@
 
-menuentry 'HelenOS @RELEASE@' --class helenos --class os {
+menuentry 'HelenOS @RELEASE@, screen 1440 x 900' --class helenos --class os {
+	set screen=1440x900x32
+	@LOADS@
+}
+
+menuentry 'HelenOS @RELEASE@, screen 1024 x 768' --class helenos --class os {
+	set screen=1024x768x32
+	@LOADS@
+}
+
+menuentry 'HelenOS @RELEASE@, screen 1280 x 800' --class helenos --class os {
+	set screen=1280x800x32
+	@LOADS@
+}
+
+menuentry 'HelenOS @RELEASE@, screen 1920 x 1080' --class helenos --class os {
+	set screen=1920x1080x32
 	@LOADS@
 }

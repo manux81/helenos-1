@@ -51,7 +51,8 @@ if GRUB_LOADER == 'multiboot'
 	endforeach
 
 	LOADS = [ 'echo \'Loading kernel\'' ]
-	LOADS += [ MULTIBOOT_CMD + ' /boot/kernel.elf' ]
+	# The kernel gets size of the screen on the command line, see grub.cfg.in
+	LOADS += [ MULTIBOOT_CMD + ' /boot/kernel.elf kernel ${screen}' ]
 
 	MODULES = rd_init + [ 'boot/initrd.img' ]
 
