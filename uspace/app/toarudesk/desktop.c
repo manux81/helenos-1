@@ -98,9 +98,13 @@ static const struct {
 /* Dock: pinned applications followed by other windows (index to tasks) */
 static yutani_window_t *dock;
 static gfx_context_t *dock_ctx;
+/** The dock without items, they are drawn again one by one */
+static uint32_t *dock_back;
 static int dock_other[MAX_TASKS];
 static int dock_count = NPINNED;
 static int dock_hover = -1;
+/** Item under the pointer, the dock may still show the previous one */
+static int dock_pointed = -1;
 static int dock_item_h = DOCK_ITEM;
 
 static void menu_launch(struct MenuEntry *self)
@@ -301,15 +305,65 @@ static void dock_draw(void)
 	toaru_vec_outline(dock_ctx, 0.5f, 0.5f, w, h, 9, 1,
 	    THEME_OPAQUE(THEME_BORDER));
 
-	for (int i = 0; i < dock_count; i++)
-		dock_draw_item(i);
 	if (dock_count > NPINNED) {
 		draw_rectangle(dock_ctx, 12, DOCK_PAD + NPINNED * dock_item_h - 1,
 		    DOCK_WIDTH - 24, 1, THEME_OPAQUE(THEME_BORDER));
 	}
 
+	free(dock_back);
+	dock_back = malloc(dock_ctx->size);
+	if (dock_back != NULL)
+		memcpy(dock_back, dock_ctx->backbuffer, dock_ctx->size);
+
+	for (int i = 0; i < dock_count; i++)
+		dock_draw_item(i);
+
 	flip(dock_ctx);
 	yutani_flip(yctx, dock);
+}
+
+/** Draw one item again, the rest of the dock is not touched. */
+static void dock_redraw_item(int i)
+{
+	size_t start;
+
+	if (i < 0 || i >= dock_count)
+		return;
+	start = (size_t)(DOCK_PAD + i * dock_item_h) * dock_ctx->stride;
+	memcpy(dock_ctx->backbuffer + start, (uint8_t *)dock_back + start,
+	    (size_t)dock_item_h * dock_ctx->stride);
+	dock_draw_item(i);
+}
+
+/** Highlight the item under the pointer.
+ *
+ * It is called when there are no more events, therefore items that the pointer
+ * has already left do not flash one after another.
+ */
+static void dock_update_hover(void)
+{
+	int old = dock_hover;
+	int first;
+	int last;
+
+	if (dock_pointed == old)
+		return;
+	dock_hover = dock_pointed;
+	if (dock_back == NULL) {
+		dock_draw();
+		return;
+	}
+
+	dock_redraw_item(old);
+	dock_redraw_item(dock_hover);
+	flip(dock_ctx);
+
+	/* Show both items at once */
+	first = old < 0 || (dock_hover >= 0 && dock_hover < old) ?
+	    dock_hover : old;
+	last = old > dock_hover ? old : dock_hover;
+	yutani_flip_region(yctx, dock, 0, DOCK_PAD + first * dock_item_h,
+	    DOCK_WIDTH, (last - first + 1) * dock_item_h);
 }
 
 /** Update the dock after list of windows has changed. */
@@ -550,10 +604,7 @@ static void dock_mouse(struct yutani_msg_window_mouse_event *me)
 	    me->new_y < DOCK_PAD + dock_count * dock_item_h)
 		item = (me->new_y - DOCK_PAD) / dock_item_h;
 
-	if (item != dock_hover) {
-		dock_hover = item;
-		dock_draw();
-	}
+	dock_pointed = item;
 
 	if (me->command == YUTANI_MOUSE_EVENT_DOWN) {
 		menus_close(-1);
@@ -696,6 +747,8 @@ int main(int argc, char *argv[])
 				m = yutani_poll_async(yctx);
 			}
 		}
+
+		dock_update_hover();
 
 		if (toaru_wm_changed()) {
 			ntasks = toaru_wm_list(tasks, MAX_TASKS);
