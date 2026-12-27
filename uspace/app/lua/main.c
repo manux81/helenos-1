@@ -105,6 +105,8 @@ static lua_State *create_state(void)
 	lua_setfield(L, -2, "helenos.core");
 	lua_pushcfunction(L, print_module_open);
 	lua_setfield(L, -2, "helenos.print.core");
+	lua_pushcfunction(L, desktop_module_open);
+	lua_setfield(L, -2, "helenos.desktop");
 	lua_pushcfunction(L, preview_module_open);
 	lua_setfield(L, -2, "helenos.preview");
 	lua_settop(L, 0);

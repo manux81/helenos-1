@@ -8,7 +8,7 @@ local palette = { 0xffffff, 0xf0b95a, 0xff7b7b, 0x62d26f, 0x5aa9f0, 0xb48cf2 }
 local color = palette[2]
 local strokes = {}
 
-win:canvas { x = 0, y = 46,
+win:canvas { x = 0, y = 46, own_colors = true, -- it is a picture
 	on_draw = function(g, w, h)
 		g:rect(0, 0, w, h, ui.colors.paper)
 		for _, s in ipairs(strokes) do
@@ -34,6 +34,7 @@ win:canvas { x = 0, y = 46,
 
 for i, c in ipairs(palette) do
 	win:canvas { x = 10 + (i - 1) * 32, y = 9, w = 28, h = 28,
+		own_colors = true,
 		on_draw = function(g)
 			g:circle(14, 14, 10, c)
 			if c == color then g:circle(14, 14, 13, c, 1.5) end

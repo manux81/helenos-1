@@ -404,6 +404,10 @@ static bool try_app(const char *path, const bool *cancel, strbuf_t *out)
 	} else if (str_str(strbuf_get(&output), "[Layout]") != NULL) {
 		strbuf_add(out, "It was installed and works, but its layout has "
 		    "problems. Fix them and call create_app again:\n");
+	} else if (str_str(strbuf_get(&output), "[Style]") != NULL) {
+		strbuf_add(out, "It was installed and works, but it does not "
+		    "use the style of the system. Use colors from ui.colors, or "
+		    "leave them out, and call create_app again:\n");
 	} else {
 		strbuf_add(out, "It was installed, it is open now and it is in "
 		    "the menu Applications. Its output:\n");

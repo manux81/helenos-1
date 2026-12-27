@@ -42,6 +42,7 @@
 #include <fibril.h>
 #include <lauxlib.h>
 #include <lua.h>
+#include <inttypes.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -62,6 +63,7 @@
 #include <vgfx/path.h>
 #include <vgfx/stroke.h>
 #include "core.h"
+#include "style.h"
 #include "system.h"
 
 #define WINDOW "helenos.window"
@@ -84,6 +86,8 @@ typedef struct {
 	bool resizable;
 	/** Size must be confirmed after drawing */
 	bool resized;
+	/** What background the program was made for */
+	style_design_t design;
 	/** Canvases are valid only until this changes */
 	unsigned version;
 } window_t;
@@ -92,6 +96,8 @@ typedef struct {
 typedef struct {
 	window_t *window;
 	unsigned version;
+	/** The program draws a picture, its colors are not changed */
+	bool own_colors;
 	/** Visible part */
 	gfx_context_t *ctx;
 	/** Position of the visible part, not positive */
@@ -103,9 +109,23 @@ typedef struct {
 } canvas_t;
 
 static yutani_t *yctx;
+/** Replace colors which are not from the theme */
+static bool system_style = true;
+/** Tell the author about them */
+static bool check_style;
 
 /** Registry key of the table with windows by their numbers */
 static const char windows_key = 'w';
+
+static bool connect_desktop(void)
+{
+	if (yctx == NULL) {
+		yctx = yutani_init();
+		if (yctx != NULL)
+			init_decorations();
+	}
+	return yctx != NULL;
+}
 
 static int fail_memory(lua_State *L)
 {
@@ -146,7 +166,8 @@ uint32_t core_color(lua_State *L, int arg, uint32_t def)
 	if (lua_type(L, arg) == LUA_TNUMBER) {
 		uint32_t color = luaL_checkinteger(L, arg);
 
-		return color > 0xffffff ? color : THEME_OPAQUE(color);
+		return style_update(color & 0xffffff) |
+		    (color > 0xffffff ? color & 0xff000000 : 0xff000000);
 	}
 
 	text = luaL_checklstring(L, arg, &len);
@@ -211,12 +232,8 @@ static int core_window(lua_State *L)
 	luaL_argcheck(L, width > 0, 3, "bad width");
 	luaL_argcheck(L, height > 0, 4, "bad height");
 
-	if (yctx == NULL) {
-		yctx = yutani_init();
-		if (yctx == NULL)
-			return luaL_error(L, "there is no desktop");
-		init_decorations();
-	}
+	if (!connect_desktop())
+		return luaL_error(L, "there is no desktop");
 
 	w = lua_newuserdatauv(L, sizeof(window_t), 0);
 	memset(w, 0, sizeof(*w));
@@ -415,9 +432,92 @@ static int canvas_part(lua_State *L)
 
 	push_canvas(L, c->window, c->ctx, c->x + get_int(L, 2),
 	    c->y + get_int(L, 3), get_int(L, 4), get_int(L, 5));
+	((canvas_t *) lua_touserdata(L, -1))->own_colors = c->own_colors;
 	lua_getiuservalue(L, 1, 1);
 	lua_setiuservalue(L, -2, 1);
 	return 1;
+}
+
+/** own_colors(): do not replace colors on this canvas by those of the system */
+static int canvas_own_colors(lua_State *L)
+{
+	get_canvas(L)->own_colors = true;
+	return 0;
+}
+
+/** Tell the author of a program about a color which is not from the theme. */
+static void report_color(uint32_t color, uint32_t used)
+{
+	static uint32_t reported[16];
+	static size_t count;
+
+	for (size_t i = 0; i < count; i++) {
+		if (reported[i] == color)
+			return;
+	}
+	if (count == sizeof(reported) / sizeof(reported[0]))
+		return;
+	reported[count++] = color;
+	printf("[Style] color 0x%06" PRIx32 " is not from the system theme, "
+	    "ui.colors.%s was used instead of it\n", color,
+	    style_find(used));
+}
+
+/** Get a color for drawing.
+ *
+ * Programs look like the rest of the system: colors which they have invented
+ * are replaced by those of the theme with the same purpose.
+ *
+ * @param L Lua
+ * @param c Canvas
+ * @param arg Argument with the color
+ * @param def Color if there is no argument
+ * @param use What is drawn
+ * @param w Width of a filled area, zero if it is not known
+ * @param h Height of a filled area
+ */
+static uint32_t draw_color(lua_State *L, canvas_t *c, int arg, uint32_t def,
+    style_use_t use, double w, double h)
+{
+	uint32_t color = core_color(L, arg, def);
+	uint32_t rgb = color & 0xffffff;
+	uint32_t result;
+	style_size_t size = style_part;
+
+	if (!system_style || c->own_colors || style_find(rgb) != NULL)
+		return color;
+	if (use == style_fill && w >= c->window->ctx->width * 0.7 && h >= 24) {
+		size = h >= c->window->ctx->height * 0.6 &&
+		    color >> 24 > 0xc0 ? style_window : style_wide;
+	}
+	result = style_replace(rgb, use, size, w, h,
+	    &c->window->design);
+	if (result == rgb)
+		return color;
+	if (check_style)
+		report_color(rgb, result);
+	return result | (color & 0xff000000);
+}
+
+/** Make sure that a text can be read where it is.
+ *
+ * @param L Lua
+ * @param c Canvas
+ * @param arg Argument with the color
+ * @param x Horizontal position
+ * @param y Vertical position, in the middle of the line
+ * @param color Color of the text
+ */
+static uint32_t readable_color(lua_State *L, canvas_t *c, int arg, int x, int y,
+    uint32_t color)
+{
+	uint32_t wanted = core_color(L, arg, THEME_TEXT);
+
+	if (!system_style || c->own_colors || x < 0 || y < 0 ||
+	    x >= c->ctx->width || y >= c->ctx->height)
+		return color;
+	/* Colors of the theme can be less visible on purpose */
+	return style_readable(color, GFX(c->ctx, x, y), wanted == color ? 48 : 90);
 }
 
 /** Blend a color with a pixel, our windows are opaque. */
@@ -443,7 +543,8 @@ static int canvas_rect(lua_State *L)
 	int top = c->y + get_int(L, 3);
 	int right = left + get_int(L, 4);
 	int bottom = top + get_int(L, 5);
-	uint32_t color = core_color(L, 6, THEME_TEXT);
+	uint32_t color = draw_color(L, c, 6, THEME_TEXT, style_fill,
+	    right - left, bottom - top);
 
 	if (left < 0)
 		left = 0;
@@ -527,8 +628,9 @@ static int canvas_box(lua_State *L)
 	double w = get_pos(L, 4);
 	double h = get_pos(L, 5);
 	double r = get_pos(L, 6);
-	uint32_t top = core_color(L, 7, THEME_TEXT);
-	uint32_t bottom = lua_isnoneornil(L, 8) ? top : core_color(L, 8, 0);
+	uint32_t top = draw_color(L, c, 7, THEME_TEXT, style_fill, w, h);
+	uint32_t bottom = lua_isnoneornil(L, 8) ? top :
+	    draw_color(L, c, 8, 0, style_fill, w, h);
 
 	if (c->ctx->width > 0)
 		toaru_vec_box(c->ctx, x, y, w, h, r < 0 ? 0 : r, top, bottom);
@@ -544,7 +646,7 @@ static int canvas_frame(lua_State *L)
 	double w = get_pos(L, 4);
 	double h = get_pos(L, 5);
 	double r = get_pos(L, 6);
-	uint32_t color = core_color(L, 7, THEME_TEXT);
+	uint32_t color = draw_color(L, c, 7, THEME_TEXT, style_line, 0, 0);
 	double width = get_width(L, 8);
 
 	/* The line is inside of the rectangle */
@@ -563,7 +665,7 @@ static int canvas_line(lua_State *L)
 	double y1 = get_pos(L, 3);
 	double x2 = get_pos(L, 4);
 	double y2 = get_pos(L, 5);
-	uint32_t color = core_color(L, 6, THEME_TEXT);
+	uint32_t color = draw_color(L, c, 6, THEME_TEXT, style_line, 0, 0);
 	double width = get_width(L, 7);
 	vector_t v;
 
@@ -581,7 +683,8 @@ static int canvas_line(lua_State *L)
 static int draw_points(lua_State *L, bool fill)
 {
 	canvas_t *c = get_canvas(L);
-	uint32_t color = core_color(L, 3, THEME_TEXT);
+	uint32_t color = draw_color(L, c, 3, THEME_TEXT,
+	    fill ? style_fill : style_line, 0, 0);
 	double width = fill ? 1 : get_width(L, 4);
 	lua_Integer count;
 	vector_t v;
@@ -644,7 +747,8 @@ static int canvas_circle(lua_State *L)
 	double x = get_pos(L, 2);
 	double y = get_pos(L, 3);
 	double r = get_pos(L, 4);
-	uint32_t color = core_color(L, 5, THEME_TEXT);
+	uint32_t color = draw_color(L, c, 5, THEME_TEXT,
+	    lua_isnoneornil(L, 6) ? style_fill : style_line, 2 * r, 2 * r);
 	double width = get_width(L, 6);
 	vector_t v;
 
@@ -672,11 +776,12 @@ static int canvas_text(lua_State *L)
 	int y = c->y + get_int(L, 3);
 	size_t len;
 	const char *text = luaL_checklstring(L, 4, &len);
-	uint32_t color = core_color(L, 5, THEME_TEXT);
+	uint32_t color = draw_color(L, c, 5, THEME_TEXT, style_text, 0, 0);
 	float size = get_size(L, 6);
 	int font = get_font(L, 7);
 	int width = get_opt(L, 8, 0);
 
+	color = readable_color(L, c, 5, x, y + size / 2, color);
 	/* The base line */
 	y += size * 0.95f + 0.5f;
 	if (width > 0) {
@@ -698,9 +803,12 @@ static int canvas_icon(lua_State *L)
 	double x = c->x + get_pos(L, 3);
 	double y = c->y + get_pos(L, 4);
 	double size = get_opt(L, 5, 24);
-	uint32_t color = lua_isnoneornil(L, 6) ? 0 : core_color(L, 6, 0);
+	uint32_t color = lua_isnoneornil(L, 6) ? 0 : draw_color(L, c, 6, 0,
+	    style_text, 0, 0);
 
 	luaL_argcheck(L, size > 0, 5, "bad size");
+	if (color != 0)
+		color = readable_color(L, c, 6, x + 1, y + 1, color);
 	lua_pushboolean(L, c->ctx->width > 0 &&
 	    toaru_vec_icon(c->ctx, name, x, y, size, color));
 	return 1;
@@ -726,6 +834,7 @@ static int canvas_image(lua_State *L)
 }
 
 static const luaL_Reg canvas_methods[] = {
+	{ "own_colors", canvas_own_colors },
 	{ "size", canvas_size },
 	{ "part", canvas_part },
 	{ "rect", canvas_rect },
@@ -1058,7 +1167,43 @@ static int core_time(lua_State *L)
 	return 1;
 }
 
+/** theme(colors): put colors of the current theme to the table.
+ *
+ * It returns a number that changes with the theme and whether it is light.
+ * Without the table it returns only the number.
+ */
+static int core_theme(lua_State *L)
+{
+	/* The theme is known after the program connects to the desktop */
+	(void) connect_desktop();
+
+	if (!lua_isnoneornil(L, 1)) {
+		luaL_checktype(L, 1, LUA_TTABLE);
+		lua_settop(L, 1);
+		style_remember();
+		for (size_t i = 0; style_name(i) != NULL; i++) {
+			set_int(L, style_name(i),
+			    style_value(&theme_current, i));
+		}
+	}
+	lua_pushinteger(L, theme_version);
+	lua_pushboolean(L, theme_is_light());
+	return 2;
+}
+
+/** style(system, check): replace colors which are not from the theme, and print
+ * which they were
+ */
+static int core_style(lua_State *L)
+{
+	system_style = lua_toboolean(L, 1);
+	check_style = lua_toboolean(L, 2);
+	return 0;
+}
+
 static const luaL_Reg core_functions[] = {
+	{ "style", core_style },
+	{ "theme", core_theme },
 	{ "open", core_window },
 	{ "wait", core_wait },
 	{ "load_image", core_image },
@@ -1084,22 +1229,6 @@ static void add_class(lua_State *L, const char *name, const luaL_Reg *methods,
 /** Create the module. */
 int core_open(lua_State *L)
 {
-	static const struct {
-		const char *name;
-		uint32_t color;
-	} colors[] = {
-		{ "face", THEME_FACE }, { "raised", THEME_RAISED },
-		{ "paper", THEME_PAPER }, { "line", THEME_LINE },
-		{ "border", THEME_BORDER }, { "text", THEME_TEXT },
-		{ "dim", THEME_TEXT_DIM }, { "off", THEME_TEXT_OFF },
-		{ "select", THEME_SELECT }, { "accent", THEME_ACCENT },
-		{ "button", THEME_BUTTON_TOP },
-		{ "button_bottom", THEME_BUTTON_BOTTOM },
-		{ "button_down", THEME_BUTTON_DOWN },
-		{ "button_border", THEME_BUTTON_BORDER },
-		{ "thumb", THEME_THUMB }, { "thumb_held", THEME_THUMB_HELD }
-	};
-
 	add_class(L, WINDOW, window_methods, window_close);
 	add_class(L, CANVAS, canvas_methods, canvas_free);
 	add_class(L, CORE_IMAGE, image_methods, image_free);
@@ -1113,10 +1242,6 @@ int core_open(lua_State *L)
 
 	luaL_newlib(L, core_functions);
 	system_add(L);
-	lua_newtable(L);
-	for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
-		set_int(L, colors[i].name, colors[i].color);
-	lua_setfield(L, -2, "colors");
 	return 1;
 }
 

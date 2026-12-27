@@ -1,13 +1,16 @@
 # Lua interpreter with windows
 
 deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
-    'pdf', 'preview' ]
+    'pdf', 'preview',
+    'deskcfg' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
 	'core.c',
+	'desktop.c',
 	'main.c',
 	'preview.c',
 	'print.c',
+	'style.c',
 	'system.c',
 )
 
@@ -24,6 +27,7 @@ installed_data += [
 	{ 'src': 'share/print-file.lua', 'name': 'print-file.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/system-report.lua', 'name': 'system-report.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/settings.lua', 'name': 'settings.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/examples/calculator.lua', 'name': 'calculator.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/examples' },

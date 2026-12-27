@@ -5,7 +5,14 @@
 local core = require "helenos.core"
 
 local ui = {
-	colors = core.colors,
+	colors = {},
+	theme = {
+		-- Sizes in pixels, the same in all themes
+		radius = 6, radius_small = 4, radius_large = 10,
+		space = 14, space_small = 8,
+		button_height = 30, field_height = 32,
+		font_small = 12, font = 14, font_title = 20
+	},
 	text_width = core.text_width,
 	clipboard = core.clipboard,
 	run_program = core.run,
@@ -13,8 +20,25 @@ local ui = {
 }
 
 local colors = ui.colors
-colors.good = 0x62d26f
-colors.bad = 0xff7b7b
+local theme_version
+
+-- Take colors of the system theme. The table stays the same.
+local function update_theme()
+
+-- Programs look like the system. Its own programs are made for it and those
+-- which draw pictures say it by own_colors = true.
+do
+	local script = arg and arg[0] or ""
+	core.style(not script:find("^/usr/share/lua/[^/]*$"),
+		package.check_layout)
+end
+	local light
+	theme_version, light = core.theme(colors)
+	ui.theme.light = light
+	ui.theme.name = light and "light" or "dark"
+end
+
+update_theme()
 
 local LINE = 1.35 -- height of a line divided by size of the text
 
@@ -165,8 +189,8 @@ function Button:draw(g, w, h)
 	local top, bottom = colors.button, colors.button_bottom
 	local text, border = colors.text, colors.button_border
 	if self.primary then
-		top, bottom, border = 0xf6cd80, 0xe0a848, 0xe0a848
-		text = 0x1a1206
+		top, bottom = colors.accent_top, colors.accent_bottom
+		border, text = bottom, colors.accent_text
 	end
 	if self.color then
 		top, bottom = self.color, self.color
@@ -175,7 +199,7 @@ function Button:draw(g, w, h)
 		text = colors.off
 	elseif self.pressed and self.hover then
 		bottom = top
-		top = self.primary and 0xe0a848 or colors.button_down
+		top = self.primary and colors.accent_bottom or colors.button_down
 	elseif self.hover then
 		border = colors.accent
 	end
@@ -233,7 +257,7 @@ function Check:draw(g, w, h)
 	g:frame(0, y, 18, 18, 4, (self.hover or self.checked) and
 		colors.accent or colors.border)
 	if self.checked then
-		g:icon("check", 1, y + 1, 16, 0x1a1206)
+		g:icon("check", 1, y + 1, 16, colors.accent_text)
 	end
 	g:text(26, (h - 17) // 2, self.text or "", self.color, 14, nil, w - 26)
 end
@@ -263,7 +287,7 @@ function Slider:draw(g, w, h)
 	local x = 8 + clamp(part, 0, 1) * (w - 16)
 	g:box(4, h / 2 - 2, w - 8, 4, 2, colors.line)
 	g:box(4, h / 2 - 2, x - 4, 4, 2, colors.accent)
-	g:circle(x, h / 2, 7, self.hover and 0xffffff or colors.text)
+	g:circle(x, h / 2, 7, self.hover and colors.accent_top or colors.text)
 end
 
 function Slider:mouse(e)
@@ -643,7 +667,7 @@ function Table:draw(g, w, h)
 				inside:frame(x, cy, 18, 18, 4, on and colors.accent or
 					colors.border)
 				if on then
-					inside:icon("check", x + 1, cy + 1, 16, 0x1a1206)
+					inside:icon("check", x + 1, cy + 1, 16, colors.accent_text)
 				end
 			elseif not (self.edit and self.edit.row == i and
 			    self.edit.col == j) then
@@ -975,9 +999,9 @@ function Editor:draw(g, w, h)
 				colors.off, self.size, "mono")
 		end
 		if i == self.mark then
-			inside:rect(0, y, width, row, 0x4a1f28)
+			inside:rect(0, y, width, row, colors.bad | 0x50000000)
 		elseif i == self.line and self:focused() and not l1 then
-			inside:rect(0, y, width, row, 0x111c2a)
+			inside:rect(0, y, width, row, colors.stripe)
 		end
 		if l1 and i >= l1 and i <= l2 then
 			local x1 = i == l1 and self:width_to(i, c1) or 0
@@ -1215,12 +1239,15 @@ function Window:redraw()
 	self.dirty = false
 	local g = self.handle:draw()
 	local w, h = g:size()
+	if self.own_colors then g:own_colors() end
 	g:rect(0, 0, w, h, self.color or colors.face)
 	if self.on_draw then self.on_draw(g, w, h) end
 	for _, c in ipairs(self.controls) do
 		if not c.hidden then
 			local x, y, cw, ch = c:place()
-			c:draw(g:part(x, y, cw, ch), cw, ch)
+			local part = g:part(x, y, cw, ch)
+			if c.own_colors then part:own_colors() end
+			c:draw(part, cw, ch)
 		end
 	end
 	self.handle:show()
@@ -1324,6 +1351,11 @@ local function process(e)
 	if not w then return end
 
 	if e.type == "resize" then
+		if core.theme() ~= theme_version then
+			update_theme()
+			call(w.on_theme, w)
+			touch()
+		end
 		-- It has to be confirmed by drawing
 		w:redraw()
 		call(w.on_resize, w)
@@ -1369,6 +1401,13 @@ end
 
 local function loop(done)
 	while not done() do
+		if core.theme() ~= theme_version then
+			update_theme()
+			for _, w in ipairs({ table.unpack(windows) }) do
+				call(w.on_theme, w)
+			end
+			touch()
+		end
 		for _, w in ipairs({ table.unpack(windows) }) do
 			if w.dirty and not w.closed then w:redraw() end
 		end

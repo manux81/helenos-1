@@ -32,8 +32,19 @@ nil not or repeat return then true until while]]):gmatch("%a+") do
 	keywords[word] = true
 end
 
-local KEYWORD, STRING, NUMBER, COMMENT, CALL =
-	0xc792ea, 0xa5d6a0, 0xf0a35a, 0x64748b, 0x7cc4ff
+local KEYWORD, STRING, NUMBER, COMMENT, CALL
+
+local function set_colors()
+	if ui.theme.light then
+		KEYWORD, STRING, NUMBER, COMMENT, CALL =
+			0x8536b8, 0x2b7a26, 0xb05a10, 0x78869a, 0x1b63b0
+	else
+		KEYWORD, STRING, NUMBER, COMMENT, CALL =
+			0xc792ea, 0xa5d6a0, 0xf0a35a, 0x64748b, 0x7cc4ff
+	end
+end
+
+set_colors()
 
 -- State is the end of a long string or comment which continues, or nil
 local function colorize(line, state)
@@ -98,6 +109,11 @@ local win = ui.window { title = "Lua Editor", width = 760, height = 540,
 	resizable = true, icon = "code" }
 local editor = win:editor { x = 0, y = 46, h = -132, square = true,
 	numbers = true, colorize = colorize }
+function win.on_theme()
+	set_colors()
+	-- States of lines have colors too
+	editor.states = {}
+end
 win:label { x = 12, y = -126, w = -12, text = "Output", size = 12, color = C.dim }
 local output = win:editor { x = 0, y = -106, square = true, readonly = true,
 	size = 13 }

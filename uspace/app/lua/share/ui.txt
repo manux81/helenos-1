@@ -39,8 +39,39 @@ ui.load(name, default)        get them back, or the default
 ui.list_dir(path)             table of { name, dir, size }
 ui.make_dir(path)             create a directory
 ui.apps_dir()                 where applications are installed, or nil
-ui.colors                     face paper raised text dim off accent select line
-                              border button good bad
+ui.colors                     colors of the system, see STYLE
+ui.theme                      sizes of the system, see STYLE
+
+
+STYLE
+
+All programs look like parts of one system. Controls have its style already, so
+usually nothing has to be done: do not set colors of windows, labels and
+buttons, do not draw your own buttons, cards and title bars.
+
+When you draw something, use only these colors. The user can choose a dark or a
+light theme and an accent color, the program follows it while it is running.
+
+ui.colors.face, .raised, .paper     windows, areas above them, lists and fields
+ui.colors.stripe, .line, .border    every other row, separators, outlines
+ui.colors.text, .dim, .off          text, less important, disabled
+ui.colors.accent, .accent_text      what should be noticed, and text on it
+ui.colors.select, .select_text      selected items and text on them
+ui.colors.good, .bad, .info         success, error, information and charts
+ui.colors.button, .button_border    buttons, tracks of sliders
+ui.theme.name, .light               "dark" or "light", true if it is light
+ui.theme.radius, .radius_small, .radius_large      corners: 6, 4 and 10
+ui.theme.space, .space_small        around and between controls: 14 and 8
+ui.theme.button_height, .field_height              30 and 32
+ui.theme.font_small, .font, .font_title            sizes of texts: 12, 14, 20
+
+Other colors, for example 0x1e3a5f, are replaced by the nearest one of the
+system and the test of the program reports them as [Style]. Only pictures have
+colors of their own: photos, drawings and boards of games. Put them to a canvas
+with own_colors = true, the rest of the window stays as it is.
+
+Function win.on_theme(win) is called when the theme changes. It is needed only
+by programs which compute something from colors.
 
 
 POSITIONS
@@ -113,7 +144,8 @@ g:part(x, y, w, h)                       canvas for a part, clips drawing
 
 Icons: folder file code calculator image clock star config home help lock check
 close new open save refresh back forward up down send stop bookmark cart list
-chart calendar heart package print
+chart calendar heart package print screen power widgets sun moon cloud rain
+snow storm fog
 
 
 APPLICATIONS
