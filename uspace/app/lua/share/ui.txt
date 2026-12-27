@@ -148,6 +148,44 @@ chart calendar heart package print screen power widgets sun moon cloud rain
 snow storm fog
 
 
+WIDGETS
+
+A widget lies on the desktop, below all other windows, without a title bar and
+without an icon in the dock. It needs only a mode:
+
+    local win = ui.window { title = "Weather", mode = "widget",
+        width = 300, height = 180 }
+
+The system does the rest: rounded corners, border and background of the theme,
+moving by the mouse, the menu of the right button, removing, and remembering of
+the place. Do not draw a frame or a close button and do not move the window by
+yourself. More fields of such a window:
+
+    resizable = true            the user can change its size
+    opacity = 0.88              of the background, from 0 to 1
+    refresh = 600               seconds between calls of on_refresh(win), the
+    on_refresh = function       first one is after the window is shown
+    on_settings = function      adds Settings... to the menu
+    menu = { { text, icon, on_click }, false, ... }   more items, false is a line
+    id = "name"                 if one program has more widgets
+
+Draw it in win.on_draw(g, w, h) or by a few controls. An example is in
+/usr/share/lua/widgets/clock.lua.
+
+win:popup({ { text, icon, on_click }, ... }, x, y) shows a menu in any window.
+
+
+DATA FROM THE INTERNET
+
+ui.fetch(url, function(text, message) ... end) gets a text in the background,
+the window works meanwhile. Text is nil if it has failed, then show the message
+and keep the previous data with their time. Never show invented data instead of
+real ones. Module json reads the usual format of web services:
+
+    local json = require "json"
+    local value, message = json.decode(text)
+
+
 APPLICATIONS
 
 Programs in directory Apps of a disk (/vol/DATA/Apps/Name.lua) are in the menu

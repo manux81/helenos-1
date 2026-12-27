@@ -78,7 +78,25 @@ static int desktop_accent(lua_State *L)
 	return 1;
 }
 
+/** arrange(on): let the user move widgets, without an argument say if it is so
+ */
+static int desktop_arrange(lua_State *L)
+{
+	uint32_t now = theme_appearance();
+
+	if (lua_isnoneornil(L, 1)) {
+		lua_pushboolean(L, (now & THEME_ARRANGE) != 0);
+		return 1;
+	}
+	if (lua_toboolean(L, 1))
+		now |= THEME_ARRANGE;
+	else
+		now &= ~THEME_ARRANGE;
+	return push_result(L, toaru_set_appearance(now) ? EOK : ENOENT);
+}
+
 static const luaL_Reg desktop_functions[] = {
+	{ "arrange", desktop_arrange },
 	{ "accent", desktop_accent },
 	{ "set_theme", desktop_set_theme },
 	{ NULL, NULL }

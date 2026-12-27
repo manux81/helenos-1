@@ -23,6 +23,7 @@ extern int toaru_spawn(char * const argv[]);
 extern int toaru_run(const char * cmd);
 /** Drop text to the window of another program, position is relative to
  * window @a wid. Zero on success. */
+extern bool toaru_window_pos(uint32_t wid, int * x, int * y);
 extern bool toaru_set_appearance(uint32_t appearance);
 extern int toaru_drop(uint32_t wid, int x, int y, const char * text);
 

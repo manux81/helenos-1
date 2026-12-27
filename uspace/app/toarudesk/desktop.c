@@ -640,6 +640,50 @@ static void panel_back(void)
 	free(ctx);
 }
 
+static void arrange_widgets(struct MenuEntry *self)
+{
+	(void) toaru_set_appearance(theme_appearance() ^ THEME_ARRANGE);
+}
+
+/** Show a menu when the right button is pressed on the background. */
+static void background_mouse(struct yutani_msg_window_mouse_event *me)
+{
+	static struct MenuList *menu;
+	static struct MenuEntry *arrange;
+	static bool pressed;
+	bool now = (me->buttons & YUTANI_MOUSE_BUTTON_RIGHT) != 0;
+
+	if (me->command == YUTANI_MOUSE_EVENT_DOWN)
+		menus_close(-1);
+	if (now == pressed)
+		return;
+	pressed = now;
+	if (!now)
+		return;
+
+	menus_close(-1);
+	if (menu == NULL) {
+		menu = menu_create();
+		menu_insert(menu, menu_create_normal("new",
+		    SETTINGS " widgets", "Add Widget...", menu_launch));
+		arrange = menu_create_normal("widgets", "", "Arrange Widgets",
+		    arrange_widgets);
+		menu_insert(menu, arrange);
+		menu_insert(menu, menu_create_separator());
+		menu_insert(menu, menu_create_normal("image",
+		    SETTINGS " appearance", "Change Appearance...",
+		    menu_launch));
+		menu_insert(menu, menu_create_normal("power",
+		    SETTINGS " startup", "Startup Applications...",
+		    menu_launch));
+	} else if (menu->window != NULL) {
+		menu_definitely_close(menu);
+	}
+	menu_update_title(arrange, (theme_appearance() & THEME_ARRANGE) != 0 ?
+	    "Done Arranging" : "Arrange Widgets");
+	menu_show_at(menu, background, me->new_x, me->new_y);
+}
+
 static int background_load(void)
 {
 	gfx_context_t *ctx = init_graphics_yutani(background);
@@ -760,6 +804,8 @@ int main(int argc, char *argv[])
 					    (void *)m->data;
 					if (me->wid == panel->wid)
 						redraw |= panel_mouse(me);
+					else if (me->wid == background->wid)
+						background_mouse(me);
 					else if (me->wid == dock->wid)
 						dock_mouse(me);
 				}

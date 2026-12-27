@@ -49,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <toaru/menu.h>
 #include <toaru/decorations.h>
 #include <toaru/frame.h>
 #include <toaru/graphics.h>
@@ -84,6 +85,8 @@ typedef struct {
 	int min_w;
 	int min_h;
 	bool resizable;
+	/** It lies on the desktop and has no frame */
+	bool widget;
 	/** Size must be confirmed after drawing */
 	bool resized;
 	/** What background the program was made for */
@@ -109,10 +112,29 @@ typedef struct {
 } canvas_t;
 
 static yutani_t *yctx;
+/** Window with a menu and the item which was selected, zero if none was */
+static yutani_wid_t menu_window;
+static int menu_result;
 /** Replace colors which are not from the theme */
 static bool system_style = true;
 /** Tell the author about them */
 static bool check_style;
+
+/** Make a pixel more transparent.
+ *
+ * @param pixel Pixel multiplied by its alpha
+ * @param part How much of it stays, up to 255
+ */
+static uint32_t fade(uint32_t pixel, unsigned part)
+{
+	uint32_t res = 0;
+
+	if (part >= 255)
+		return pixel;
+	for (int shift = 0; shift < 32; shift += 8)
+		res |= ((pixel >> shift & 0xff) * part / 255) << shift;
+	return res;
+}
 
 /** Registry key of the table with windows by their numbers */
 static const char windows_key = 'w';
@@ -210,10 +232,19 @@ static window_t *get_window(lua_State *L)
 	return w;
 }
 
+/** Get size of borders. */
+static void get_bounds(window_t *w, struct decor_bounds *bounds)
+{
+	if (w->widget)
+		memset(bounds, 0, sizeof(*bounds));
+	else
+		decor_get_bounds(w->window, bounds);
+}
+
 static void content_size(window_t *w, struct decor_bounds *bounds, int *rw,
     int *rh)
 {
-	decor_get_bounds(w->window, bounds);
+	get_bounds(w, bounds);
 	*rw = (int) w->window->width - bounds->width;
 	*rh = (int) w->window->height - bounds->height;
 }
@@ -240,9 +271,12 @@ static int core_window(lua_State *L)
 	luaL_setmetatable(L, WINDOW);
 
 	/* Size of borders is not known without a window */
-	decor_get_bounds(NULL, &bounds);
-	width += bounds.width;
-	height += bounds.height;
+	w->widget = lua_toboolean(L, 6);
+	if (!w->widget) {
+		decor_get_bounds(NULL, &bounds);
+		width += bounds.width;
+		height += bounds.height;
+	}
 	if (width > (int) yctx->display_width)
 		width = yctx->display_width;
 	if (height > (int) yctx->display_height)
@@ -258,6 +292,9 @@ static int core_window(lua_State *L)
 	w->min_h = w->resizable && height > 120 ? 120 : height;
 	if (!w->resizable)
 		window->decorator_flags |= DECOR_FLAG_NO_MAXIMIZE;
+	/* Above the background and below all other windows */
+	if (w->widget)
+		yutani_set_stack(yctx, window, YUTANI_ZORDER_DESKTOP);
 
 	snprintf(w->title, sizeof(w->title), "%s", title);
 	yutani_window_advertise_icon(yctx, window, w->title, (char *) icon);
@@ -365,13 +402,156 @@ static int window_draw(lua_State *L)
 	return 1;
 }
 
+/** Cut corners of a widget, whatever was drawn there. */
+static void round_corners(gfx_context_t *ctx)
+{
+	const double r = theme_radius_large;
+
+	for (int y = 0; y < r && y < ctx->height; y++) {
+		for (int x = 0; x < r && x < ctx->width; x++) {
+			double dx = r - x - 0.5;
+			double dy = r - y - 0.5;
+			double part = r + 0.5 - sqrt(dx * dx + dy * dy);
+			int right = ctx->width - 1 - x;
+			int bottom = ctx->height - 1 - y;
+
+			if (part >= 1)
+				continue;
+			if (part < 0)
+				part = 0;
+			GFX(ctx, x, y) = fade(GFX(ctx, x, y), part * 256);
+			GFX(ctx, right, y) = fade(GFX(ctx, right, y), part * 256);
+			GFX(ctx, x, bottom) = fade(GFX(ctx, x, bottom),
+			    part * 256);
+			GFX(ctx, right, bottom) = fade(GFX(ctx, right, bottom),
+			    part * 256);
+		}
+	}
+}
+
+/** clear(color): draw the inside of a widget, the desktop can be seen through
+ * it
+ */
+static int window_clear(lua_State *L)
+{
+	window_t *w = get_window(L);
+	uint32_t color = core_color(L, 2, THEME_FACE);
+	uint32_t pixel = fade(THEME_OPAQUE(color), color >> 24);
+
+	for (int y = 0; y < w->ctx->height; y++) {
+		for (int x = 0; x < w->ctx->width; x++)
+			GFX(w->ctx, x, y) = pixel;
+	}
+	return 0;
+}
+
+/** move(x, y) */
+static int window_move(lua_State *L)
+{
+	window_t *w = get_window(L);
+
+	yutani_window_move(yctx, w->window, get_int(L, 2), get_int(L, 3));
+	return 0;
+}
+
+/** position(): returns x and y, or nothing if it is not known yet */
+static int window_position(lua_State *L)
+{
+	window_t *w = get_window(L);
+	int x;
+	int y;
+
+	if (!toaru_window_pos(w->window->wid, &x, &y))
+		return 0;
+	lua_pushinteger(L, x);
+	lua_pushinteger(L, y);
+	return 2;
+}
+
+/** drag(corner): the user moves the window until the button is released, or
+ * changes its size
+ */
+static int window_drag(lua_State *L)
+{
+	window_t *w = get_window(L);
+
+	if (lua_toboolean(L, 2)) {
+		yutani_window_resize_start(yctx, w->window,
+		    SCALE_DOWN_RIGHT);
+	} else {
+		yutani_window_drag_start(yctx, w->window);
+	}
+	return 0;
+}
+
+static void menu_selected(struct MenuEntry *entry)
+{
+	menu_result = strtol(((struct MenuEntry_Normal *) entry)->action, NULL,
+	    10);
+}
+
+/** popup(items, x, y): show a menu, event "menu" says which item was selected.
+ * Items are tables { text, icon, off } or false for a separator.
+ */
+static int window_popup(lua_State *L)
+{
+	window_t *w = get_window(L);
+	int x = get_int(L, 3);
+	int y = get_int(L, 4);
+	static struct MenuList *menu;
+	lua_Integer count;
+
+	luaL_checktype(L, 2, LUA_TTABLE);
+	count = luaL_len(L, 2);
+	if (menu == NULL)
+		menu = menu_create();
+	else if (menu->window != NULL)
+		menu_definitely_close(menu);
+	while (menu->entries->length > 0) {
+		node_t *node = list_pop(menu->entries);
+
+		menu_free_entry(node->value);
+		free(node);
+	}
+	for (lua_Integer i = 1; i <= count; i++) {
+		struct MenuEntry *entry;
+		const char *icon;
+		char action[24];
+
+		if (lua_rawgeti(L, 2, i) != LUA_TTABLE) {
+			menu_insert(menu, menu_create_separator());
+			lua_pop(L, 1);
+			continue;
+		}
+		snprintf(action, sizeof(action), "%d", (int) i);
+		lua_getfield(L, -1, "text");
+		lua_getfield(L, -2, "icon");
+		icon = lua_tostring(L, -1);
+		entry = menu_create_normal(icon, action,
+		    lua_tostring(L, -2) != NULL ? lua_tostring(L, -2) : "",
+		    menu_selected);
+		lua_getfield(L, -3, "off");
+		if (lua_toboolean(L, -1))
+			menu_update_enabled(entry, 0);
+		menu_insert(menu, entry);
+		lua_pop(L, 4);
+	}
+	menu_window = w->window->wid;
+	menu_result = 0;
+	menu_show_at(menu, w->window, x, y);
+	return 0;
+}
+
 /** Show what was drawn. */
 static int window_show(lua_State *L)
 {
 	window_t *w = get_window(L);
 
 	w->version++;
-	render_decorations(w->window, w->ctx, w->title);
+	if (w->widget)
+		round_corners(w->ctx);
+	else
+		render_decorations(w->window, w->ctx, w->title);
 	flip(w->ctx);
 	if (w->resized) {
 		w->resized = false;
@@ -382,6 +562,11 @@ static int window_show(lua_State *L)
 }
 
 static const luaL_Reg window_methods[] = {
+	{ "clear", window_clear },
+	{ "move", window_move },
+	{ "position", window_position },
+	{ "drag", window_drag },
+	{ "popup", window_popup },
 	{ "close", window_close },
 	{ "size", window_size },
 	{ "title", window_title },
@@ -520,9 +705,15 @@ static uint32_t readable_color(lua_State *L, canvas_t *c, int arg, int x, int y,
 	return style_readable(color, GFX(c->ctx, x, y), wanted == color ? 48 : 90);
 }
 
-/** Blend a color with a pixel, our windows are opaque. */
+/** Blend a color with a pixel. */
 static uint32_t blend(uint32_t to, uint32_t color)
 {
+	if (to >> 24 != 0xff) {
+		/* Widgets can be transparent, alpha is already in colors */
+		return alpha_blend_rgba(to, fade(THEME_OPAQUE(color),
+		    color >> 24));
+	}
+
 	uint32_t a = color >> 24;
 	uint32_t res = 0;
 
@@ -1021,7 +1212,7 @@ static bool push_mouse(lua_State *L, yutani_msg_t *m)
 	if (result != 0)
 		return true;
 
-	decor_get_bounds(w->window, &bounds);
+	get_bounds(w, &bounds);
 	set_text(L, "kind", kinds[me->command]);
 	set_int(L, "x", me->new_x - bounds.left_width);
 	set_int(L, "y", me->new_y - bounds.top_height);
@@ -1113,7 +1304,19 @@ static int core_wait(lua_State *L)
 	if (ms > 0)
 		(void) toaru_wait(ms);
 	while (!found && (m = yutani_poll_async(yctx)) != NULL) {
-		found = push_event(L, m);
+		if (menu_window != 0)
+			(void) menu_process_event(yctx, m);
+		if (menu_result != 0) {
+			if (start_event(L, "menu", menu_window) != NULL) {
+				set_int(L, "item", menu_result);
+				found = true;
+			}
+			menu_result = 0;
+			menu_window = 0;
+		}
+		/* Both events are needed */
+		if (!found)
+			found = push_event(L, m);
 		free(m);
 	}
 	return found ? 1 : 0;
@@ -1201,7 +1404,18 @@ static int core_style(lua_State *L)
 	return 0;
 }
 
+/** screen(): returns its width and height */
+static int core_screen(lua_State *L)
+{
+	if (!connect_desktop())
+		return 0;
+	lua_pushinteger(L, yctx->display_width);
+	lua_pushinteger(L, yctx->display_height);
+	return 2;
+}
+
 static const luaL_Reg core_functions[] = {
+	{ "screen", core_screen },
 	{ "style", core_style },
 	{ "theme", core_theme },
 	{ "open", core_window },

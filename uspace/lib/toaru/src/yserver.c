@@ -83,6 +83,18 @@ static struct swin * find(yutani_wid_t wid) {
 	return NULL;
 }
 
+static void sync_pos(struct swin * w);
+
+/** Get position of a window, the user could have moved it */
+bool toaru_window_pos(uint32_t wid, int * x, int * y) {
+	struct swin * w = find(wid);
+	if (!w || !w->hw) return false;
+	sync_pos(w);
+	*x = w->x;
+	*y = w->y;
+	return true;
+}
+
 /** Change the theme of the whole desktop, see THEME_MAKE() */
 bool toaru_set_appearance(uint32_t appearance) {
 	return hw_set_appearance(appearance);

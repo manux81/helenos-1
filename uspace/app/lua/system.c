@@ -39,12 +39,16 @@
 #include <lauxlib.h>
 #include <lua.h>
 #include <stats.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str_error.h>
+#include <task.h>
 #include <time.h>
 #include <vfs/vfs.h>
 #include "system.h"
+
+#define WORK "helenos.work"
 
 /** list_dir(path): returns a table of { name, dir, size } or nil and a message */
 static int system_list_dir(lua_State *L)
@@ -208,6 +212,108 @@ static int system_statistics(lua_State *L)
 	return 1;
 }
 
+/** Program which works in the background */
+typedef struct {
+	task_id_t id;
+	task_wait_t wait;
+	bool done;
+	bool ok;
+	/** Nobody is interested in the result any more */
+	bool abandoned;
+} work_t;
+
+static errno_t work_fibril(void *arg)
+{
+	work_t *work = arg;
+	task_exit_t texit;
+	int retval;
+
+	work->ok = task_wait(&work->wait, &texit, &retval) == EOK &&
+	    texit == TASK_EXIT_NORMAL && retval == 0;
+	work->done = true;
+	if (work->abandoned)
+		free(work);
+	return EOK;
+}
+
+/** start(program, arguments...): start a program in the background, returns
+ * an object for finished() and stop(), or nil and a message
+ */
+static int system_start(lua_State *L)
+{
+	const char *args[16];
+	work_t **place;
+	work_t *work;
+	errno_t rc;
+	fid_t fid;
+	int count = lua_gettop(L);
+
+	luaL_argcheck(L, count >= 1 && count < 16, 1, "bad arguments");
+	for (int i = 0; i < count; i++)
+		args[i] = luaL_checkstring(L, i + 1);
+	args[count] = NULL;
+
+	place = lua_newuserdatauv(L, sizeof(work_t *), 0);
+	*place = NULL;
+	luaL_setmetatable(L, WORK);
+	work = calloc(1, sizeof(work_t));
+	if (work == NULL)
+		return luaL_error(L, "not enough memory");
+	rc = task_spawnv(&work->id, &work->wait, args[0], args);
+	fid = rc == EOK ? fibril_create(work_fibril, work) : 0;
+	if (fid == 0) {
+		if (rc == EOK)
+			(void) task_kill(work->id);
+		free(work);
+		lua_pushnil(L);
+		lua_pushstring(L, str_error(rc == EOK ? ENOMEM : rc));
+		return 2;
+	}
+	fibril_add_ready(fid);
+	*place = work;
+	return 1;
+}
+
+static work_t **get_work(lua_State *L)
+{
+	return luaL_checkudata(L, 1, WORK);
+}
+
+/** finished(): nil while it is running, then whether it has succeeded */
+static int work_finished(lua_State *L)
+{
+	work_t *work = *get_work(L);
+
+	if (work != NULL && !work->done)
+		return 0;
+	lua_pushboolean(L, work != NULL && work->ok);
+	return 1;
+}
+
+/** stop(): end the program if it is running */
+static int work_stop(lua_State *L)
+{
+	work_t **place = get_work(L);
+	work_t *work = *place;
+
+	*place = NULL;
+	if (work == NULL)
+		return 0;
+	if (work->done) {
+		free(work);
+	} else {
+		work->abandoned = true;
+		(void) task_kill(work->id);
+	}
+	return 0;
+}
+
+static const luaL_Reg work_methods[] = {
+	{ "finished", work_finished },
+	{ "stop", work_stop },
+	{ NULL, NULL }
+};
+
 /** task_id(): number of this program */
 static int system_task_id(lua_State *L)
 {
@@ -216,6 +322,7 @@ static int system_task_id(lua_State *L)
 }
 
 static const luaL_Reg functions[] = {
+	{ "start", system_start },
 	{ "list_dir", system_list_dir },
 	{ "make_dir", system_make_dir },
 	{ "sync", system_sync },
@@ -228,6 +335,14 @@ static const luaL_Reg functions[] = {
 /** Add functions to the table on the top of the stack. */
 void system_add(lua_State *L)
 {
+	luaL_newmetatable(L, WORK);
+	lua_newtable(L);
+	luaL_setfuncs(L, work_methods, 0);
+	lua_setfield(L, -2, "__index");
+	lua_pushcfunction(L, work_stop);
+	lua_setfield(L, -2, "__gc");
+	lua_pop(L, 1);
+
 	luaL_setfuncs(L, functions, 0);
 }
 

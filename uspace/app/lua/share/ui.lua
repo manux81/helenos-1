@@ -4,6 +4,8 @@
 
 local core = require "helenos.core"
 
+local desktop = require "helenos.desktop"
+
 local ui = {
 	colors = {},
 	theme = {
@@ -46,6 +48,8 @@ local windows = {} -- open windows, the last one was opened last
 local timers = {}
 local modal -- window which must be closed first
 local stop -- the main loop should end
+
+local widget_place -- defined with widgets below
 
 local function touch()
 	for _, w in ipairs(windows) do
@@ -1188,6 +1192,162 @@ for name, c in pairs(classes) do
 	end
 end
 
+-- Widgets --------------------------------------------------------------------
+
+-- Widgets lie on the desktop, below all other windows. Each one has a file
+-- with its place, so that it is there again after the system starts.
+
+local PANEL = 44 -- space for the panel at the top
+
+-- Name of the file with the place of a widget
+local function widget_name(w)
+	local script = arg and arg[0] or ""
+	local id = w.id or script:match("([^/]*)%.lua$") or w.name
+	return "widget-" .. id:gsub("[^%w_%-]", "_")
+end
+
+-- Find a place for a new widget: columns from the right side of the screen
+local function find_place(w)
+	local sw, sh = core.screen()
+	local taken = {}
+	for _, file in ipairs(core.list_dir(ui.data_dir()) or {}) do
+		local name = file.name:match("^(widget%-.*)%.txt$")
+		local place = name and name ~= w.place_name and ui.load(name)
+		if type(place) == "table" and place.x and place.w then
+			taken[#taken + 1] = place
+		end
+	end
+	local x = sw - w.width - 16
+	while x > 90 do
+		local y = PANEL
+		while y + w.height < sh - 16 do
+			local hit
+			for _, o in ipairs(taken) do
+				if x < o.x + o.w + 12 and o.x < x + w.width + 12 and
+				    y < o.y + o.h + 12 and o.y < y + w.height + 12 then
+					hit = o
+				end
+			end
+			if not hit then return x, y end
+			y = math.max(hit.y + hit.h + 12, y + 1)
+		end
+		x = x - 20
+	end
+	return sw - w.width - 16, PANEL
+end
+
+function widget_place(w)
+	w.width, w.height = w.width or 300, w.height or 180
+	w.place_name = widget_name(w)
+	local place = ui.load(w.place_name)
+	local sw, sh = core.screen()
+	if not sw then return end
+	if type(place) == "table" and math.type(place.x) == "integer" and
+	    math.type(place.y) == "integer" then
+		if w.resizable and math.type(place.w) == "integer" and
+		    math.type(place.h) == "integer" then
+			w.width = clamp(place.w, 80, sw)
+			w.height = clamp(place.h, 60, sh)
+		end
+		w.left, w.top = place.x, place.y
+	else
+		w.left, w.top = find_place(w)
+	end
+	-- The screen can be smaller than the last time
+	w.left = clamp(w.left, 0, math.max(sw - w.width, 0))
+	w.top = clamp(w.top, 32, math.max(sh - w.height, 32))
+end
+
+-- Save the place if it has changed. The user can still be moving it.
+local function widget_watch(w)
+	local x, y = w.handle:position()
+	if not x then return end
+	local width, height = w:size()
+	local now = x .. " " .. y .. " " .. width .. " " .. height
+	if now == w.saved then return end
+	if now ~= w.last_place then
+		w.last_place = now
+		return
+	end
+	w.saved = now
+	pcall(ui.save, w.place_name, { x = x, y = y, w = width, h = height })
+end
+
+-- Menu of a widget: what the program wants and what all widgets have
+local function widget_menu(w, x, y)
+	local items, actions = {}, {}
+	local function add(text, icon, action)
+		items[#items + 1] = { text = text, icon = icon }
+		actions[#items] = action
+	end
+	local function line()
+		if #items > 0 and items[#items] then items[#items + 1] = false end
+	end
+	for _, item in ipairs(w.menu or {}) do
+		if item.text then
+			add(item.text, item.icon, item.on_click)
+		else
+			line()
+		end
+	end
+	line()
+	if w.on_refresh then
+		add("Refresh", "refresh", function() w:refresh_now() end)
+	end
+	if w.on_settings then
+		add("Settings...", "config", function() w.on_settings(w) end)
+	end
+	line()
+	add(desktop.arrange() and "Done Arranging" or "Arrange Widgets",
+		desktop.arrange() and "check" or "widgets",
+		function() desktop.arrange(not desktop.arrange()) end)
+	add("Remove Widget", "close", function() w:close() end)
+	w.menu_actions = actions
+	w.handle:popup(items, x, y)
+end
+
+local function widget_mouse(w, e)
+	if e.right and not w.right_down then
+		w.right_down = true
+		widget_menu(w, e.x, e.y)
+		return true
+	end
+	w.right_down = e.right
+	if e.right then return true end
+	if e.kind ~= "down" then return desktop.arrange() end
+
+	local width, height = w:size()
+	if desktop.arrange() then
+		w.handle:drag(w.resizable and e.x > width - 22 and
+			e.y > height - 22)
+		return true
+	end
+	-- An empty place is for moving
+	local over = w:control_at(e.x, e.y)
+	if (not over or getmetatable(over) == Label or
+	    getmetatable(over) == Canvas and not over.on_mouse) and
+	    not w.on_mouse then
+		w.handle:drag()
+		return true
+	end
+end
+
+-- What is drawn over a widget while the user is arranging them
+local function draw_arranging(g, w, h, resizable)
+	g:frame(1, 1, w - 2, h - 2, 9, colors.accent, 2)
+	if resizable then
+		for i = 1, 3 do
+			g:line(w - 5 - i * 4, h - 6, w - 6, h - 5 - i * 4, colors.accent,
+				1.5)
+		end
+	end
+end
+
+function Window:refresh_now()
+	if self.closed or not self.on_refresh then return end
+	call(self.on_refresh, self)
+end
+
 function ui.window(options)
 	local w = setmetatable({}, Window)
 	for k, v in pairs(options or {}) do
@@ -1198,14 +1358,38 @@ function ui.window(options)
 	w.dirty = true
 	w.name = tostring(w.title or "Lua")
 	w.title = nil
+	if package.open_widget and #windows == 0 then
+		w.mode = "widget"
+		package.open_widget = nil
+	end
+	w.widget = w.mode == "widget"
+	w.mode = nil
+	if w.widget then widget_place(w) end
 	w.handle = core.open(w.name, w.icon, w.width or 320, w.height or 200,
-		w.resizable)
+		w.resizable, w.widget)
+	if w.widget then w.handle:move(w.left, w.top) end
 	windows[#windows + 1] = w
+	if w.refresh and w.on_refresh then
+		w.refresh_timer = ui.timer(math.max(w.refresh, 1), function()
+			w:refresh_now()
+		end)
+		-- The window is shown first
+		ui.after(0.05, function() w:refresh_now() end)
+	end
 	return w
 end
 
 function Window:size()
 	return self.handle:size()
+end
+
+function Window:popup(items, x, y)
+	local actions = {}
+	for i, item in ipairs(items) do
+		actions[i] = item and item.on_click
+	end
+	self.menu_actions = actions
+	self.handle:popup(items, x, y)
 end
 
 function Window:set_title(title)
@@ -1237,10 +1421,16 @@ end
 
 function Window:redraw()
 	self.dirty = false
+	if self.widget then
+		-- It is always possible to read it, whatever is under it
+		local opacity = clamp(self.opacity or 0.88, 0, 1)
+		self.handle:clear((self.color or colors.face) & 0xffffff |
+			math.floor(opacity * 255) << 24)
+	end
 	local g = self.handle:draw()
 	local w, h = g:size()
 	if self.own_colors then g:own_colors() end
-	g:rect(0, 0, w, h, self.color or colors.face)
+	if not self.widget then g:rect(0, 0, w, h, self.color or colors.face) end
 	if self.on_draw then self.on_draw(g, w, h) end
 	for _, c in ipairs(self.controls) do
 		if not c.hidden then
@@ -1248,6 +1438,13 @@ function Window:redraw()
 			local part = g:part(x, y, cw, ch)
 			if c.own_colors then part:own_colors() end
 			c:draw(part, cw, ch)
+		end
+	end
+	if self.widget then
+		if desktop.arrange() then
+			draw_arranging(g, w, h, self.resizable)
+		else
+			g:frame(0, 0, w, h, 10, colors.border)
 		end
 	end
 	self.handle:show()
@@ -1265,6 +1462,7 @@ function Window:control_at(x, y)
 end
 
 function Window:on_event_mouse(e)
+	if self.widget and widget_mouse(self, e) then return end
 	local over = e.kind ~= "leave" and self:control_at(e.x, e.y) or nil
 
 	if self.over ~= over then
@@ -1365,6 +1563,9 @@ local function process(e)
 		w.dirty = true
 		if e.focused and modal and w ~= modal then modal.handle:focus() end
 		return
+	elseif e.type == "menu" then
+		call(w.menu_actions and w.menu_actions[e.item])
+		return
 	elseif e.type == "redraw" then
 		w.dirty = true
 		return
@@ -1391,7 +1592,8 @@ local function run_timers()
 			else
 				t.stopped = true
 			end
-			call(t.func, t)
+			-- Those which only wait do not change windows
+			if t.quiet then t.func(t) else call(t.func, t) end
 		end
 	end
 	for i = #timers, 1, -1 do
@@ -1400,7 +1602,14 @@ local function run_timers()
 end
 
 local function loop(done)
+	local watched = 0
 	while not done() do
+		if core.time() - watched >= 1 then
+			watched = core.time()
+			for _, w in ipairs(windows) do
+				if w.widget then widget_watch(w) end
+			end
+		end
 		if core.theme() ~= theme_version then
 			update_theme()
 			for _, w in ipairs({ table.unpack(windows) }) do
@@ -1463,6 +1672,50 @@ function ui.after(seconds, func)
 	return add_timer(seconds, nil, func)
 end
 
+-- Get text from the Internet in the background and call func(text), or
+-- func(nil, message) if it has failed. The window works meanwhile.
+local fetch_count = 0
+
+function ui.fetch(url, func)
+	assert(type(url) == "string" and url:find("^https?://"),
+		"address like https://... expected")
+	assert(type(func) == "function", "function expected")
+	fetch_count = fetch_count + 1
+	local path = string.format("/tmp/fetch-%d-%d", core.task_id(), fetch_count)
+	local work, message = core.start("/app/download", "-q", "-o", path, url)
+	local started = core.time()
+	local request = {}
+	local timer
+	local function finish(text, reason)
+		timer:stop()
+		if work then work:stop() end
+		os.remove(path)
+		if not request.stopped then call(func, text, reason) end
+	end
+	timer = ui.timer(0.2, function()
+		local ok = false
+		if work then ok = work:finished() end
+		if request.stopped then
+			finish()
+		elseif ok == nil then
+			if core.time() - started > 40 then
+				finish(nil, "the server does not answer")
+			end
+		elseif ok then
+			local file = io.open(path, "rb")
+			local text = file and file:read("a")
+			if file then file:close() end
+			finish(text, not text and "the answer was lost" or nil)
+		else
+			finish(nil, message or
+				"there is no connection or the server has refused it")
+		end
+	end)
+	timer.quiet = true
+	function request:stop() self.stopped = true end
+	return request
+end
+
 function ui.image(path)
 	return core.load_image(path)
 end
@@ -1492,6 +1745,11 @@ end
 -- Where installed applications are, nil if there is no disk
 function ui.apps_dir()
 	return find_dir("Apps")
+end
+
+-- Where data of programs are
+function ui.data_dir()
+	return find_dir("AppData") or "/tmp"
 end
 
 local function data_path(name)

@@ -81,7 +81,6 @@ static const struct {
 
 /** The theme which programs know */
 static theme_t known_theme;
-static unsigned known_version;
 
 /** Themes which were used before since the program was started */
 static theme_t old_themes[OLD_THEMES];
@@ -115,7 +114,8 @@ void style_remember(void)
 {
 	size_t place = old_count % OLD_THEMES;
 
-	if (known_version == theme_version && known_theme.text != 0)
+	/* Not only colors belong to appearance of the desktop */
+	if (memcmp(&known_theme, &theme_current, sizeof(theme_t)) == 0)
 		return;
 	if (known_theme.text != 0) {
 		for (size_t i = 0; i < old_count; i++) {
@@ -128,7 +128,6 @@ void style_remember(void)
 			old_count++;
 	}
 	known_theme = theme_current;
-	known_version = theme_version;
 }
 
 /** Replace a color of a previous theme by the same one of the current theme.
