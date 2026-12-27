@@ -16,6 +16,9 @@
 #endif
 
 #include <toaru/yutani.h>
+#ifdef TOARU_HELENOS
+#include "yserver.h"
+#endif
 #include <toaru/graphics.h>
 #include <toaru/decorations.h>
 #include <toaru/text.h>
@@ -156,6 +159,7 @@ static void render_decorations_fancy(yutani_window_t * window, gfx_context_t * c
 #ifdef TOARU_HELENOS
 	toaru_vec_frame(ctx, bounds.top_height, bounds.left_width, decors_active == ACTIVE,
 		!!(window->decorator_flags & DECOR_FLAG_TILED));
+	yserver_set_frame(window->wid, (window->decorator_flags & DECOR_FLAG_TILED) ? 0 : bounds.left_width);
 #else
 	for (int j = 0; j < (int)bounds.top_height; ++j) {
 		for (int i = 0; i < width; ++i) {

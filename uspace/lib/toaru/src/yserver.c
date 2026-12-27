@@ -33,6 +33,7 @@ struct swin {
 	int tiled;
 	int nx, ny, nw, nh; /* Rectangle before tiling */
 	int cursor;
+	int frame; /* Thickness of a frame with round corners */
 };
 
 struct qmsg {
@@ -250,7 +251,12 @@ static void flip_window(struct swin * w, int x, int y, int width, int height) {
 		width = w->w;
 		height = w->h;
 	}
-	hw_flip(w->hw, w->buf, x, y, width, height);
+	hw_flip(w->hw, w->buf, x, y, width, height, w->frame);
+}
+
+void yserver_set_frame(yutani_wid_t wid, int side) {
+	struct swin * w = find(wid);
+	if (w) w->frame = side;
 }
 
 static void move_window(struct swin * w, int x, int y) {
@@ -402,7 +408,7 @@ int yserver_send(yutani_msg_t * msg) {
 			w->oldbuf = NULL;
 			if (w->hw) {
 				hw_resize(w->hw, w->pend_dx, w->pend_dy, w->w, w->h);
-				hw_flip(w->hw, w->buf, 0, 0, w->w, w->h);
+				hw_flip(w->hw, w->buf, 0, 0, w->w, w->h, w->frame);
 				sync_pos(w);
 			}
 			w->pend_dx = w->pend_dy = 0;

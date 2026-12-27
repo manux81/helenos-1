@@ -16,6 +16,9 @@ extern void toaru_vec_box(gfx_context_t * ctx, float x, float y, float w, float 
 /** Draw outline of rounded rectangle */
 extern void toaru_vec_outline(gfx_context_t * ctx, float x, float y, float w, float h, float r, float width, uint32_t color);
 /** Draw window frame with sides of given size, its inside is not touched */
+/** Radius of corners of windows, the display server has the same one */
+#define TOARU_FRAME_RADIUS 9
+
 extern void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int maximized);
 /** Draw title bar button, see frame.h for its kind */
 extern void toaru_vec_button(gfx_context_t * ctx, int kind, float x, float y, int active, int pressed, int maximized);

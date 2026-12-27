@@ -311,7 +311,103 @@ void hw_destroy(hw_win_t *win)
 	free(win);
 }
 
-void hw_flip(hw_win_t *win, const uint32_t *src, int x, int y, int w, int h)
+/** Blend between two pixels with premultiplied alpha.
+ *
+ * @param d Pixel below
+ * @param s Pixel above
+ * @param cov Coverage (0 - 255)
+ */
+static uint32_t cover(uint32_t d, uint32_t s, unsigned cov)
+{
+	uint32_t res = 0;
+
+	for (int shift = 0; shift < 32; shift += 8) {
+		unsigned v = ((d >> shift) & 0xff) * (255 - cov) +
+		    ((s >> shift) & 0xff) * cov + 127;
+
+		res |= (uint32_t) (v / 255) << shift;
+	}
+	return res;
+}
+
+/** Get coverage of a pixel by a circle.
+ *
+ * @param dx Horizontal distance from the center in half pixels
+ * @param dy Vertical distance from the center in half pixels
+ * @param r Radius in pixels
+ * @return Coverage (0 - 255)
+ */
+static unsigned circle(int dx, int dy, int r)
+{
+	int cov;
+
+	if (dx <= 0 || dy <= 0)
+		return 255;
+	cov = 255 * (4 * r * r - dx * dx - dy * dy) / (8 * r) + 128;
+	return cov < 0 ? 0 : cov > 255 ? 255 : cov;
+}
+
+/** Make bottom corners of a window round.
+ *
+ * The program draws a rectangle inside of the frame. Continue the outline and
+ * the shadow of the frame there, only in the picture for the display.
+ */
+static void round_corners(hw_win_t *win, const uint32_t *src, int x, int y,
+    int w, int h, int side)
+{
+	const int r = bmp_frame_radius;
+	const int size = side - 1 + r;
+
+	if (win->w <= 2 * size || win->h <= 2 * size)
+		return;
+
+	for (int py = win->h - size; py < win->h - side; py++) {
+		uint32_t *row = (uint32_t *) ((uint8_t *) win->alloc.pixels +
+		    py * win->alloc.pitch);
+
+		if (py < y || py >= y + h)
+			continue;
+		for (int i = side; i < 2 * size - side; i++) {
+			int px = i < size ? i : win->w - 1 - (i - size + side);
+			int left = px < win->w - 1 - px ? px : win->w - 1 - px;
+			int dx = 2 * (size - left) - 1;
+			int dy = 2 * (size - (win->h - 1 - py)) - 1;
+			unsigned inner = circle(dx, dy, r - 1);
+			unsigned outer = 255;
+			unsigned alpha = 0;
+
+			if (px < x || px >= x + w || inner == 255)
+				continue;
+
+			/* The bottom border has the outline and then the shadow */
+			const uint32_t *edge = src + (size_t) (win->h - side) *
+			    win->w + win->w / 2;
+			for (int k = side - 1; k > 0; k--) {
+				unsigned cov = circle(dx, dy, r + k - 1);
+				unsigned a = (edge[k * win->w] >> 24) *
+				    (outer - cov) / 255;
+
+				alpha += a * (255 - alpha) / 255;
+				outer = cov;
+			}
+			row[px] = cover(cover((uint32_t) alpha << 24, edge[0],
+			    outer), row[px], inner);
+		}
+	}
+}
+
+/** Show a part of a window.
+ *
+ * @param win Window
+ * @param src Picture of the whole window
+ * @param x Position of the part
+ * @param y Position of the part
+ * @param w Width of the part
+ * @param h Height of the part
+ * @param side Thickness of the frame if the window has round corners or zero
+ */
+void hw_flip(hw_win_t *win, const uint32_t *src, int x, int y, int w, int h,
+    int side)
 {
 	gfx_rect_t rect;
 
@@ -338,6 +434,9 @@ void hw_flip(hw_win_t *win, const uint32_t *src, int x, int y, int w, int h)
 		    x * sizeof(uint32_t), src + i * win->w + x,
 		    w * sizeof(uint32_t));
 	}
+
+	if (side > 0)
+		round_corners(win, src, x, y, w, h, side);
 
 	rect.p0.x = x;
 	rect.p0.y = y;

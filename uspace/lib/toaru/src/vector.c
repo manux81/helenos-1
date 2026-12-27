@@ -114,9 +114,8 @@ void toaru_vec_frame(gfx_context_t * ctx, int top, int side, int active, int max
 	const uint32_t dark = THEME_OPAQUE(THEME_FACE);
 	/* Distance of the edge of the window from the edge of the bitmap */
 	const float e = maximized ? 0 : side - 1;
-	const float r = maximized ? 0 : 9;
-	/* The display server cuts bottom corners only of windows from libui */
-	const float b = maximized ? 0 : side == 4 ? 9 : 4;
+	const float r = maximized ? 0 : TOARU_FRAME_RADIUS;
+	const float b = r;
 	struct vec v;
 
 	for (int y = 0; y < ctx->height; ++y) {

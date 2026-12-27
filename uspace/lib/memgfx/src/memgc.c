@@ -434,13 +434,13 @@ static inline void mem_gc_cover_pixel(pixel_t *dp, pixel_t c, uint32_t cov)
  *
  * @param dx Distance from the left or right edge of the bitmap
  * @param dy Distance from the bottom edge
+ * @param r Radius, all circles have the center of the corner of the window
  * @return Coverage (0 - 255)
  */
-static uint32_t mem_gc_corner_coverage(gfx_coord_t dx, gfx_coord_t dy)
+static uint32_t mem_gc_corner_coverage(gfx_coord_t dx, gfx_coord_t dy, int r)
 {
-	const int r = bmp_frame_radius;
 	/* The curve starts one pixel before the inside */
-	const int c = bmp_frame_side - 1 + r;
+	const int c = bmp_frame_side - 1 + bmp_frame_radius;
 	/* Doubled distance of the center of the pixel from the center */
 	int x = 2 * (c - dx) - 1;
 	int y = 2 * (c - dy) - 1;
@@ -452,6 +452,42 @@ static uint32_t mem_gc_corner_coverage(gfx_coord_t dx, gfx_coord_t dy)
 	/* The difference of squares is almost linear near the curve */
 	cov = 255 * (4 * r * r - x * x - y * y) / (8 * r) + 128;
 	return cov < 0 ? 0 : cov > 255 ? 255 : cov;
+}
+
+/** Paint a pixel near a bottom corner of a bitmap with a frame.
+ *
+ * The inside belongs to the application, which does not know about the round
+ * corners. Continue the shadow and the outline of the frame there.
+ *
+ * @param dp Destination pixel
+ * @param s Source pixel
+ * @param edge Pixels in the middle of the bottom border, from the inside
+ * @param dx Distance from the left or right edge of the bitmap
+ * @param dy Distance from the bottom edge
+ */
+static void mem_gc_corner_pixel(pixel_t *dp, pixel_t s, const pixel_t *edge,
+    gfx_coord_t dx, gfx_coord_t dy)
+{
+	const int r = bmp_frame_radius;
+	uint32_t inner = mem_gc_corner_coverage(dx, dy, r - 1);
+	uint32_t outer;
+	uint32_t cov;
+
+	if (inner == 255) {
+		*dp = s;
+		return;
+	}
+
+	/* The shadow is black, its strength is in the alpha channel */
+	outer = 255;
+	for (int i = bmp_frame_side - 1; i > 0; i--) {
+		cov = mem_gc_corner_coverage(dx, dy, r + i - 1);
+		mem_gc_blend_pixel(dp, ((edge[i] >> 24) * (outer - cov) / 255) <<
+		    24);
+		outer = cov;
+	}
+	mem_gc_cover_pixel(dp, edge[0], outer);
+	mem_gc_cover_pixel(dp, s, inner);
 }
 
 /** Render bitmap in memory GC.
@@ -537,6 +573,12 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 		    (gfx_coord_t)smap.height > 2 * corner &&
 		    (smap.data[(size_t)(smap.height - 1) * smap.width] >>
 		    24) != 255;
+		pixel_t edge[bmp_frame_side];
+
+		for (int i = 0; round && i < bmp_frame_side; i++) {
+			edge[i] = smap.data[(size_t)(smap.height -
+			    bmp_frame_side + i) * smap.width + smap.width / 2];
+		}
 
 		for (y = crect.p0.y; y < crect.p1.y; y++) {
 			gfx_coord_t sy = y - mbm->rect.p0.y - offs.y;
@@ -571,8 +613,8 @@ static errno_t mem_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 					    (gfx_coord_t)smap.width - 1 - sx);
 
 					if (round && dy < corner && dx < corner) {
-						mem_gc_cover_pixel(&dp[x], sp[sx],
-						    mem_gc_corner_coverage(dx, dy));
+						mem_gc_corner_pixel(&dp[x], sp[sx],
+						    edge, dx, dy);
 					} else {
 						dp[x] = sp[sx];
 					}
