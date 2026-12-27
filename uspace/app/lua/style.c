@@ -262,6 +262,7 @@ uint32_t style_replace(uint32_t color, style_use_t use, style_size_t size,
 	/* Vivid bars across a window are not used in the system */
 	if (hue >= 0) {
 		return size == style_wide ? theme_current.title :
+		    use == style_text ? replace_vivid(color, hue, 100, 100) :
 		    replace_vivid(color, hue, w, h);
 	}
 	return use == style_fill ?

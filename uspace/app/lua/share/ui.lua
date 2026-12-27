@@ -1427,7 +1427,8 @@ function ui.window(options)
 		w.resizable, w.widget)
 	if w.widget then w.handle:move(w.left, w.top) end
 	windows[#windows + 1] = w
-	if w.refresh and w.on_refresh then
+	-- Function on_refresh can be defined later
+	if type(w.refresh) == "number" then
 		w.refresh_timer = ui.timer(math.max(w.refresh, 1), function()
 			w:refresh_now()
 		end)
@@ -1483,7 +1484,7 @@ function Window:redraw()
 		-- It is always possible to read it, whatever is under it
 		local opacity = clamp(self.opacity or 0.88, 0, 1)
 		self.handle:clear((self.color or colors.face) & 0xffffff |
-			math.floor(opacity * 255) << 24)
+			math.floor(opacity * 255) << 24, self.own_colors)
 	end
 	local g = self.handle:draw()
 	local w, h = g:size()

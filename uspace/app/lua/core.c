@@ -125,6 +125,8 @@ static bool check_style;
  * @param pixel Pixel multiplied by its alpha
  * @param part How much of it stays, up to 255
  */
+static void report_color(uint32_t color, uint32_t used);
+
 static uint32_t fade(uint32_t pixel, unsigned part)
 {
 	uint32_t res = 0;
@@ -429,14 +431,22 @@ static void round_corners(gfx_context_t *ctx)
 	}
 }
 
-/** clear(color): draw the inside of a widget, the desktop can be seen through
+/** clear(color, own): draw the inside of a widget, the desktop can be seen through
  * it
  */
 static int window_clear(lua_State *L)
 {
 	window_t *w = get_window(L);
 	uint32_t color = core_color(L, 2, THEME_FACE);
-	uint32_t pixel = fade(THEME_OPAQUE(color), color >> 24);
+	uint32_t pixel;
+
+	if (system_style && !lua_toboolean(L, 3) &&
+	    style_find(color & 0xffffff) == NULL) {
+		if (check_style)
+			report_color(color & 0xffffff, THEME_FACE);
+		color = (color & 0xff000000) | THEME_FACE;
+	}
+	pixel = fade(THEME_OPAQUE(color), color >> 24);
 
 	for (int y = 0; y < w->ctx->height; y++) {
 		for (int x = 0; x < w->ctx->width; x++)

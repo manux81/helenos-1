@@ -119,7 +119,7 @@ static void glyph_draw(gfx_context_t *ctx, const struct toaru_glyph *g, int x,
 			uint32_t *dst = &GFX(ctx, px, py);
 			uint32_t out = 0;
 
-			/* Our windows are opaque below any text */
+			/* The color is multiplied by alpha in the window */
 			for (int shift = 0; shift < 24; shift += 8) {
 				unsigned from = (*dst >> shift) & 0xff;
 				unsigned to = (color >> shift) & 0xff;
@@ -127,7 +127,10 @@ static void glyph_draw(gfx_context_t *ctx, const struct toaru_glyph *g, int x,
 				out |= ((from * (255 - a) + to * a + 127) /
 				    255) << shift;
 			}
-			*dst = (*dst & 0xff000000) | out;
+			/* Text on a transparent window is opaque */
+			uint32_t alpha = *dst >> 24;
+			alpha += ((255 - alpha) * a + 254) / 255;
+			*dst = alpha << 24 | out;
 		}
 	}
 }
