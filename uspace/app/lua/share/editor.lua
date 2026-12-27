@@ -1,6 +1,7 @@
 -- Lua Editor: write a program and run it
 
 local ui = require "ui"
+local history = require "history"
 
 local EXAMPLES = "/usr/share/lua/examples/"
 local OUTPUT = "/tmp/lua-output-" .. os.time() .. ".txt"
@@ -125,10 +126,14 @@ local function open(name)
 end
 
 local function write(name)
+	-- Installed programs have versions
+	local kept, reason = history.keep(name)
+	if not kept then return false, reason end
 	local file, message = io.open(name, "w")
 	if not file then return false, message end
 	file:write(editor:get_text(), "\n")
 	file:close()
+	history.add(name, "you", "Edited in the Lua Editor")
 	return true
 end
 

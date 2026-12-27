@@ -474,18 +474,21 @@ function List:draw(g, w, h)
 		local item = self.items[i]
 		local y = (i - 1) * self.row - self.top
 		local x = 10
+		local header = type(item) == "table" and item.header
 		if i == self.selected then
 			inside:rect(0, y, w, self.row, colors.select)
-		elseif i == self.over then
+		elseif i == self.over and not header then
 			inside:rect(0, y, w, self.row, colors.raised)
 		end
 		if type(item) == "table" and item.icon then
 			inside:icon(item.icon, x, y + (self.row - 18) / 2, 18)
 			x = x + 26
 		end
-		inside:text(x, y + (self.row - 18) // 2, type(item) == "table" and
-			tostring(item.text) or tostring(item), colors.text, 14, nil,
-			w - x - BAR - 4)
+		inside:text(x, header and y + self.row - 20 or
+			y + (self.row - 18) // 2, type(item) == "table" and
+			tostring(item.text) or tostring(item), header and colors.dim or
+			type(item) == "table" and item.color or colors.text,
+			header and 12 or self.size or 14, self.font, w - x - BAR - 4)
 	end
 	g:frame(0, 0, w, h, 6, self:focused() and colors.accent or
 		colors.button_border)
@@ -493,7 +496,8 @@ function List:draw(g, w, h)
 end
 
 function List:select(i)
-	if i < 1 or i > #self.items then return end
+	local item = self.items[i]
+	if not item or type(item) == "table" and item.header then return end
 	self.selected = i
 	-- Make it visible
 	self.top = clamp(self.top, i * self.row - self.visible,
@@ -520,12 +524,20 @@ function List:mouse(e)
 	end
 end
 
+-- Select the next item which is not a header
+function List:move(i, step)
+	while type(self.items[i]) == "table" and self.items[i].header do
+		i = i + step
+	end
+	self:select(i)
+end
+
 function List:key(e)
 	local i = self.selected
 	if e.key == "down" then
-		self:select((i or 0) + 1)
+		self:move((i or 0) + 1, 1)
 	elseif e.key == "up" then
-		self:select((i or 2) - 1)
+		self:move((i or 2) - 1, -1)
 	elseif e.key == "enter" and i then
 		call(self.on_open, self, i, self.items[i])
 	else

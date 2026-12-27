@@ -60,8 +60,9 @@ win:check { text, checked, on_change(self, checked) }
 win:slider { min, max, value, step, on_change(self, value) }
 win:progress { value (0 to 1), color }
 win:field { text, hint, password, on_change(self, text), on_enter(self, text) }
-win:list { items, selected, on_select(self, index, item), on_open }
-    Items are texts or tables { text, icon }.
+win:list { items, selected, font, size, on_select(self, index, item), on_open }
+    Items are texts or tables { text, icon, color }. Item with header = true is
+    a title of a group.
 win:table { columns, rows, editable, deletable, hint, selected,
         on_change(self, row, column, value), on_select(self, row) }
     Each column is { field, title, width, align, type, format, editable }. Type
@@ -122,7 +123,8 @@ Applications. The first line says the name and the icon:
 
     --[[ App: Shopping list, Icon: cart ]] local ui = require "ui"
 
-Install in the Lua Editor does it. My Apps opens, edits and removes them. See
+Install in the Lua Editor does it. My Apps opens, edits and removes them and
+goes back to older versions, which are in directory History of the disk. See
 /usr/share/lua/examples/shopping.lua for a complete application.
 
 
