@@ -4,6 +4,7 @@
  * @brief Functions specific to the HelenOS port of the ToaruOS
  *        graphics libraries.
  */
+#include <stdbool.h>
 #include <_cheader.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,6 +23,7 @@ extern int toaru_spawn(char * const argv[]);
 extern int toaru_run(const char * cmd);
 /** Drop text to the window of another program, position is relative to
  * window @a wid. Zero on success. */
+extern bool toaru_set_appearance(uint32_t appearance);
 extern int toaru_drop(uint32_t wid, int x, int y, const char * text);
 
 /* Window list, for panels */

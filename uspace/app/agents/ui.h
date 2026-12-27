@@ -45,8 +45,9 @@
 #include <toaru/vector.h>
 
 #define COLOR(name) THEME_OPAQUE(THEME_##name)
-#define COLOR_GOOD  0xff62d26f
-#define COLOR_BAD   0xffff7b7b
+#define COLOR_GOOD  THEME_OPAQUE(THEME_GOOD)
+#define COLOR_BAD   THEME_OPAQUE(THEME_BAD)
+#define COLOR_INFO  THEME_OPAQUE(THEME_INFO)
 
 /** Text field with one line */
 typedef struct {

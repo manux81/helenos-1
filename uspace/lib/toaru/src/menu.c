@@ -16,6 +16,8 @@
 #include <sys/types.h>
 #include <dlfcn.h>
 
+#define MENU_TEXT_HILIGHT THEME_OPAQUE(THEME_SELECT_TEXT)
+#define MENU_BAR_TEXT THEME_OPAQUE(THEME_TEXT)
 #include <toaru/yutani.h>
 #include <toaru/graphics.h>
 #include <toaru/hashmap.h>
@@ -144,7 +146,7 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 	}
 
 	/* Foreground text color */
-	uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? rgb(255,255,255) : MENU_TEXT);
+	uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? MENU_TEXT_HILIGHT : MENU_TEXT);
 
 	/* Draw title */
 	draw_string(ctx, MENU_TEXT_X, offset + MENU_TEXT_Y, color, _self->title);
@@ -214,7 +216,7 @@ void _menu_draw_MenuEntry_Toggle(gfx_context_t * ctx, struct MenuEntry * self, i
 
 	if (_self->set) {
 		sprite_t * check_box = icon_get_16("check");
-		uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? rgb(255,255,255) : MENU_TEXT);
+		uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? MENU_TEXT_HILIGHT : MENU_TEXT);
 		draw_sprite_alpha_paint(ctx, check_box, MENU_ICON_X, offset + MENU_TEXT_Y + 1, 1.0, color);
 	}
 }
@@ -249,7 +251,7 @@ void _menu_draw_MenuEntry_Submenu(gfx_context_t * ctx, struct MenuEntry * self, 
 	_menu_draw_MenuEntry_Normal(ctx,self,offset);
 
 	/* Draw the tick on the right side to indicate this is a submenu */
-	uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? rgb(255,255,255) : MENU_TEXT);
+	uint32_t color = _menu_is_disabled(self) ? MENU_TEXT_DISABLED : (_self->hilight ? MENU_TEXT_HILIGHT : MENU_TEXT);
 	sprite_t * tick = icon_get_16("menu-tick");
 	draw_sprite_alpha_paint(ctx, tick, _self->width - MENU_TICK_X, offset + MENU_TEXT_Y + 1, 1.0, color);
 	_self->hilight = h;
@@ -783,7 +785,7 @@ static void _menu_redraw(yutani_window_t * menu_window, yutani_t * yctx, struct 
 	} else {
 #ifdef TOARU_HELENOS
 		draw_fill(ctx, rgba(0,0,0,0));
-		toaru_vec_box(ctx, 0.5f, 0.5f, ctx->width - 1, ctx->height - 1, 8, 0xfa132032, 0xfa0d1622);
+		toaru_vec_box(ctx, 0.5f, 0.5f, ctx->width - 1, ctx->height - 1, 8, THEME_ALPHA(THEME_TITLE, 0xfa), THEME_ALPHA(THEME_PANEL, 0xfa));
 		toaru_vec_outline(ctx, 0.5f, 0.5f, ctx->width - 1, ctx->height - 1, 8, 1, MENU_BORDER);
 #else
 		draw_fill(ctx, MENU_BACKGROUND);
@@ -1257,7 +1259,7 @@ void menu_bar_render(struct menu_bar * self, gfx_context_t * ctx) {
 			char * title = e->title;
 			if (*title == '\t' || *title == '\v') break;
 			int w = string_width(title) + 11;
-			uint32_t text_color = rgb(255,255,255);
+			uint32_t text_color = MENU_BAR_TEXT;
 			if ((self->active_menu && hashmap_has(menu_get_windows_hash(), (void*)(uintptr_t)self->active_menu_wid)) && e == self->active_entry) {
 				draw_rectangle(subctx, offset + 2, 0, w, height, MENU_BAR_HILIGHT);
 			}

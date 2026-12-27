@@ -59,6 +59,7 @@ errno_t ds_display_load_cfg(ds_display_t *, const char *);
 errno_t ds_display_save_cfg(ds_display_t *, const char *);
 extern void ds_display_lock(ds_display_t *);
 extern void ds_display_unlock(ds_display_t *);
+extern void ds_display_set_appearance(ds_display_t *, uint32_t);
 extern void ds_display_get_info(ds_display_t *, display_info_t *);
 extern void ds_display_add_client(ds_display_t *, ds_client_t *);
 extern void ds_display_remove_client(ds_client_t *);

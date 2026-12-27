@@ -199,27 +199,33 @@ typedef enum {
 	clr_count
 } color_id_t;
 
-static const uint32_t color_rgb[clr_count] = {
-	[clr_face] = THEME_FACE,
-	[clr_text] = THEME_TEXT,
-	[clr_dim] = THEME_TEXT_DIM,
-	[clr_paper] = THEME_PAPER,
-	[clr_stripe] = THEME_STRIPE,
-	[clr_sel] = THEME_SELECT,
-	[clr_sel_text] = THEME_SELECT_TEXT,
-	[clr_header] = THEME_RAISED,
-	[clr_line] = THEME_LINE,
-	[clr_graph_bg] = THEME_PAPER,
-	[clr_graph_grid] = 0x1c2a3c,
-	[clr_graph_text] = THEME_TEXT_DIM,
-	[clr_tab] = THEME_RAISED,
-	[clr_user] = 0x62d26f,
-	[clr_user_fill] = 0x2c5a38,
-	[clr_system] = 0xf07f5a,
-	[clr_system_fill] = 0x6e3527,
-	[clr_mem] = 0x5aa9f5,
-	[clr_mem_fill] = 0x274a70
-};
+/** Get color in the current theme. */
+static uint32_t color_rgb(color_id_t id)
+{
+	const uint32_t rgb[clr_count] = {
+		[clr_face] = THEME_FACE,
+		[clr_text] = THEME_TEXT,
+		[clr_dim] = THEME_TEXT_DIM,
+		[clr_paper] = THEME_PAPER,
+		[clr_stripe] = THEME_STRIPE,
+		[clr_sel] = THEME_SELECT,
+		[clr_sel_text] = THEME_SELECT_TEXT,
+		[clr_header] = THEME_RAISED,
+		[clr_line] = THEME_LINE,
+		[clr_graph_bg] = THEME_PAPER,
+		[clr_graph_grid] = theme_mix(THEME_LINE, THEME_PAPER, 100),
+		[clr_graph_text] = THEME_TEXT_DIM,
+		[clr_tab] = THEME_RAISED,
+		[clr_user] = 0x62d26f,
+		[clr_user_fill] = theme_mix(0x62d26f, THEME_PAPER, 160),
+		[clr_system] = 0xf07f5a,
+		[clr_system_fill] = theme_mix(0xf07f5a, THEME_PAPER, 160),
+		[clr_mem] = 0x5aa9f5,
+		[clr_mem_fill] = theme_mix(0x5aa9f5, THEME_PAPER, 160)
+	};
+
+	return rgb[id];
+}
 
 /** Task as displayed in the list */
 typedef struct {
@@ -290,10 +296,12 @@ typedef struct {
 
 static void wnd_close(ui_window_t *, void *);
 static void wnd_kbd(ui_window_t *, void *, kbd_event_t *);
+static void wnd_theme(ui_window_t *, void *);
 
 static ui_window_cb_t window_cb = {
 	.close = wnd_close,
-	.kbd = wnd_kbd
+	.kbd = wnd_kbd,
+	.theme = wnd_theme
 };
 
 static errno_t tm_paint(void *);
@@ -1230,6 +1238,14 @@ static void wnd_close(ui_window_t *window, void *arg)
 	ui_quit(tm->ui);
 }
 
+static void wnd_theme(ui_window_t *window, void *arg)
+{
+	taskmgr_t *tm = (taskmgr_t *) arg;
+
+	for (int i = 0; i < clr_count; i++)
+		ui_color_set(tm->color[i], color_rgb(i));
+}
+
 static void wnd_kbd(ui_window_t *window, void *arg, kbd_event_t *event)
 {
 	taskmgr_t *tm = (taskmgr_t *) arg;
@@ -1427,16 +1443,13 @@ int main(int argc, char *argv[])
 	ui_window_set_cb(tm.window, &window_cb, &tm);
 
 	for (int i = 0; i < clr_count; i++) {
-		uint32_t c = color_rgb[i];
-
-		rc = gfx_color_new_rgb_i16(((c >> 16) & 0xff) * 0x101,
-		    ((c >> 8) & 0xff) * 0x101, (c & 0xff) * 0x101,
-		    &tm.color[i]);
+		rc = gfx_color_new_rgb_i16(0, 0, 0, &tm.color[i]);
 		if (rc != EOK) {
 			printf("Out of memory.\n");
 			return 1;
 		}
 	}
+	wnd_theme(tm.window, &tm);
 
 	rc = create_controls(&tm);
 	if (rc != EOK) {

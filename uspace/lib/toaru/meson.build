@@ -39,6 +39,7 @@ src = files(
 	'src/menu.c',
 	'src/pictures.c',
 	'src/text.c',
+	'src/theme.c',
 	'src/yserver.c',
 	'src/vector.c',
 	'src/yutani.c',

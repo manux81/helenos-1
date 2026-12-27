@@ -64,6 +64,7 @@ static errno_t disp_get_info(void *, display_info_t *);
 static errno_t disp_window_drop(void *, sysarg_t, gfx_coord2_t *,
     const char *);
 static errno_t disp_window_get_drop(void *, sysarg_t, char **);
+static errno_t disp_set_appearance(void *, uint32_t);
 
 display_ops_t display_srv_ops = {
 	.window_create = disp_window_create,
@@ -82,7 +83,8 @@ display_ops_t display_srv_ops = {
 	.get_event = disp_get_event,
 	.get_info = disp_get_info,
 	.window_drop = disp_window_drop,
-	.window_get_drop = disp_window_get_drop
+	.window_get_drop = disp_window_get_drop,
+	.set_appearance = disp_set_appearance
 };
 
 static errno_t disp_window_create(void *arg, display_wnd_params_t *params,
@@ -388,6 +390,18 @@ static errno_t disp_window_get_drop(void *arg, sysarg_t wnd_id, char **text)
 	*text = wnd != NULL ? ds_window_get_drop(wnd) : NULL;
 	ds_display_unlock(client->display);
 	return *text != NULL ? EOK : ENOENT;
+}
+
+static errno_t disp_set_appearance(void *arg, uint32_t appearance)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "disp_set_appearance()");
+
+	ds_display_lock(client->display);
+	ds_display_set_appearance(client->display, appearance);
+	ds_display_unlock(client->display);
+	return EOK;
 }
 
 static errno_t disp_get_event(void *arg, sysarg_t *wnd_id,

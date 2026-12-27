@@ -114,6 +114,8 @@ typedef struct ui_window_cb {
 	void (*unfocus)(ui_window_t *, void *, unsigned);
 	/** Text was dropped to the window, usually paths of files on lines */
 	void (*drop)(ui_window_t *, void *, gfx_coord2_t *, const char *);
+	/** Theme of the system has changed, the window is painted afterwards */
+	void (*theme)(ui_window_t *, void *);
 } ui_window_cb_t;
 
 #endif

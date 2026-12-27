@@ -38,6 +38,7 @@
 #include <gfx/coord.h>
 #include <io/kbd_event.h>
 #include <io/pos_event.h>
+#include <stdint.h>
 
 /** Display window event type */
 typedef enum {
@@ -54,7 +55,9 @@ typedef enum {
 	/** Window lost focus */
 	wev_unfocus,
 	/** Something was dragged to the window */
-	wev_drop
+	wev_drop,
+	/** Appearance of the desktop has changed */
+	wev_appearance
 } display_wnd_ev_type_t;
 
 /** Display window focus event */
@@ -80,6 +83,12 @@ typedef struct {
 	gfx_coord2_t pos;
 } display_wnd_drop_ev_t;
 
+/** Display window appearance event */
+typedef struct {
+	/** The same number as in display_info_t */
+	uint32_t appearance;
+} display_wnd_appearance_ev_t;
+
 /** Display window event */
 typedef struct {
 	/** Event type */
@@ -97,6 +106,8 @@ typedef struct {
 		display_wnd_unfocus_ev_t unfocus;
 		/** Drop event data */
 		display_wnd_drop_ev_t drop;
+		/** Appearance event data */
+		display_wnd_appearance_ev_t appearance;
 	} ev;
 } display_wnd_ev_t;
 

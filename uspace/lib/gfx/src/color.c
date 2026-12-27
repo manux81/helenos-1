@@ -69,6 +69,22 @@ errno_t gfx_color_new_rgb_i16(uint16_t r, uint16_t g, uint16_t b,
 	return EOK;
 }
 
+/** Change color to another RGB color with 16-bit intensity channels.
+ *
+ * @param color Color
+ * @param r Red intensity
+ * @param g Green intensity
+ * @param b Blue intensity
+ */
+void gfx_color_set_rgb_i16(gfx_color_t *color, uint16_t r, uint16_t g,
+    uint16_t b)
+{
+	color->r = r;
+	color->g = g;
+	color->b = b;
+	color->attr = 0xff;
+}
+
 /** Create new EGA color.
  *
  * @param attr EGA attributes

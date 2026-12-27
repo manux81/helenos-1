@@ -134,6 +134,9 @@ typedef struct ds_display {
 
 	/** Display flags */
 	ds_display_flags_t flags;
+
+	/** Appearance of the desktop, its meaning is not known here */
+	uint32_t appearance;
 } ds_display_t;
 
 #endif

@@ -74,12 +74,17 @@ typedef enum {
 	outgoing, registration, ncolors
 } color_t;
 
-static const uint32_t colors[] = {
-	[bg] = THEME_FACE, [panel] = THEME_PAPER, [ink] = THEME_TEXT,
-	[muted] = THEME_TEXT_DIM, [line] = THEME_LINE, [accent] = THEME_SELECT,
-	[white] = THEME_SELECT_TEXT, [soft] = THEME_RAISED,
-	[incoming] = 0x72aefc, [outgoing] = 0x62d2b0, [registration] = 0xf0b95a
-};
+static uint32_t color_rgb(color_t c)
+{
+	const uint32_t colors[] = {
+		[bg] = THEME_FACE, [panel] = THEME_PAPER, [ink] = THEME_TEXT,
+		[muted] = THEME_TEXT_DIM, [line] = THEME_LINE, [accent] = THEME_SELECT,
+		[white] = THEME_SELECT_TEXT, [soft] = THEME_RAISED,
+		[incoming] = 0x72aefc, [outgoing] = 0x62d2b0, [registration] = 0xf0b95a
+	};
+
+	return colors[c];
+}
 
 typedef struct {
 	ui_t *ui;
@@ -628,7 +633,19 @@ static void keyboard(ui_window_t *window, void *arg, kbd_event_t *event)
 	repaint(a);
 }
 
-static ui_window_cb_t win_cb = { .close = close_window, .kbd = keyboard };
+static void theme_changed(ui_window_t *window, void *arg)
+{
+	inspector_t *a = arg;
+
+	for (size_t i = 0; i < ncolors; ++i)
+		ui_color_set(a->c[i], color_rgb(i));
+}
+
+static ui_window_cb_t win_cb = {
+	.close = close_window,
+	.kbd = keyboard,
+	.theme = theme_changed
+};
 
 /* The worker is the sole owner of the snapshots and export I/O. It
  * holds the UI lock only while handing off a completed snapshot/painting. */
@@ -700,11 +717,10 @@ int main(int argc, char **argv)
 	ui_window_get_app_rect(a.window, &a.rect);
 	ui_window_set_cb(a.window, &win_cb, &a);
 	for (size_t i = 0; i < ncolors; ++i) {
-		uint32_t c = colors[i];
-		if (gfx_color_new_rgb_i16(((c >> 16) & 255) * 257,
-		    ((c >> 8) & 255) * 257, (c & 255) * 257, &a.c[i]) != EOK)
+		if (gfx_color_new_rgb_i16(0, 0, 0, &a.c[i]) != EOK)
 			goto fail;
 	}
+	theme_changed(a.window, &a);
 
 	ui_fixed_t *fixed;
 	ui_control_t *ctl;

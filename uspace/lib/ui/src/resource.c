@@ -636,6 +636,60 @@ errno_t ui_resource_create(gfx_context_t *gc, bool textmode,
 		return ui_resource_create_gfx(gc, rresource);
 }
 
+/** Change color of a resource.
+ *
+ * @param color Color or @c NULL
+ * @param rgb New value, 0xRRGGBB
+ */
+void ui_color_set(gfx_color_t *color, uint32_t rgb)
+{
+	if (color != NULL) {
+		gfx_color_set_rgb_i16(color, ((rgb >> 16) & 0xff) * 0x101,
+		    ((rgb >> 8) & 0xff) * 0x101, (rgb & 0xff) * 0x101);
+	}
+}
+
+/** Take colors of the current theme.
+ *
+ * Existing color objects are changed, thus controls can keep using them.
+ *
+ * @param res UI resource
+ */
+void ui_resource_update_theme(ui_resource_t *res)
+{
+	if (res->textmode)
+		return;
+
+	ui_color_set(res->btn_frame_color, THEME_BUTTON_BORDER);
+	ui_color_set(res->btn_face_color, THEME_BUTTON_BOTTOM);
+	ui_color_set(res->btn_face_lit_color, THEME_BUTTON_TOP);
+	ui_color_set(res->btn_text_color, THEME_TEXT);
+	ui_color_set(res->btn_highlight_color, THEME_BUTTON_BORDER);
+	ui_color_set(res->btn_shadow_color, THEME_LINE);
+	ui_color_set(res->wnd_face_color, THEME_FACE);
+	ui_color_set(res->wnd_text_color, THEME_TEXT);
+	ui_color_set(res->wnd_dis_text_color, THEME_TEXT_OFF);
+	ui_color_set(res->wnd_text_hgl_color, THEME_ACCENT);
+	ui_color_set(res->wnd_sel_text_color, THEME_SELECT_TEXT);
+	ui_color_set(res->wnd_sel_text_hgl_color, THEME_ACCENT);
+	ui_color_set(res->wnd_sel_text_bg_color, THEME_SELECT);
+	ui_color_set(res->wnd_frame_hi_color, THEME_BORDER);
+	ui_color_set(res->wnd_frame_sh_color, THEME_BORDER);
+	ui_color_set(res->wnd_highlight_color, THEME_LINE);
+	ui_color_set(res->wnd_shadow_color, THEME_LINE);
+	ui_color_set(res->tbar_act_bg_color, THEME_TITLE);
+	ui_color_set(res->tbar_act_text_color, THEME_TEXT);
+	ui_color_set(res->tbar_inact_bg_color, THEME_TITLE_DIM);
+	ui_color_set(res->tbar_inact_text_color, THEME_TEXT_DIM);
+	ui_color_set(res->entry_fg_color, THEME_TEXT);
+	ui_color_set(res->entry_bg_color, THEME_PAPER);
+	ui_color_set(res->entry_act_bg_color, THEME_BUTTON_TOP);
+	ui_color_set(res->entry_sel_text_fg_color, THEME_SELECT_TEXT);
+	ui_color_set(res->entry_sel_text_bg_color, THEME_SELECT);
+	ui_color_set(res->sbar_trough_color, THEME_PAPER);
+	ui_color_set(res->sbar_act_trough_color, THEME_BUTTON_TOP);
+}
+
 /** Destroy UI resource.
  *
  * @param resource UI resource or @c NULL

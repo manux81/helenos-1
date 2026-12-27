@@ -125,21 +125,27 @@ typedef enum {
 	clr_count
 } color_id_t;
 
-static const uint32_t color_rgb[clr_count] = {
-	[clr_face] = THEME_FACE,
-	[clr_text] = THEME_TEXT,
-	[clr_dim] = THEME_TEXT_DIM,
-	[clr_side] = THEME_PAPER,
-	[clr_sel] = THEME_SELECT,
-	[clr_sel_text] = THEME_SELECT_TEXT,
-	[clr_line] = THEME_LINE,
-	[clr_box] = THEME_RAISED,
-	[clr_free] = THEME_PAPER,
-	[clr_used] = 0x3f86f0,
-	[clr_part1] = 0x3f86f0,
-	[clr_part2] = 0x2fb344,
-	[clr_part3] = 0xf08a24
-};
+/** Get color in the current theme. */
+static uint32_t color_rgb(color_id_t id)
+{
+	const uint32_t rgb[clr_count] = {
+		[clr_face] = THEME_FACE,
+		[clr_text] = THEME_TEXT,
+		[clr_dim] = THEME_TEXT_DIM,
+		[clr_side] = THEME_PAPER,
+		[clr_sel] = THEME_SELECT,
+		[clr_sel_text] = THEME_SELECT_TEXT,
+		[clr_line] = THEME_LINE,
+		[clr_box] = THEME_RAISED,
+		[clr_free] = THEME_PAPER,
+		[clr_used] = 0x3f86f0,
+		[clr_part1] = 0x3f86f0,
+		[clr_part2] = 0x2fb344,
+		[clr_part3] = 0xf08a24
+	};
+
+	return rgb[id];
+}
 
 enum {
 	part_colors = 3
@@ -244,10 +250,12 @@ typedef struct {
 
 static void wnd_close(ui_window_t *, void *);
 static void wnd_kbd(ui_window_t *, void *, kbd_event_t *);
+static void wnd_theme(ui_window_t *, void *);
 
 static ui_window_cb_t window_cb = {
 	.close = wnd_close,
-	.kbd = wnd_kbd
+	.kbd = wnd_kbd,
+	.theme = wnd_theme
 };
 
 static errno_t du_paint(void *);
@@ -646,10 +654,10 @@ static void box(diskutil_t *du, color_id_t bg, color_id_t color,
 {
 	const ui_round_box_t look = {
 		.radius = radius,
-		.background = color_rgb[bg],
-		.top = color_rgb[color],
-		.bottom = color_rgb[color],
-		.border = color_rgb[border]
+		.background = color_rgb(bg),
+		.top = color_rgb(color),
+		.bottom = color_rgb(color),
+		.border = color_rgb(border)
 	};
 	gfx_rect_t rect;
 
@@ -786,7 +794,7 @@ static void paint_icon(diskutil_t *du, icon_t icon, color_id_t bg,
 	if (vgfx_path_create(&d.path) == EOK) {
 		d.ctx = vgfx_canvas_context(canvas);
 		(void) vgfx_path_rect(d.path, 0, 0, VGFX_FIX(w), VGFX_FIX(h));
-		vgfx_set_fill_color(d.ctx, 0xff000000 | color_rgb[bg]);
+		vgfx_set_fill_color(d.ctx, 0xff000000 | color_rgb(bg));
 		(void) vgfx_fill(d.ctx, d.path, vgfx_fill_nonzero);
 		vgfx_path_clear(d.path);
 		vgfx_scale(d.ctx, VGFX_FIX(w) / 46, VGFX_FIX(h) / 40);
@@ -1609,6 +1617,14 @@ static void wnd_close(ui_window_t *window, void *arg)
 	ui_quit(du->ui);
 }
 
+static void wnd_theme(ui_window_t *window, void *arg)
+{
+	diskutil_t *du = (diskutil_t *) arg;
+
+	for (int i = 0; i < clr_count; i++)
+		ui_color_set(du->color[i], color_rgb(i));
+}
+
 static void wnd_kbd(ui_window_t *window, void *arg, kbd_event_t *event)
 {
 	diskutil_t *du = (diskutil_t *) arg;
@@ -1844,16 +1860,13 @@ int main(int argc, char *argv[])
 	create_title_font(&du);
 
 	for (int i = 0; i < clr_count; i++) {
-		uint32_t c = color_rgb[i];
-
-		rc = gfx_color_new_rgb_i16(((c >> 16) & 0xff) * 0x101,
-		    ((c >> 8) & 0xff) * 0x101, (c & 0xff) * 0x101,
-		    &du.color[i]);
+		rc = gfx_color_new_rgb_i16(0, 0, 0, &du.color[i]);
 		if (rc != EOK) {
 			printf("Out of memory.\n");
 			return 1;
 		}
 	}
+	wnd_theme(du.window, &du);
 
 	rc = create_controls(&du);
 	if (rc != EOK) {

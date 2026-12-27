@@ -50,6 +50,7 @@ extern void display_close(display_t *);
 extern void display_lock(display_t *);
 extern void display_unlock(display_t *);
 extern errno_t display_get_info(display_t *, display_info_t *);
+extern errno_t display_set_appearance(display_t *, uint32_t);
 
 extern errno_t display_window_create(display_t *, display_wnd_params_t *,
     display_wnd_cb_t *, void *, display_window_t **);

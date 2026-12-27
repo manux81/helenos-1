@@ -348,6 +348,28 @@ void ds_display_unlock(ds_display_t *disp)
 void ds_display_get_info(ds_display_t *disp, display_info_t *info)
 {
 	info->rect = disp->rect;
+	info->appearance = disp->appearance;
+}
+
+/** Change appearance of the desktop and tell it to all windows.
+ *
+ * @param display Display
+ * @param appearance New appearance
+ */
+void ds_display_set_appearance(ds_display_t *display, uint32_t appearance)
+{
+	ds_window_t *wnd;
+
+	if (display->appearance == appearance)
+		return;
+	display->appearance = appearance;
+
+	wnd = ds_display_first_window(display);
+	while (wnd != NULL) {
+		(void) ds_client_post_appearance_event(wnd->client, wnd,
+		    appearance);
+		wnd = ds_display_next_window(wnd);
+	}
 }
 
 /** Add client to display.

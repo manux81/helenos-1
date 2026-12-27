@@ -130,6 +130,7 @@ struct ui_resource {
 	bool themed;
 };
 
+extern void ui_resource_update_theme(ui_resource_t *);
 extern void ui_resource_use_smooth_font(ui_resource_t *);
 
 #endif

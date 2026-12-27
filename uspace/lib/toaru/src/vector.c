@@ -161,7 +161,7 @@ void toaru_vec_button(gfx_context_t * ctx, int kind, float x, float y, int activ
 	if (!vec_begin(&v, ctx)) return;
 	if (pressed) {
 		/* Darker when pressed, lighter when the mouse is over it */
-		uint32_t color = pressed == 1 ? 0x70000000 : 0x40ffffff;
+		uint32_t color = pressed == 1 ? 0x70000000 : THEME_ALPHA(THEME_HOVER, 0x30);
 		if (kind == toaru_btn_close && pressed == 2) color = 0xffd8443c;
 		vec_round(&v, x - 9, y - 9, 18, 18, 4);
 		vec_fill(&v, 0, 0, color, color);
@@ -206,7 +206,7 @@ void toaru_vec_bubble(gfx_context_t * ctx, float t) {
 		(void) vgfx_path_line_to(p, FX(x), FX(y + r));
 		(void) vgfx_path_curve_to(p, FX(x), FX(y + k), FX(x + k), FX(y), FX(x + r), FX(y));
 		(void) vgfx_path_close(p);
-		if (pass == 0) vec_fill(&v, 0, h, 0xfa132032, 0xfa0d1622);
+		if (pass == 0) vec_fill(&v, 0, h, THEME_ALPHA(THEME_TITLE, 0xfa), THEME_ALPHA(THEME_PANEL, 0xfa));
 		else vec_stroke(&v, 1, THEME_OPAQUE(THEME_BORDER));
 	}
 	vec_end(&v);

@@ -22,6 +22,8 @@
 #include <toaru/hashmap.h>
 
 #ifdef TOARU_HELENOS
+#include <toaru/list.h>
+#include <toaru/theme.h>
 #include <toaru/vector.h>
 #define TOARU_READABLE(p) toaru_file_exists(p)
 #else
@@ -79,6 +81,30 @@ static void _init_caches(void) {
 }
 
 
+#ifdef TOARU_HELENOS
+/** Draw icons again after a change of the theme. Sprites stay valid. */
+static void _update_icons(hashmap_t * icon_cache, int size) {
+	list_t * names = hashmap_keys(icon_cache);
+	foreach(node, names) {
+		sprite_t * old = hashmap_get(icon_cache, node->value);
+		sprite_t * icon = toaru_icon_sprite(node->value, size);
+		if (icon && old && old->width == icon->width && old->height == icon->height)
+			memcpy(old->bitmap, icon->bitmap, 4 * icon->width * icon->height);
+		if (icon) sprite_free(icon);
+	}
+	list_free(names);
+	free(names);
+}
+
+static void _check_theme(void) {
+	static unsigned drawn;
+	if (drawn == theme_version) return;
+	drawn = theme_version;
+	_update_icons(icon_cache_16, 16);
+	_update_icons(icon_cache_48, 48);
+}
+#endif
+
 static sprite_t * icon_get_int(const char * name, hashmap_t * icon_cache, char ** icon_directories) {
 
 	if (!strcmp(name,"")) {
@@ -130,6 +156,7 @@ static sprite_t * icon_get_int(const char * name, hashmap_t * icon_cache, char *
 sprite_t * icon_get_16(const char * name) {
 #ifdef TOARU_HELENOS
 	_init_caches();
+	_check_theme();
 #endif
 	return icon_get_int(name, icon_cache_16, icon_directories_16);
 }
@@ -137,6 +164,7 @@ sprite_t * icon_get_16(const char * name) {
 sprite_t * icon_get_48(const char * name) {
 #ifdef TOARU_HELENOS
 	_init_caches();
+	_check_theme();
 #endif
 	return icon_get_int(name, icon_cache_48, icon_directories_48);
 }

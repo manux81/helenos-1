@@ -25,6 +25,7 @@
 #include <wndmgt.h>
 #include <loc.h>
 #include <ipc/services.h>
+#include <toaru/theme.h>
 #include <types/display/wndparams.h>
 #include "hw.h"
 
@@ -194,13 +195,25 @@ static void cb_resize(void *arg, gfx_rect_t *rect)
 	event_put(&ev);
 }
 
+/** The theme is changed when the program takes the event */
+static void cb_appearance(void *arg, uint32_t appearance)
+{
+	hw_event_t ev = {
+		.type = hwe_theme,
+		.arg = ((hw_win_t *)arg)->arg,
+		.appearance = appearance
+	};
+	event_put(&ev);
+}
+
 static display_wnd_cb_t wnd_cb = {
 	.close_event = cb_close,
 	.focus_event = cb_focus,
 	.kbd_event = cb_kbd,
 	.pos_event = cb_pos,
 	.resize_event = cb_resize,
-	.unfocus_event = cb_unfocus
+	.unfocus_event = cb_unfocus,
+	.appearance_event = cb_appearance
 };
 
 bool hw_init(int *w, int *h)
@@ -213,6 +226,7 @@ bool hw_init(int *w, int *h)
 	if (display_get_info(display, &info) != EOK)
 		return false;
 
+	(void) theme_apply(info.appearance);
 	*w = info.rect.p1.x - info.rect.p0.x;
 	*h = info.rect.p1.y - info.rect.p0.y;
 	return true;
@@ -484,6 +498,13 @@ void hw_get_max_rect(hw_win_t *win, int *x, int *y, int *w, int *h)
 		*w = rect.p1.x - rect.p0.x;
 		*h = rect.p1.y - rect.p0.y;
 	}
+}
+
+/** Change the theme of the whole desktop. */
+bool hw_set_appearance(uint32_t appearance)
+{
+	return display != NULL &&
+	    display_set_appearance(display, appearance) == EOK;
 }
 
 /** Drop text to the window of another program. */

@@ -95,6 +95,7 @@ libs = [
 	'scsi',
 	'sif',
 	'system',
+	'deskcfg',
 	'tbarcfg',
 	'termui',
 	'trackmod',

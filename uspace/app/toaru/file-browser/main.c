@@ -256,7 +256,7 @@ static void draw_file(struct File * f, int offset) {
 			/* If this file is selected, paint the icon blue... */
 			if (main_window->focused) {
 				draw_rounded_rectangle(contents, center_x_text + x - 3, y + 53, name_width + 7, 20, 3, THEME_OPAQUE(THEME_SELECT));
-				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, rgb(255,255,255));
+				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, THEME_OPAQUE(THEME_SELECT_TEXT));
 			} else {
 				draw_rounded_rectangle(contents, center_x_text + x - 3, y + 53, name_width + 7, 20, 3, THEME_OPAQUE(THEME_LINE));
 				tt_draw_string(contents, tt_font_thin, center_x_text + x, y + 54 + 13, name, THEME_OPAQUE(THEME_TEXT));
@@ -296,7 +296,7 @@ static void draw_file(struct File * f, int offset) {
 			draw_rounded_rectangle_pattern(contents, x + 2,y + 2, FILE_WIDTH-4, FILE_HEIGHT-4, 4, gfx_vertical_gradient_pattern, &edge);
 			draw_rounded_rectangle_pattern(contents, x + 3,y + 3, FILE_WIDTH-6, FILE_HEIGHT-6, 3, gfx_vertical_gradient_pattern, &body);
 
-			text_color = rgb(255,255,255);
+			text_color = THEME_OPAQUE(THEME_SELECT_TEXT);
 		}
 
 		draw_sprite(contents, icon, x + 11, y + 11);
@@ -340,7 +340,7 @@ static void draw_file(struct File * f, int offset) {
 			draw_rounded_rectangle_pattern(contents, x + 2,y + 2, FILE_WIDTH-4, FILE_HEIGHT-4, 4, gfx_vertical_gradient_pattern, &edge);
 			draw_rounded_rectangle_pattern(contents, x + 3,y + 3, FILE_WIDTH-6, FILE_HEIGHT-6, 3, gfx_vertical_gradient_pattern, &body);
 
-			text_color = rgb(255,255,255);
+			text_color = THEME_OPAQUE(THEME_SELECT_TEXT);
 		} else if (offset == hilighted_offset) {
 			draw_rounded_rectangle(contents, x + 2, y + 2, FILE_WIDTH - 4, FILE_HEIGHT - 4, 4, THEME_OPAQUE(THEME_LINE));
 			draw_rounded_rectangle(contents, x + 3, y + 3, FILE_WIDTH - 6, FILE_HEIGHT - 6, 3, THEME_OPAQUE(THEME_RAISED));
@@ -1012,10 +1012,8 @@ static void _draw_status(struct decor_bounds bounds) {
 
 		draw_fill(_tmp, rgba(0,0,0,0));
 		tt_set_size(tt_font_thin, 13);
-		tt_draw_string(_tmp, tt_font_thin, 1, 14, window_status, rgb(0,0,0));
-		blur_context_box(_tmp, 4);
 
-		tt_draw_string(_tmp, tt_font_thin, 0, 13, window_status, rgb(255,255,255));
+		tt_draw_string(_tmp, tt_font_thin, 0, 13, window_status, THEME_OPAQUE(THEME_TEXT));
 
 		free(_tmp);
 		draw_sprite(ctx, _tmp_s, bounds.left_width + 4, ctx->height - bounds.bottom_height - STATUS_HEIGHT + 3);

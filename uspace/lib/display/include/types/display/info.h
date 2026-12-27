@@ -36,11 +36,16 @@
 #define _LIBDISPLAY_TYPES_DISPLAY_INFO_H_
 
 #include <gfx/coord.h>
+#include <stdint.h>
 
 /** Display information */
 typedef struct {
 	/** Display bounding rectangle */
 	gfx_rect_t rect;
+	/** Appearance of the desktop. The display server only keeps it, the
+	 * meaning is defined by <toaru/theme.h>.
+	 */
+	uint32_t appearance;
 } display_info_t;
 
 #endif

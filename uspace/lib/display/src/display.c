@@ -772,6 +772,25 @@ errno_t display_get_info(display_t *display, display_info_t *info)
 	return EOK;
 }
 
+/** Change appearance of the desktop.
+ *
+ * All windows get an event.
+ *
+ * @param display Display
+ * @param appearance New appearance, see <toaru/theme.h>
+ * @return EOK on success or an error code
+ */
+errno_t display_set_appearance(display_t *display, uint32_t appearance)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(display->sess);
+	rc = async_req_1_0(exch, DISPLAY_SET_APPEARANCE, appearance);
+	async_exchange_end(exch);
+	return rc;
+}
+
 /** Display events are pending.
  *
  * @param display Display
@@ -839,6 +858,13 @@ static void display_ev_pending(display_t *display, ipc_call_t *icall)
 				    &event.ev.drop.pos, text);
 			}
 			free(text);
+			break;
+		case wev_appearance:
+			if (window->cb != NULL &&
+			    window->cb->appearance_event != NULL) {
+				window->cb->appearance_event(window->cb_arg,
+				    event.ev.appearance.appearance);
+			}
 			break;
 		}
 	}

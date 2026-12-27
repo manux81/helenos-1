@@ -181,8 +181,8 @@ static void icon_button(surface_t *s, const char *icon, int x, int y,
     uint32_t color, action_t action, void *arg)
 {
 	if (hovered(s)) {
-		toaru_vec_box(s->ctx, x - 6, y - 6, 32, 32, 6, 0x20ffffff,
-		    0x20ffffff);
+		toaru_vec_box(s->ctx, x - 6, y - 6, 32, 32, 6, THEME_ALPHA(THEME_HOVER, 0x20),
+		    THEME_ALPHA(THEME_HOVER, 0x20));
 	}
 	(void) toaru_vec_icon(s->ctx, icon, x, y, 20, color);
 	add_hit(s, x - 6, y - 6, 32, 32, action, arg);
@@ -206,7 +206,7 @@ static void prompt_draw(void)
 	prompt.nhits = 0;
 	draw_fill(ctx, rgba(0, 0, 0, 0));
 	toaru_vec_box(ctx, 0.5f, 0.5f, prompt_w - 1, prompt_h - 1, 10,
-	    0xff132032, 0xff0d1622);
+	    COLOR(TITLE), COLOR(PANEL));
 	toaru_vec_outline(ctx, 0.5f, 0.5f, prompt_w - 1, prompt_h - 1, 10, 1,
 	    focused ? COLOR(ACCENT) : COLOR(BORDER));
 
@@ -250,7 +250,7 @@ static uint32_t state_color(const chat_t *chat)
 {
 	switch (chat->state) {
 	case chat_working:
-		return 0xff72aefc;
+		return COLOR_INFO;
 	case chat_asking:
 		return COLOR(ACCENT);
 	case chat_failed:
@@ -516,7 +516,7 @@ static void draw_chat(area_t *a)
 		(void) draw_detail(a, shown->detail, y, true);
 	if (busy) {
 		toaru_text_draw_fit(panel.ctx, toaru_font_sans, 13, a->x + pad,
-		    y + 17, a->w - 2 * pad, shown->status, 0xff72aefc);
+		    y + 17, a->w - 2 * pad, shown->status, COLOR_INFO);
 	}
 	gfx_no_clip(panel.ctx);
 
@@ -1289,7 +1289,8 @@ static bool on_message(yutani_msg_t *m)
 
 		if (panel.window != NULL && wr->wid == panel.window->wid)
 			resize(wr->width, wr->height);
-		return false;
+		/* It is also sent when the theme is changed */
+		return true;
 	}
 	case YUTANI_MSG_WINDOW_CLOSE: {
 		struct yutani_msg_window_close *wc = (void *) m->data;

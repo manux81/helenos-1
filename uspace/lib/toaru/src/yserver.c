@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <toaru/helenos.h>
+#include <toaru/theme.h>
 #include <toaru/yutani.h>
 #include <toaru/yutani-internal.h>
 #include "hw.h"
@@ -80,6 +81,11 @@ static struct swin * find(yutani_wid_t wid) {
 		if (w->wid == wid) return w;
 	}
 	return NULL;
+}
+
+/** Change the theme of the whole desktop, see THEME_MAKE() */
+bool toaru_set_appearance(uint32_t appearance) {
+	return hw_set_appearance(appearance);
 }
 
 int toaru_drop(uint32_t wid, int x, int y, const char * text) {
@@ -220,6 +226,11 @@ static void translate(hw_event_t * ev) {
 			post_mouse(w, ev->x, ev->y, -1, -1, YUTANI_MOUSE_EVENT_MOVE, 0);
 			break;
 		}
+		case hwe_theme:
+			/* Libraries draw with new colors from now, the window is drawn after it gets the message */
+			theme_apply(ev->appearance);
+			offer(w, w->w, w->h);
+			break;
 		case hwe_resize:
 			w->pend_dx = ev->x;
 			w->pend_dy = ev->y;

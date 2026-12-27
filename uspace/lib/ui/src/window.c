@@ -53,6 +53,7 @@
 #include <ui/resource.h>
 #include <ui/ui.h>
 #include <toaru/frame.h>
+#include <toaru/theme.h>
 #include <ui/wdecor.h>
 #include <ui/window.h>
 #include "../private/control.h"
@@ -69,6 +70,7 @@ static void dwnd_pos_event(void *, pos_event_t *);
 static void dwnd_resize_event(void *, gfx_rect_t *);
 static void dwnd_unfocus_event(void *, unsigned);
 static void dwnd_drop_event(void *, gfx_coord2_t *, const char *);
+static void dwnd_appearance_event(void *, uint32_t);
 
 static display_wnd_cb_t dwnd_cb = {
 	.close_event = dwnd_close_event,
@@ -77,7 +79,8 @@ static display_wnd_cb_t dwnd_cb = {
 	.pos_event = dwnd_pos_event,
 	.resize_event = dwnd_resize_event,
 	.unfocus_event = dwnd_unfocus_event,
-	.drop_event = dwnd_drop_event
+	.drop_event = dwnd_drop_event,
+	.appearance_event = dwnd_appearance_event
 };
 
 static void wd_sysmenu_open(ui_wdecor_t *, void *, sysarg_t);
@@ -1216,6 +1219,29 @@ static void dwnd_resize_event(void *arg, gfx_rect_t *rect)
 	fibril_mutex_lock(&ui->lock);
 	(void) ui_window_resize(window, rect);
 	ui_window_send_resize(window);
+	fibril_mutex_unlock(&ui->lock);
+}
+
+/** Handle change of the system theme. */
+static void dwnd_appearance_event(void *arg, uint32_t appearance)
+{
+	ui_window_t *window = (ui_window_t *) arg;
+	ui_t *ui = window->ui;
+
+	fibril_mutex_lock(&ui->lock);
+
+	/* The first window changes it for the whole program */
+	(void) theme_apply(appearance);
+	ui_resource_update_theme(window->res);
+	if (window->cb != NULL && window->cb->theme != NULL)
+		window->cb->theme(window, window->arg);
+
+	ui_window_begin_paint(window);
+	if (window->wdecor != NULL)
+		(void) ui_wdecor_paint(window->wdecor);
+	(void) ui_window_paint(window);
+	ui_window_end_paint(window);
+
 	fibril_mutex_unlock(&ui->lock);
 }
 

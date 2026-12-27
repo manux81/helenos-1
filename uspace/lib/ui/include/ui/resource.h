@@ -41,9 +41,11 @@
 #include <gfx/context.h>
 #include <gfx/font.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <types/ui/resource.h>
 
 extern errno_t ui_resource_create(gfx_context_t *, bool, ui_resource_t **);
+extern void ui_color_set(gfx_color_t *, uint32_t);
 extern void ui_resource_destroy(ui_resource_t *);
 extern void ui_resource_set_expose_cb(ui_resource_t *, ui_expose_cb_t,
     void *);

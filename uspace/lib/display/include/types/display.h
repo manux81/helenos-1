@@ -69,6 +69,8 @@ typedef struct {
 	void (*unfocus_event)(void *, unsigned);
 	/** Drop event: position and text, usually paths of files on lines */
 	void (*drop_event)(void *, gfx_coord2_t *, const char *);
+	/** Appearance event: new appearance of the desktop */
+	void (*appearance_event)(void *, uint32_t);
 } display_wnd_cb_t;
 
 #endif

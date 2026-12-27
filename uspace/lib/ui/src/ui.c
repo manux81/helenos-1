@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <str.h>
 #include <task.h>
+#include <toaru/theme.h>
 #include <types/common.h>
 #include <ui/clickmatic.h>
 #include <ui/ui.h>
@@ -283,6 +284,7 @@ errno_t ui_create_cons(console_ctrl_t *console, ui_t **rui)
 errno_t ui_create_disp(display_t *disp, ui_t **rui)
 {
 	ui_t *ui;
+	display_info_t info;
 	errno_t rc;
 
 	ui = calloc(1, sizeof(ui_t));
@@ -298,6 +300,10 @@ errno_t ui_create_disp(display_t *disp, ui_t **rui)
 	ui->display = disp;
 	list_initialize(&ui->windows);
 	fibril_mutex_initialize(&ui->lock);
+	/* All controls have colors of the system theme from the beginning */
+	if (disp != NULL && display_get_info(disp, &info) == EOK)
+		(void) theme_apply(info.appearance);
+
 	*rui = ui;
 	return EOK;
 }

@@ -16,6 +16,7 @@
 #include <string.h>
 #include <time.h>
 #include <sys/time.h>
+#include <deskcfg.h>
 #include <toaru/frame.h>
 #include <toaru/graphics.h>
 #include <toaru/helenos.h>
@@ -31,6 +32,7 @@
 #define MENU_DIR      "/cfg/toaru/"
 #define TERMINAL      "/app/terminal"
 #define AGENTS        "/app/agents"
+#define SETTINGS      "/app/lua -g /usr/share/lua/settings.lua"
 
 #define PANEL_HEIGHT  32
 #define CLOCK_WIDTH   70
@@ -90,7 +92,7 @@ static const struct {
 	{ "Terminal", "utilities-terminal", "Terminal", TERMINAL },
 	{ "Editor", "code", "Text Editor", TERMINAL " -c /app/edit" },
 	{ "Agents", "star", "Agents", AGENTS " -w" },
-	{ "Settings", "config", "Display Conf", "/app/display-cfg" }
+	{ "Settings", "config", "Settings", SETTINGS }
 };
 
 #define NPINNED ((int)(sizeof(pinned) / sizeof(pinned[0])))
@@ -181,8 +183,8 @@ static void panel_draw(void)
 
 		if (open || i == menu_hover) {
 			toaru_vec_box(panel_ctx, x, 4, menus[i].width,
-			    PANEL_HEIGHT - 9, 6, open ? 0x38ffffff : 0x1cffffff,
-			    open ? 0x38ffffff : 0x1cffffff);
+			    PANEL_HEIGHT - 9, 6, open ? THEME_ALPHA(THEME_HOVER, 0x38) : THEME_ALPHA(THEME_HOVER, 0x1c),
+			    open ? THEME_ALPHA(THEME_HOVER, 0x38) : THEME_ALPHA(THEME_HOVER, 0x1c));
 		}
 
 		tt_set_size(f, 13);
@@ -252,8 +254,8 @@ static void dock_draw_item(int i)
 
 	if (focused || i == dock_hover) {
 		toaru_vec_box(dock_ctx, 6, y + 1, DOCK_WIDTH - 12,
-		    dock_item_h - 2, 7, focused ? 0x24ffffff : 0x14ffffff,
-		    focused ? 0x24ffffff : 0x14ffffff);
+		    dock_item_h - 2, 7, focused ? THEME_ALPHA(THEME_HOVER, 0x24) : THEME_ALPHA(THEME_HOVER, 0x14),
+		    focused ? THEME_ALPHA(THEME_HOVER, 0x24) : THEME_ALPHA(THEME_HOVER, 0x14));
 	}
 
 	/* Mark on the left side, long if the window is active */
@@ -301,7 +303,7 @@ static void dock_draw(void)
 	float h = dock->height - 1;
 
 	draw_fill(dock_ctx, rgba(0, 0, 0, 0));
-	toaru_vec_box(dock_ctx, 0.5f, 0.5f, w, h, 9, 0xee132032, 0xee0d1622);
+	toaru_vec_box(dock_ctx, 0.5f, 0.5f, w, h, 9, THEME_ALPHA(THEME_TITLE, 0xee), THEME_ALPHA(THEME_PANEL, 0xee));
 	toaru_vec_outline(dock_ctx, 0.5f, 0.5f, w, h, 9, 1,
 	    THEME_OPAQUE(THEME_BORDER));
 
@@ -613,6 +615,31 @@ static void dock_mouse(struct yutani_msg_window_mouse_event *me)
 	}
 }
 
+/** Prepare blurred strip of the wallpaper behind the panel. */
+static void panel_back(void)
+{
+	gfx_context_t *ctx = init_graphics_yutani(background);
+
+	if (panel_bg == NULL) {
+		panel_bg = create_sprite(ctx->width, PANEL_HEIGHT,
+		    ALPHA_OPAQUE);
+	}
+	for (int y = 0; y < PANEL_HEIGHT; y++) {
+		memcpy(&SPRITE(panel_bg, 0, y), &GFX(ctx, 0, y),
+		    ctx->width * sizeof(uint32_t));
+	}
+
+	gfx_context_t *pctx = init_graphics_sprite(panel_bg);
+	blur_context_box(pctx, 20);
+	blur_context_box(pctx, 20);
+	toaru_vec_box(pctx, 0, 0, pctx->width, PANEL_HEIGHT, 0, THEME_ALPHA(THEME_TITLE, 0xc0),
+	    THEME_ALPHA(THEME_PANEL, 0xc0));
+	draw_rectangle(pctx, 0, PANEL_HEIGHT - 1, pctx->width, 1,
+	    THEME_OPAQUE(THEME_LINE));
+	free(pctx);
+	free(ctx);
+}
+
 static int background_load(void)
 {
 	gfx_context_t *ctx = init_graphics_yutani(background);
@@ -635,26 +662,15 @@ static int background_load(void)
 		free(image.bitmap);
 	}
 
-	/* Blurred, darkened strip of the wallpaper behind the panel */
-	panel_bg = create_sprite(ctx->width, PANEL_HEIGHT, ALPHA_OPAQUE);
-	for (int y = 0; y < PANEL_HEIGHT; y++) {
-		memcpy(&SPRITE(panel_bg, 0, y), &GFX(ctx, 0, y),
-		    ctx->width * sizeof(uint32_t));
-	}
-	gfx_context_t *pctx = init_graphics_sprite(panel_bg);
-	blur_context_box(pctx, 20);
-	blur_context_box(pctx, 20);
-	toaru_vec_box(pctx, 0, 0, pctx->width, PANEL_HEIGHT, 0, 0xc0132032,
-	    0xc00d1622);
-	draw_rectangle(pctx, 0, PANEL_HEIGHT - 1, pctx->width, 1,
-	    THEME_OPAQUE(THEME_LINE));
-	free(pctx);
 	free(ctx);
+	panel_back();
 	return 0;
 }
 
 int main(int argc, char *argv[])
 {
+	unsigned drawn_theme = theme_version;
+	uint32_t appearance;
 	time_t last = 0;
 
 	yctx = yutani_init();
@@ -669,6 +685,10 @@ int main(int argc, char *argv[])
 		printf("toarudesk: cannot load font\n");
 		return 1;
 	}
+
+	/* If the disk is not there yet, the startup manager does it later */
+	if (deskcfg_load_appearance(&appearance) == EOK)
+		(void) toaru_set_appearance(appearance);
 
 	background = yutani_window_create(yctx, yctx->display_width,
 	    yctx->display_height);
@@ -746,6 +766,15 @@ int main(int argc, char *argv[])
 				free(m);
 				m = yutani_poll_async(yctx);
 			}
+		}
+
+		if (theme_version != drawn_theme) {
+			drawn_theme = theme_version;
+			panel_back();
+			free(dock_back);
+			dock_back = NULL;
+			dock_update();
+			redraw = true;
 		}
 
 		dock_update_hover();

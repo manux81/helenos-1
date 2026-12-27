@@ -73,6 +73,7 @@ struct display_ops {
 	errno_t (*get_info)(void *, display_info_t *);
 	errno_t (*window_drop)(void *, sysarg_t, gfx_coord2_t *, const char *);
 	errno_t (*window_get_drop)(void *, sysarg_t, char **);
+	errno_t (*set_appearance)(void *, uint32_t);
 };
 
 extern void display_conn(ipc_call_t *, display_srv_t *);

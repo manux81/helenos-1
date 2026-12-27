@@ -87,9 +87,19 @@ static LIST_INITIALIZE(terms);
 
 #define COLOR_BRIGHT 8
 
-/* Colors which can be read on the dark background of the desktop */
+/*
+ * Cells keep colors of the dark theme, they are replaced when text is drawn.
+ * Therefore text that is already there follows changes of the theme.
+ */
+#define DARK_PAPER       0xff0b131e
+#define DARK_TEXT        0xffdfe6f0
+#define DARK_SELECT      0xff274066
+#define DARK_BUTTON_TOP  0xff22334a
+#define DARK_ACCENT      0xfff0b95a
+
+/** Colors which can be read on dark background */
 static const pixel_t _basic_colors[16] = {
-	[COLOR_BLACK]       = 0xff000000 | THEME_PAPER,
+	[COLOR_BLACK]       = DARK_PAPER,
 	[COLOR_RED]         = 0xffd4505a,
 	[COLOR_GREEN]       = 0xff4fb868,
 	[COLOR_YELLOW]      = 0xffc9964a,
@@ -106,6 +116,27 @@ static const pixel_t _basic_colors[16] = {
 	[COLOR_MAGENTA | COLOR_BRIGHT] = 0xffcf9cff,
 	[COLOR_CYAN    | COLOR_BRIGHT] = 0xff7be0ee,
 	[COLOR_WHITE   | COLOR_BRIGHT] = 0xfff2f6fc,
+};
+
+/** The same colors for light background */
+static const pixel_t _light_colors[16] = {
+	[COLOR_BLACK]       = 0xffffffff,
+	[COLOR_RED]         = 0xffb8323a,
+	[COLOR_GREEN]       = 0xff23803c,
+	[COLOR_YELLOW]      = 0xff94650e,
+	[COLOR_BLUE]        = 0xff2f62b4,
+	[COLOR_MAGENTA]     = 0xff7d46b8,
+	[COLOR_CYAN]        = 0xff16788a,
+	[COLOR_WHITE]       = 0xff46525f,
+
+	[COLOR_BLACK   | COLOR_BRIGHT] = 0xff7f8c9c,
+	[COLOR_RED     | COLOR_BRIGHT] = 0xffd3303a,
+	[COLOR_GREEN   | COLOR_BRIGHT] = 0xff1c8f40,
+	[COLOR_YELLOW  | COLOR_BRIGHT] = 0xffa86a00,
+	[COLOR_BLUE    | COLOR_BRIGHT] = 0xff2060cc,
+	[COLOR_MAGENTA | COLOR_BRIGHT] = 0xff8f45d6,
+	[COLOR_CYAN    | COLOR_BRIGHT] = 0xff0b7f95,
+	[COLOR_WHITE   | COLOR_BRIGHT] = 0xff10161e,
 };
 
 static errno_t term_open(con_srvs_t *, con_srv_t *);
@@ -161,6 +192,7 @@ static void terminal_pos_event(ui_window_t *, void *, pos_event_t *);
 static void terminal_unfocus_event(ui_window_t *, void *, unsigned);
 static void terminal_maximize_event(ui_window_t *, void *);
 static void terminal_unmaximize_event(ui_window_t *, void *);
+static void terminal_theme_event(ui_window_t *, void *);
 
 static ui_window_cb_t terminal_window_cb = {
 	.close = terminal_close_event,
@@ -172,6 +204,7 @@ static ui_window_cb_t terminal_window_cb = {
 	.unfocus = terminal_unfocus_event,
 	.maximize = terminal_maximize_event,
 	.unmaximize = terminal_unmaximize_event,
+	.theme = terminal_theme_event,
 };
 
 static errno_t terminal_wait_fibril(void *);
@@ -188,16 +221,33 @@ static errno_t getterm(task_wait_t *wait, const char *svc, const char *app,
 	    LOCFS_MOUNT_POINT, "--msg", "--wait", "--", app, arg, NULL);
 }
 
-static pixel_t termui_color_to_pixel(termui_color_t c)
-{
-	uint8_t r, g, b;
-	termui_color_to_rgb(c, &r, &g, &b);
-	return PIXEL(255, r, g, b);
-}
-
 static termui_color_t termui_color_from_pixel(pixel_t pixel)
 {
 	return termui_color_from_rgb(RED(pixel), GREEN(pixel), BLUE(pixel));
+}
+
+/** Get color of a cell in the current theme. */
+static pixel_t termui_color_to_pixel(termui_color_t c)
+{
+	uint8_t r, g, b;
+
+	if (theme_appearance() != 0) {
+		if (c == termui_color_from_pixel(DARK_TEXT))
+			return THEME_OPAQUE(THEME_TEXT);
+		if (c == termui_color_from_pixel(DARK_SELECT))
+			return THEME_OPAQUE(THEME_SELECT);
+		if (c == termui_color_from_pixel(DARK_BUTTON_TOP))
+			return THEME_OPAQUE(THEME_BUTTON_DOWN);
+		if (c == termui_color_from_pixel(DARK_ACCENT))
+			return THEME_OPAQUE(THEME_ACCENT);
+		for (int i = 0; theme_is_light() && i < 16; i++) {
+			if (c == termui_color_from_pixel(_basic_colors[i]))
+				return _light_colors[i];
+		}
+	}
+
+	termui_color_to_rgb(c, &r, &g, &b);
+	return PIXEL(255, r, g, b);
 }
 
 /** Get colors for a pair of console colors.
@@ -214,11 +264,11 @@ static void term_index_colors(unsigned bgcolor, unsigned fgcolor, pixel_t *bg,
 	if (bgcolor != COLOR_WHITE)
 		return;
 
-	*bg = 0xff000000 | THEME_BUTTON_TOP;
+	*bg = DARK_BUTTON_TOP;
 	if (fgcolor == COLOR_BLACK)
-		*fg = 0xff000000 | THEME_TEXT;
+		*fg = DARK_TEXT;
 	else if (fgcolor == COLOR_RED)
-		*fg = 0xff000000 | THEME_ACCENT;
+		*fg = DARK_ACCENT;
 }
 
 static termui_cell_t charfield_to_termui_cell(terminal_t *term, const charfield_t *cf)
@@ -1003,6 +1053,18 @@ static errno_t terminal_paint_event(ui_window_t *window, void *arg)
 	return gfx_update(term->gc);
 }
 
+/** Draw all text with new colors. */
+static void terminal_theme_event(ui_window_t *window, void *arg)
+{
+	terminal_t *term = (terminal_t *) arg;
+
+	if (term->bmp == NULL)
+		return;
+	term_clear_bitmap(term, termui_color_to_pixel(term->default_bgcolor));
+	termui_force_viewport_update(term->termui, 0,
+	    termui_get_rows(term->termui));
+}
+
 static void terminal_resize_event(ui_window_t *window, void *arg)
 {
 	ui_window_def_resize(window);
@@ -1199,12 +1261,12 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	term->char_remains_len = 0;
 
 	term->default_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_BLACK]);
-	term->default_fgcolor = termui_color_from_pixel(0xff000000 | THEME_TEXT);
+	term->default_fgcolor = termui_color_from_pixel(DARK_TEXT);
 
 	term->emphasis_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_BLACK]);
 	term->emphasis_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_YELLOW | COLOR_BRIGHT]);
 
-	term->selection_bgcolor = termui_color_from_pixel(0xff000000 | THEME_SELECT);
+	term->selection_bgcolor = termui_color_from_pixel(DARK_SELECT);
 	term->selection_fgcolor = termui_color_from_pixel(_basic_colors[COLOR_WHITE | COLOR_BRIGHT]);
 
 	/*

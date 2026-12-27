@@ -54,7 +54,7 @@ enum {
 	max_page = 16000
 };
 
-#define VIEW_COLOR 0x070d15
+#define VIEW_COLOR THEME_VIEW
 
 /** Page on the screen */
 typedef struct {
