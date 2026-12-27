@@ -941,8 +941,8 @@ errno_t pdf_draw_notes(vgfx_context_t *ctx, const pdf_note_t *notes,
 					rc = ENOMEM;
 					break;
 				}
-				rc = vgfx_draw_text(ctx, font, note->size,
-				    p[0].x + 2 * vgfx_fix_one, y, line);
+				rc = vgfx_draw_text(ctx, font, p[0].x + 2 *
+				    vgfx_fix_one, y, note->size, line);
 				free(line);
 				y += note->size * 6 / 5;
 				s += len + (end != NULL ? 1 : 0);

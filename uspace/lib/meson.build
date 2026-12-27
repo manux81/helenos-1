@@ -131,6 +131,7 @@ libs = [
 	'pdf',
 	'ui',
 	'print',
+	'preview',
 	'vt',
 ]
 
