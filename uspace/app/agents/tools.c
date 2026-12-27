@@ -143,12 +143,15 @@ static const struct {
 		    "says if it has failed or which controls overlap or do not "
 		    "fit. The user is asked to allow it. Read "
 		    "/usr/share/lua/ui.txt before the first use.",
-		"\"name\":{\"type\":\"string\",\"description\":\"Short name in "
+		"\"change\":{\"type\":\"string\",\"description\":"
+		    "\"What is new in this version, a short sentence in the "
+		    "language of the user\"},"
+		    "\"name\":{\"type\":\"string\",\"description\":\"Short name in "
 		    "the language of the user\"},\"icon\":{\"type\":\"string\","
 		    "\"description\":\"Name of an icon from ui.txt\"},\"code\":"
 		    "{\"type\":\"string\",\"description\":\"The whole "
 		    "program\"}",
-		"\"name\",\"icon\",\"code\""
+		"\"change\",\"name\",\"icon\",\"code\""
 	},
 	{
 		"create_command",
@@ -158,18 +161,36 @@ static const struct {
 		    "test_arguments and the result has its output. The user is "
 		    "asked to allow it. Read /usr/share/lua/commands.txt before "
 		    "the first use.",
-		"\"name\":{\"type\":\"string\",\"description\":\"What the user "
+		"\"change\":{\"type\":\"string\",\"description\":"
+		    "\"What is new in this version, a short sentence in the "
+		    "language of the user\"},"
+		    "\"name\":{\"type\":\"string\",\"description\":\"What the user "
 		    "types, short, small letters\"},\"code\":{\"type\":"
 		    "\"string\",\"description\":\"The whole program\"},"
 		    "\"test_arguments\":{\"type\":\"string\",\"description\":"
 		    "\"May be empty\"}",
-		"\"name\",\"code\",\"test_arguments\""
+		"\"change\",\"name\",\"code\",\"test_arguments\""
 	},
 	{
 		"open_installed_app",
 		"Open an application created by create_app.",
 		"\"name\":{\"type\":\"string\"}",
 		"\"name\""
+	},
+	{
+		"manage_installed",
+		"Look after applications and commands which were installed by "
+		    "create_app, create_command or the user. Actions: list, "
+		    "versions of one of them with paths of their files, restore "
+		    "an older version, remove. What was removed can be restored "
+		    "too. The user is asked to allow restore and remove. Only "
+		    "the user can delete something forever, in My Apps.",
+		"\"action\":{\"type\":\"string\",\"enum\":[\"list\","
+		    "\"versions\",\"restore\",\"remove\"]},\"name\":"
+		    "{\"type\":\"string\",\"description\":\"Empty for "
+		    "list\"},\"version\":{\"type\":\"integer\","
+		    "\"description\":\"For restore, 0 is the previous one\"}",
+		"\"action\",\"name\",\"version\""
 	},
 	{
 		"run_command",
@@ -517,6 +538,43 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 	} else if (str_cmp(name, "open_installed_app") == 0) {
 		(void) snprintf(plan->summary, sizeof(plan->summary),
 		    "Opening %s", json_str(args, "name"));
+	} else if (str_cmp(name, "manage_installed") == 0) {
+		const char *action = json_str(args, "action");
+		const char *program = json_str(args, "name");
+		int version = json_int(args, "version", 0);
+
+		if (str_chr(program, '"') != NULL) {
+			strbuf_add(out, "There is no such program.");
+			ok = false;
+		} else if (str_cmp(action, "list") == 0) {
+			(void) snprintf(plan->summary, sizeof(plan->summary),
+			    "Looking at installed programs");
+		} else if (str_cmp(action, "versions") == 0) {
+			(void) snprintf(plan->summary, sizeof(plan->summary),
+			    "Looking at versions of %s", program);
+		} else if (str_cmp(action, "remove") == 0) {
+			plan->ask = true;
+			(void) snprintf(plan->summary, sizeof(plan->summary),
+			    "Remove %s", program);
+			strbuf_add(&plan->detail, "Its versions stay, it can be "
+			    "restored in My Apps.\n");
+		} else if (str_cmp(action, "restore") == 0) {
+			plan->ask = true;
+			(void) snprintf(plan->summary, sizeof(plan->summary),
+			    "Restore %s", program);
+			if (version > 0) {
+				strbuf_printf(&plan->detail, "Go back to version "
+				    "%d.\n", version);
+			} else {
+				strbuf_add(&plan->detail, "Go back to the "
+				    "previous version.\n");
+			}
+			strbuf_add(&plan->detail, "The current version stays in "
+			    "the history.\n");
+		} else {
+			strbuf_add(out, "Unknown action.");
+			ok = false;
+		}
 	} else if (str_cmp(name, "run_command") == 0) {
 		plan->ask = true;
 		(void) snprintf(plan->summary, sizeof(plan->summary),
@@ -784,7 +842,8 @@ finish:
 
 /** Install a command for the terminal and try it. */
 static bool create_command(const char *name, const char *code,
-    const char *arguments, const bool *cancel, strbuf_t *out)
+    const char *arguments, const char *change, const bool *cancel,
+    strbuf_t *out)
 {
 	char *command = NULL;
 	char *path;
@@ -802,8 +861,28 @@ static bool create_command(const char *name, const char *code,
 			strbuf_add(out, "\nIt has failed. Fix it and call "
 			    "create_command again.");
 		free(command);
+		version_add(path, change, ok, out);
 	}
 	free(path);
+	return ok;
+}
+
+/** Look after installed programs and their versions. */
+static bool manage_installed(const char *action, const char *name, int version,
+    const bool *cancel, strbuf_t *out)
+{
+	char *disk = installed_disk(out);
+	char *command;
+	bool ok = false;
+
+	if (disk == NULL)
+		return false;
+	if (asprintf(&command, "lua /usr/share/lua/history.lua %s \"%s\" \"%s\" "
+	    "%d", action, disk, name, version) >= 0) {
+		ok = run_command(command, cancel, out);
+		free(command);
+	}
+	free(disk);
 	return ok;
 }
 
@@ -897,11 +976,17 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 		    out);
 	if (str_cmp(name, "create_app") == 0)
 		return app_create(json_str(args, "name"), json_str(args, "icon"),
-		    json_str(args, "code"), cancel, out);
+		    json_str(args, "code"), json_str(args, "change"), cancel,
+		    out);
 	if (str_cmp(name, "create_command") == 0) {
 		return create_command(json_str(args, "name"),
 		    json_str(args, "code"), json_str(args, "test_arguments"),
-		    cancel, out);
+		    json_str(args, "change"), cancel, out);
+	}
+	if (str_cmp(name, "manage_installed") == 0) {
+		return manage_installed(json_str(args, "action"),
+		    json_str(args, "name"), json_int(args, "version", 0), cancel,
+		    out);
 	}
 	if (str_cmp(name, "open_installed_app") == 0)
 		return app_open(json_str(args, "name"), out);

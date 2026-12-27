@@ -52,6 +52,7 @@
 #include "tools.h"
 
 #define LUA "/app/lua"
+#define HISTORY "/usr/share/lua/history.lua"
 
 enum {
 	max_name = 40,
@@ -104,6 +105,80 @@ static void stop_app(const char *path)
 			app->path = NULL;
 		}
 	}
+}
+
+/** Path of a program whose last version from the agent does not work */
+static char *broken;
+
+/** Run the program which looks after versions and wait for it. */
+static bool history_run(const char *action, const char *path, const char *by,
+    const char *change)
+{
+	const char *argv[] = { LUA, HISTORY, action, path, by, change, NULL };
+	task_exit_t texit;
+	task_wait_t wait;
+	task_id_t id;
+	int retval;
+
+	return task_spawnv(&id, &wait, LUA, argv) == EOK &&
+	    task_wait(&wait, &texit, &retval) == EOK &&
+	    texit == TASK_EXIT_NORMAL && retval == 0;
+}
+
+/** Remember the program before it is replaced.
+ *
+ * Attempts of the agent which did not work are not worth it.
+ */
+static bool version_keep(const char *path, strbuf_t *out)
+{
+	vfs_stat_t stat;
+
+	if (vfs_stat_path(path, &stat) != EOK ||
+	    (broken != NULL && str_cmp(broken, path) == 0) ||
+	    history_run("keep", path, NULL, NULL))
+		return true;
+	strbuf_add(out, "The current version could not be saved to the history, "
+	    "so it was not replaced. The disk may be full.");
+	return false;
+}
+
+/** Remember what the agent has installed as a new version.
+ *
+ * @param path Path of the program
+ * @param change What is new
+ * @param works @c false if the program has failed
+ * @param out Message for the agent
+ */
+void version_add(const char *path, const char *change, bool works,
+    strbuf_t *out)
+{
+	free(broken);
+	broken = works ? NULL : str_dup(path);
+	if (!works) {
+		strbuf_add(out, "\nIt is not in the history of versions, because "
+		    "it does not work. If you cannot fix it, go back by "
+		    "manage_installed.");
+	} else if (!history_run("add", path, "agent", change[0] != '\0' ?
+	    change : "Made by an agent")) {
+		strbuf_add(out, "\nThis version could not be added to the "
+		    "history.");
+	}
+}
+
+/** Get the disk where programs are installed.
+ *
+ * @param out Message for the agent if there is none
+ * @return New string or @c NULL
+ */
+char *installed_disk(strbuf_t *out)
+{
+	const char *end = str_rchr(accounts_path(), '/');
+
+	if (!accounts_persistent() || end == NULL) {
+		strbuf_add(out, "There is no disk with installed programs.");
+		return NULL;
+	}
+	return str_ndup(accounts_path(), end - accounts_path());
 }
 
 /** Get path of a file in a directory of the disk with accounts.
@@ -189,6 +264,10 @@ bool command_store(const char *name, const char *code, strbuf_t *out)
 	path = command_path(name, out);
 	if (path == NULL)
 		return false;
+	if (!version_keep(path, out)) {
+		free(path);
+		return false;
+	}
 	rc = file_store(path, code, str_size(code));
 	if (rc != EOK)
 		strbuf_printf(out, "Cannot write %s: %s", path, str_error(rc));
@@ -345,7 +424,7 @@ static bool try_app(const char *path, const bool *cancel, strbuf_t *out)
  * @param out Result for the agent
  */
 bool app_create(const char *name, const char *icon, const char *code,
-    const bool *cancel, strbuf_t *out)
+    const char *change,    const bool *cancel, strbuf_t *out)
 {
 	strbuf_t text = { 0 };
 	char *path;
@@ -375,6 +454,11 @@ bool app_create(const char *name, const char *icon, const char *code,
 	strbuf_printf(&text, "--[[ App: %s, Icon: %s ]] ", name,
 	    icon[0] != '\0' ? icon : "applications-generic");
 	strbuf_add(&text, code);
+	if (!version_keep(path, out)) {
+		strbuf_free(&text);
+		free(path);
+		return false;
+	}
 	stop_app(path);
 	rc = text.failed ? ENOMEM : file_store(path, strbuf_get(&text), text.len);
 	strbuf_free(&text);
@@ -383,6 +467,7 @@ bool app_create(const char *name, const char *icon, const char *code,
 	} else {
 		strbuf_printf(out, "File: %s\n", path);
 		ok = try_app(path, cancel, out);
+		version_add(path, change, ok, out);
 	}
 	free(path);
 	return ok;
