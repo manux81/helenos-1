@@ -46,6 +46,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
+#include <wndmgt.h>
 #include "preview.h"
 
 enum {
@@ -72,6 +73,42 @@ static document_t *wait_document(app_t *app)
 		ui_lock(app->ui);
 	}
 	return app->current;
+}
+
+/** Bring the window to the front.
+ *
+ * It is found by its caption as other programs do it. The lock is not held.
+ */
+static void raise_window(void)
+{
+	const char *end = " - " NAME;
+	wndmgt_window_info_t *info;
+	wndmgt_window_list_t *list;
+	wndmgt_t *wndmgt;
+	bool found = false;
+
+	if (wndmgt_open(NULL, NULL, NULL, &wndmgt) != EOK)
+		return;
+	if (wndmgt_get_window_list(wndmgt, &list) != EOK) {
+		wndmgt_close(wndmgt);
+		return;
+	}
+	for (size_t i = 0; i < list->nwindows && !found; i++) {
+		const char *dash;
+
+		if (wndmgt_get_window_info(wndmgt, list->windows[i], &info) !=
+		    EOK)
+			continue;
+		dash = str_rchr(info->caption, '-');
+		found = str_cmp(info->caption, NAME) == 0 || (dash != NULL &&
+		    dash > info->caption && str_cmp(dash - 1, end) == 0);
+		if (found && info->nfocus == 0)
+			(void) wndmgt_activate_window(wndmgt, 0,
+			    list->windows[i]);
+		wndmgt_free_window_info(info);
+	}
+	wndmgt_free_window_list(list);
+	wndmgt_close(wndmgt);
 }
 
 static errno_t remote_open(app_t *app, const char *data, size_t size,
@@ -162,6 +199,8 @@ static errno_t request_data(ipc_call_t *call, size_t *result)
 		free(data);
 		return EINVAL;
 	}
+	if (ipc_get_imethod(call) == PREVIEW_OPEN)
+		raise_window();
 	ui_lock(app->ui);
 	if (ipc_get_imethod(call) == PREVIEW_OPEN)
 		rc = remote_open(app, data, size, ipc_get_arg1(call));

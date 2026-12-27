@@ -197,11 +197,13 @@ static ui_control_ops_t content_ops = {
 static void wnd_close(ui_window_t *, void *);
 static void wnd_kbd(ui_window_t *, void *, kbd_event_t *);
 static void wnd_resize(ui_window_t *, void *);
+static void wnd_drop(ui_window_t *, void *, gfx_coord2_t *, const char *);
 
 static ui_window_cb_t window_cb = {
 	.close = wnd_close,
 	.kbd = wnd_kbd,
-	.resize = wnd_resize
+	.resize = wnd_resize,
+	.drop = wnd_drop
 };
 
 static app_t *menu_app;
@@ -642,6 +644,27 @@ static void wnd_close(ui_window_t *window, void *arg)
 {
 	(void) window;
 	command((app_t *) arg, cmd_quit);
+}
+
+/** Open files that were dragged to the window. */
+static void wnd_drop(ui_window_t *window, void *arg, gfx_coord2_t *pos,
+    const char *text)
+{
+	app_t *app = (app_t *) arg;
+
+	(void) window;
+	(void) pos;
+	while (*text != '\0') {
+		const char *end = str_chr(text, '\n');
+		size_t size = end != NULL ? (size_t) (end - text) :
+		    str_size(text);
+		char *path = str_ndup(text, size);
+
+		if (path != NULL && path[0] == '/')
+			command_open(app, path, SIZE_MAX);
+		free(path);
+		text += size + (end != NULL ? 1 : 0);
+	}
 }
 
 /** Look for the text in the field. */

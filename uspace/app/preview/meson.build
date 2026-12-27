@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'ui', 'preview', 'print', 'pdf', 'doc', 'clipboard', 'toaru', 'vgfx', 'math' ]
+deps = [ 'ui', 'preview', 'print', 'pdf', 'doc', 'clipboard', 'wndmgt', 'toaru', 'vgfx', 'math' ]
 src = files(
 	'command.c',
 	'document.c',

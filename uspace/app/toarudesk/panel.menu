@@ -5,6 +5,7 @@
 &system,config,System
 -
 /app/toaru/file-browser /,folder,File Browser
+/app/preview,image,Preview
 terminal /app/bdsh,utilities-terminal,Terminal
 terminal /app/edit,code,Text Editor
 -
@@ -14,7 +15,7 @@ terminal /app/edit,code,Text Editor
 terminal /app/nav,folder,Navigator
 /app/toaru/font-preview /usr/share/fonts/default/sans-serif,font,Font Preview
 :graphics
-/app/toaru/imgviewer /usr/share/wallpaper.jpg,image,Image Viewer
+/app/preview,image,Preview
 /app/toaru/julia,julia,Julia Fractals
 /app/toaru/polygons,polygons,Polygons
 /app/toaru/drawlines,drawlines,Lines

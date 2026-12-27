@@ -404,6 +404,9 @@ const char * toaru_icon_for_title(const char * title) {
 		const char * title;
 		const char * icon;
 	} icons[] = {
+		{ " - Preview", "image" },
+		{ "Preview", "image" },
+		{ "Print", "print" },
 		{ "Terminal", "utilities-terminal" },
 		{ "Navigator", "folder" },
 		{ "Text Editor", "code" },

@@ -651,20 +651,28 @@ static void load_directory(const char * path, int modifies_history) {
 						sprintf(f->filetype, "Lua Program");
 					} else if (has_extension(f, ".bmp")) {
 						sprintf(f->icon, "image");
-						sprintf(f->launcher, "/app/toaru/imgviewer");
+						sprintf(f->launcher, "/app/preview");
 						sprintf(f->filetype, "Bitmap Image");
 					} else if (has_extension(f, ".tga")) {
 						sprintf(f->icon, "image");
-						sprintf(f->launcher, "/app/toaru/imgviewer");
+						sprintf(f->launcher, "/app/preview");
 						sprintf(f->filetype, "Targa Image");
 					} else if (has_extension(f, ".jpg") || has_extension(f,".jpeg")) {
 						sprintf(f->icon, "image");
-						sprintf(f->launcher, "/app/toaru/imgviewer");
+						sprintf(f->launcher, "/app/preview");
 						sprintf(f->filetype, "JPEG Image");
 					} else if (has_extension(f, ".png")) {
 						sprintf(f->icon, "image");
-						sprintf(f->launcher, "/app/toaru/imgviewer");
+						sprintf(f->launcher, "/app/preview");
 						sprintf(f->filetype, "Portable Network Graphics Image");
+					} else if (has_extension(f, ".gif")) {
+						sprintf(f->icon, "image");
+						sprintf(f->launcher, "/app/preview");
+						sprintf(f->filetype, "GIF Image");
+					} else if (has_extension(f, ".tif") || has_extension(f, ".tiff")) {
+						sprintf(f->icon, "image");
+						sprintf(f->launcher, "/app/preview");
+						sprintf(f->filetype, "TIFF Image");
 					} else if (has_extension(f, ".sdf")) {
 						sprintf(f->icon, "font");
 						sprintf(f->filetype, "Legacy SDF Font");
@@ -674,7 +682,7 @@ static void load_directory(const char * path, int modifies_history) {
 						sprintf(f->filetype, "TrueType Font");
 					} else if (has_extension(f, ".pdf")) {
 						sprintf(f->icon, "pdf");
-						sprintf(f->launcher,"exec maybe-pdfviewer.krk");
+						sprintf(f->launcher, "/app/preview");
 						sprintf(f->filetype, "Portable Document Format");
 					} else if (has_extension(f, ".tgz") || has_extension(f, ".tar.gz")) {
 						sprintf(f->icon, "package_targz");
@@ -1580,6 +1588,68 @@ static void _menu_action_edit(struct MenuEntry * self) {
 	}
 }
 
+/* Get paths of selected files, each one is followed by end. Returns their number. */
+static int selected_paths(char * out, size_t size, const char * start, const char * end) {
+	int base_is_root = !strcmp(current_directory, "/");
+	size_t pos = 0;
+	int count = 0;
+	out[0] = '\0';
+	for (int i = 0; i < file_pointers_len; ++i) {
+		if (!file_pointers[i]->selected || file_pointers[i]->type == 1) continue;
+		int n = snprintf(out + pos, size - pos, "%s%s%s%s%s", start, current_directory, base_is_root ? "" : "/",
+			file_pointers[i]->type == 2 ? file_pointers[i]->filename : file_pointers[i]->name, end);
+		if (n < 0 || (size_t)n >= size - pos) {
+			out[pos] = '\0';
+			break;
+		}
+		pos += n;
+		count++;
+	}
+	return count;
+}
+
+/* [Context] > Open With Preview */
+static void _menu_action_preview(struct MenuEntry * self) {
+	static char paths[8192];
+	static char tmp[8300];
+	if (!selected_paths(paths, sizeof(paths), " \"", "\"")) return;
+	snprintf(tmp, sizeof(tmp), "/app/preview%s", paths);
+	launch_application(tmp);
+}
+
+/* Files are being dragged */
+static void toggle_selected(int hilighted_offset, int modifiers);
+static int drag_offset = -1;
+static int drag_active = 0;
+static int drag_x, drag_y;
+
+static int handle_drag(struct yutani_msg_window_mouse_event * me) {
+	if (me->command == YUTANI_MOUSE_EVENT_DRAG && drag_offset != -1 && !drag_active &&
+		abs(me->new_x - drag_x) + abs(me->new_y - drag_y) > 12) {
+		struct File * f = get_file_at_offset(drag_offset);
+		if (f && !f->selected) toggle_selected(drag_offset, 0);
+		drag_active = f != NULL;
+		if (drag_active) {
+			sprintf(window_status, "Drop the files on another window");
+			redraw_window();
+		}
+	} else if (me->command == YUTANI_MOUSE_EVENT_RAISE || me->command == YUTANI_MOUSE_EVENT_CLICK) {
+		if (drag_active) {
+			static char paths[32768];
+			if ((me->new_x < 0 || me->new_y < 0 || me->new_x >= (int)main_window->width || me->new_y >= (int)main_window->height) &&
+				selected_paths(paths, sizeof(paths), "", "\n"))
+				toaru_drop(main_window->wid, me->new_x, me->new_y, paths);
+			update_status();
+			redraw_window();
+		}
+		int active = drag_active;
+		drag_offset = -1;
+		drag_active = 0;
+		return active;
+	}
+	return drag_active;
+}
+
 /* [Context] > Print */
 static void _menu_action_print(struct MenuEntry * self) {
 	int base_is_root = !strcmp(current_directory, "/");
@@ -2041,6 +2111,7 @@ int main(int argc, char * argv[]) {
 
 	context_menu = menu_create(); /* Right-click menu */
 	menu_insert(context_menu, menu_create_normal(NULL,NULL,"Open",_menu_action_open));
+	menu_insert(context_menu, menu_create_normal("image",NULL,"Open With Preview",_menu_action_preview));
 	menu_insert(context_menu, menu_create_normal(NULL,NULL,"Edit",_menu_action_edit));
 	menu_insert(context_menu, menu_create_normal("print",NULL,"Print...",_menu_action_print));
 	if (!is_desktop_background) {
@@ -2276,6 +2347,7 @@ int main(int argc, char * argv[]) {
 						_decor_get_bounds(win, &bounds);
 
 						if (win == main_window) {
+							if (handle_drag(me)) break;
 							int result = decor_handle_event(yctx, m);
 							switch (result) {
 								case DECOR_CLOSE:
@@ -2291,7 +2363,7 @@ int main(int argc, char * argv[]) {
 							}
 
 							/* Menu bar */
-							if (menu_bar_height) menu_bar_mouse_event(yctx, main_window, &menu_bar, me, me->new_x, me->new_y);
+							if (menu_bar_height && !drag_active) menu_bar_mouse_event(yctx, main_window, &menu_bar, me, me->new_x, me->new_y);
 
 							if (nav_bar_height &&
 								me->new_y > (int)(bounds.top_height + menu_bar_height) &&
@@ -2398,7 +2470,13 @@ int main(int argc, char * argv[]) {
 									redraw = 1;
 								}
 
-								if (me->command == YUTANI_MOUSE_EVENT_CLICK || _close_enough(me)) {
+								if (me->command == YUTANI_MOUSE_EVENT_DOWN) {
+									drag_offset = get_file_at_offset(hilighted_offset) ? hilighted_offset : -1;
+									drag_x = me->new_x;
+									drag_y = me->new_y;
+								}
+
+								if (me->command == YUTANI_MOUSE_EVENT_CLICK || (_close_enough(me) && !drag_active)) {
 									struct File * f = get_file_at_offset(hilighted_offset);
 									if (f) {
 										if (last_click_offset == hilighted_offset && precise_time_since(last_click) < 400) {
