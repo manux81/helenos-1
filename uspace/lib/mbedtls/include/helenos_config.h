@@ -25,6 +25,7 @@
 #define MBEDTLS_POLY1305_C
 #define MBEDTLS_CHACHAPOLY_C
 #define MBEDTLS_MD_C
+#define MBEDTLS_MD5_C		/* Only to read encrypted documents */
 #define MBEDTLS_SHA1_C		/* Only to read old root certificates */
 #define MBEDTLS_SHA224_C
 #define MBEDTLS_SHA256_C

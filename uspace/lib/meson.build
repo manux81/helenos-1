@@ -128,6 +128,7 @@ libs = [
 
 	'toaru',
 	'doc',
+	'pdf',
 	'ui',
 	'print',
 	'vt',
