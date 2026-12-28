@@ -301,6 +301,10 @@ errno_t polling_ps2(void *arg)
 		ddf_msg(LVL_DEBUG2, "Got packet: %hhx:%hhx:%hhx.",
 		    packet[0], packet[1], packet[2]);
 
+		/* Nobody is interested in the mouse yet, e.g. during boot */
+		if (mouse->client_sess == NULL)
+			continue;
+
 		async_exch_t *exch =
 		    async_exchange_begin(mouse->client_sess);
 		if (!exch) {
@@ -352,6 +356,10 @@ static errno_t polling_intellimouse(void *arg)
 
 		ddf_msg(LVL_DEBUG2, "Got packet: %hhx:%hhx:%hhx:%hhx.",
 		    packet[0], packet[1], packet[2], packet[3]);
+
+		/* Nobody is interested in the mouse yet, e.g. during boot */
+		if (mouse->client_sess == NULL)
+			continue;
 
 		async_exch_t *exch =
 		    async_exchange_begin(mouse->client_sess);
