@@ -64,6 +64,9 @@
 #define DPS(bs)		(BPS((bs)) / sizeof(fat_dentry_t))
 #define BPC(bs)		(BPS((bs)) * SPC((bs)))
 
+/** How much of the table is read at once when counting free clusters. */
+#define FAT_SCAN_SIZE	(64 * 1024)
+
 /** Mutex protecting the list of cached free FAT nodes. */
 static FIBRIL_MUTEX_INITIALIZE(ffn_mutex);
 
@@ -861,26 +864,83 @@ errno_t fat_total_block_count(service_id_t service_id, uint64_t *count)
 	return EOK;
 }
 
-errno_t fat_free_block_count(service_id_t service_id, uint64_t *count)
+/** Count free clusters of a small file system with 12-bit entries. */
+static errno_t fat12_free_block_count(fat_bs_t *bs, service_id_t service_id,
+    uint64_t *count)
 {
-	fat_bs_t *bs;
-	fat_cluster_t e0;
-	uint64_t block_count;
-	errno_t rc;
-	uint32_t cluster_no, clusters;
+	*count = 0;
+	for (uint32_t i = 0; i < CC(bs); i++) {
+		fat_cluster_t value;
+		errno_t rc;
 
-	block_count = 0;
-	bs = block_bb_get(service_id);
-	clusters = (SPC(bs)) ? TS(bs) / SPC(bs) : 0;
-	for (cluster_no = 0; cluster_no < clusters; cluster_no++) {
-		rc = fat_get_cluster(bs, service_id, FAT1, cluster_no, &e0);
+		rc = fat_get_cluster(bs, service_id, FAT1, FAT_CLST_FIRST + i,
+		    &value);
 		if (rc != EOK)
 			return EIO;
-
-		if (e0 == FAT_CLST_RES0)
-			block_count++;
+		if (value == FAT_CLST_RES0)
+			++*count;
 	}
-	*count = block_count;
+
+	return EOK;
+}
+
+/** Count free clusters.
+ *
+ * The table of a large file system has hundreds of thousands of entries.
+ * Read it in large pieces, asking the block cache for each entry takes
+ * seconds.
+ */
+errno_t fat_free_block_count(service_id_t service_id, uint64_t *count)
+{
+	fat_bs_t *bs = block_bb_get(service_id);
+	uint64_t free_count = 0;
+	aoff64_t pos;
+	size_t left;
+	uint8_t *buf;
+	errno_t rc;
+
+	if (FAT_IS_FAT12(bs))
+		return fat12_free_block_count(bs, service_id, count);
+
+	/* We are going to bypass the cache */
+	rc = block_cache_sync(service_id);
+	if (rc != EOK)
+		return rc;
+
+	buf = malloc(FAT_SCAN_SIZE);
+	if (buf == NULL)
+		return ENOMEM;
+
+	pos = (aoff64_t) RSCNT(bs) * BPS(bs) +
+	    FAT_CLST_FIRST * FAT_CLST_SIZE(bs);
+	left = (size_t) CC(bs) * FAT_CLST_SIZE(bs);
+	while (left > 0) {
+		/* End at a boundary of a block to read each block once */
+		size_t size = min(left, FAT_SCAN_SIZE - pos % BPS(bs));
+
+		rc = block_read_bytes_direct(service_id, pos, size, buf);
+		if (rc != EOK) {
+			free(buf);
+			return EIO;
+		}
+		for (size_t i = 0; i < size; i += FAT_CLST_SIZE(bs)) {
+			uint32_t value;
+
+			if (FAT_IS_FAT32(bs)) {
+				value = uint32_t_le2host(
+				    *(uint32_t *) (buf + i)) & FAT32_MASK;
+			} else {
+				value = uint16_t_le2host(
+				    *(uint16_t *) (buf + i));
+			}
+			if (value == FAT_CLST_RES0)
+				free_count++;
+		}
+		pos += size;
+		left -= size;
+	}
+	free(buf);
+	*count = free_count;
 
 	return EOK;
 }
