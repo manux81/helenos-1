@@ -264,9 +264,9 @@ static fibril_t *_ready_list_pop(const struct timespec *expires, bool locked)
 {
 	if (locked) {
 		futex_assert_is_locked(&fibril_futex);
-		assert(expires);
-		/* Must be nonblocking. */
-		assert(expires->tv_sec == 0);
+		/* Must be nonblocking if another thread may need the futex. */
+		assert(!multithreaded ||
+		    (expires != NULL && expires->tv_sec == 0));
 	} else {
 		futex_assert_is_not_locked(&fibril_futex);
 	}
@@ -414,13 +414,21 @@ static errno_t _wait_ipc(ipc_call_t *call, const struct timespec *expires)
 	return rc;
 }
 
-/** Fire all timeouts that expired. */
+/** Fire all timeouts that expired.
+ *
+ * @param next_timeout Place to store the time of the next timeout
+ * @return @a next_timeout or @c NULL if there is no other timeout
+ */
 static struct timespec *_handle_expired_timeouts(struct timespec *next_timeout)
 {
 	struct timespec ts;
-	getuptime(&ts);
 
-	futex_lock(&fibril_futex);
+	futex_assert_is_locked(&fibril_futex);
+
+	if (list_empty(&timeout_list))
+		return NULL;
+
+	getuptime(&ts);
 
 	while (!list_empty(&timeout_list)) {
 		link_t *cur = list_first(&timeout_list);
@@ -428,7 +436,6 @@ static struct timespec *_handle_expired_timeouts(struct timespec *next_timeout)
 
 		if (ts_gt(&to->expires, &ts)) {
 			*next_timeout = to->expires;
-			futex_unlock(&fibril_futex);
 			return next_timeout;
 		}
 
@@ -438,8 +445,27 @@ static struct timespec *_handle_expired_timeouts(struct timespec *next_timeout)
 		    to->event, _EVENT_TIMED_OUT));
 	}
 
-	futex_unlock(&fibril_futex);
 	return NULL;
+}
+
+/** Wait until a fibril is ready in a program with only one thread.
+ *
+ * Nobody else can need the futex, so the thread may sleep in the kernel
+ * without switching to its helper fibril.
+ *
+ * @return Ready fibril, may be the one which is running
+ */
+static fibril_t *_wait_for_ready_fibril(void)
+{
+	assert(!multithreaded);
+
+	while (true) {
+		struct timespec next_timeout;
+		struct timespec *to = _handle_expired_timeouts(&next_timeout);
+		fibril_t *f = _ready_list_pop(to, true);
+		if (f)
+			return f;
+	}
 }
 
 /**
@@ -522,7 +548,9 @@ static errno_t _helper_fibril_fn(void *arg)
 
 	struct timespec next_timeout;
 	while (true) {
+		futex_lock(&fibril_futex);
 		struct timespec *to = _handle_expired_timeouts(&next_timeout);
+		futex_unlock(&fibril_futex);
 		fibril_t *f = _ready_list_pop(to, false);
 		if (f) {
 			_fibril_switch_to(SWITCH_FROM_HELPER, f, false);
@@ -660,10 +688,13 @@ errno_t fibril_wait_timeout(fibril_event_t *event,
 	 * Instead, we switch to an internal "helper" fibril whose only
 	 * job is to wait for an event, freeing the source fibril for
 	 * wakeups. There is always one for each running thread.
+	 *
+	 * None of this is needed if there is only one thread, see below.
 	 */
 
-	dstf = _ready_list_pop_nonblocking(true);
-	if (!dstf) {
+	if (multithreaded)
+		dstf = _ready_list_pop_nonblocking(true);
+	if (multithreaded && !dstf) {
 		// XXX: It is possible for the _ready_list_pop_nonblocking() to
 		//      check for IPC, find a pending message, and trigger the
 		//      event on which we are currently trying to sleep.
@@ -691,7 +722,11 @@ errno_t fibril_wait_timeout(fibril_event_t *event,
 
 	assert(event->fibril != _EVENT_INITIAL);
 
-	_fibril_switch_to(SWITCH_FROM_BLOCKED, dstf, true);
+	/* This fibril can already be woken up, it need not even be switched. */
+	if (!dstf)
+		dstf = _wait_for_ready_fibril();
+	if (dstf != srcf)
+		_fibril_switch_to(SWITCH_FROM_BLOCKED, dstf, true);
 
 	assert(event->fibril != srcf);
 	assert(event->fibril != _EVENT_INITIAL);
