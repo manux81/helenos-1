@@ -151,20 +151,26 @@ static void respond(tcp_conn_t *conn, const char *status, const char *headers,
 	strbuf_free(&sb);
 }
 
+/** Append a text which may contain special characters of HTML. */
+static void add_html(strbuf_t *sb, const char *text)
+{
+	for (; *text != '\0'; text++) {
+		if (*text == '<')
+			strbuf_add(sb, "&lt;");
+		else if (*text == '&')
+			strbuf_add(sb, "&amp;");
+		else
+			strbuf_add_bytes(sb, text, 1);
+	}
+}
+
 static void respond_text(tcp_conn_t *conn, const char *status,
     const char *title, const char *text)
 {
 	strbuf_t sb = { 0 };
 
 	strbuf_printf(&sb, "%s<h2>%s</h2><p>", page_head, title);
-	for (; *text != '\0'; text++) {
-		if (*text == '<')
-			strbuf_add(&sb, "&lt;");
-		else if (*text == '&')
-			strbuf_add(&sb, "&amp;");
-		else
-			strbuf_add_bytes(&sb, text, 1);
-	}
+	add_html(&sb, text);
 	strbuf_add(&sb, "</p></body></html>");
 	respond(conn, status, "", strbuf_get(&sb));
 	strbuf_free(&sb);
@@ -229,6 +235,7 @@ error:
 /** Page with accounts. */
 static void show_page(tcp_conn_t *conn)
 {
+	const char *server = accounts[acct_other].host;
 	strbuf_t sb = { 0 };
 
 	strbuf_add(&sb, page_head);
@@ -249,7 +256,17 @@ static void show_page(tcp_conn_t *conn)
 	    "name=\"opencode-go\"></label>"
 	    "<label>OpenRouter key<input type=\"password\" "
 	    "name=\"openrouter\" placeholder=\"sk-or-...\"></label>"
-	    "<button>Save keys</button></form></body></html>", code, code);
+	    "<label>OrcaRouter key<input type=\"password\" "
+	    "name=\"orcarouter\" placeholder=\"sk-orca-...\"></label>",
+	    code, code);
+	/* The key of a server is useless without its address */
+	if (server != NULL) {
+		strbuf_add(&sb, "<label>Key of the server ");
+		add_html(&sb, server);
+		strbuf_add(&sb, "<input type=\"password\" "
+		    "name=\"other\"></label>");
+	}
+	strbuf_add(&sb, "<button>Save keys</button></form></body></html>");
 	respond(conn, "200 OK", "", strbuf_get(&sb));
 	strbuf_free(&sb);
 }
@@ -389,7 +406,9 @@ static void save_keys(tcp_conn_t *conn, const char *form)
 		{ "openai", acct_openai },
 		{ "opencode", acct_zen },
 		{ "opencode-go", acct_go },
-		{ "openrouter", acct_openrouter }
+		{ "openrouter", acct_openrouter },
+		{ "orcarouter", acct_orcarouter },
+		{ "other", acct_other }
 	};
 	bool any = false;
 
@@ -405,7 +424,7 @@ static void save_keys(tcp_conn_t *conn, const char *form)
 		end = p + str_size(p);
 		while (end > p && end[-1] == ' ')
 			*--end = '\0';
-		if (*p != '\0') {
+		if (*p != '\0' && accounts[fields[i].id].host != NULL) {
 			account_set_key(fields[i].id, p);
 			any = true;
 		}

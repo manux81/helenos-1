@@ -55,6 +55,8 @@ typedef enum {
 	acct_go,
 	/** OpenRouter */
 	acct_openrouter,
+	/** OrcaRouter */
+	acct_orcarouter,
 	/** Server compatible with OpenAI chosen by the user, may be local */
 	acct_other,
 	acct_count

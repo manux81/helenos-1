@@ -83,6 +83,7 @@ static const service_t services[acct_count] = {
 	    proto_chat },
 	[acct_openrouter] = { "/api/v1/models?supported_parameters=tools",
 	    "/api/v1", proto_chat },
+	[acct_orcarouter] = { "/v1/models", "/v1", proto_chat },
 	[acct_other] = { NULL, NULL, proto_chat }
 };
 
@@ -1094,7 +1095,7 @@ static void choose_model(acct_id_t id)
 	if (accounts[id].model.name != NULL || best->name == NULL)
 		return;
 	if (id == acct_zen || id == acct_go || id == acct_openrouter ||
-	    (id == acct_other && list[1].name != NULL))
+	    id == acct_orcarouter || (id == acct_other && list[1].name != NULL))
 		return;
 	for (int i = 0; id == acct_claude && list[i].name != NULL; i++) {
 		if (str_str(list[i].name, "sonnet") != NULL) {
@@ -1228,7 +1229,8 @@ static errno_t models_load(acct_id_t id)
 		count++;
 	}
 
-	if (id == acct_openrouter || id == acct_zen || id == acct_go)
+	if (id == acct_openrouter || id == acct_orcarouter ||
+	    id == acct_zen || id == acct_go)
 		sort_models(result, count);
 	if (count == 0) {
 		turn_error(&turn, "The account has no models", "");

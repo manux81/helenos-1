@@ -615,7 +615,8 @@ static void draw_accounts(area_t *a)
 		[acct_claude] = "API key, paid by use",
 		[acct_zen] = "Models of many companies, paid by use",
 		[acct_go] = "Open models, uses your subscription",
-		[acct_openrouter] = "Models of many companies, paid by use",
+		[acct_openrouter] = "Many models, some of them are free",
+		[acct_orcarouter] = "Many models, some of them are free",
 		[acct_other] = "Ollama, LM Studio and others"
 	};
 	int x = a->x + pad;
@@ -698,7 +699,8 @@ static void draw_key(area_t *a)
 		[acct_claude] = "platform.claude.com",
 		[acct_zen] = "opencode.ai/console",
 		[acct_go] = "opencode.ai/console",
-		[acct_openrouter] = "openrouter.ai"
+		[acct_openrouter] = "openrouter.ai",
+		[acct_orcarouter] = "orcarouter.ai"
 	};
 	static field_t hidden;
 	char text[96];
@@ -755,15 +757,13 @@ static void draw_key(area_t *a)
 	    false, act_show, NULL);
 	button(&panel, x + (w + 8) / 2, y + 142, (w - 8) / 2, "Save", true,
 	    act_save, NULL);
-	if (key_of != acct_other) {
-		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 214,
-		    "Keys are long. To paste it, use the browser of", -1,
-		    COLOR(TEXT_DIM));
-		(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 232,
-		    "the computer which runs QEMU.", -1, COLOR(TEXT_DIM));
-		button(&panel, x, y + 246, w, "Paste it in a browser", false,
-		    act_connect, NULL);
-	}
+	(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 214,
+	    "Keys are long. To paste it, use the browser of", -1,
+	    COLOR(TEXT_DIM));
+	(void) toaru_text_draw(panel.ctx, toaru_font_sans, 13, x, y + 232,
+	    "the computer which runs QEMU.", -1, COLOR(TEXT_DIM));
+	button(&panel, x, y + 246, w, "Paste it in a browser", false,
+	    act_connect, NULL);
 	draw_header(a, accounts[key_of].label, true);
 }
 

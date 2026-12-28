@@ -62,6 +62,7 @@ account_t accounts[acct_count] = {
 	[acct_zen] = { .label = "OpenCode Zen" },
 	[acct_go] = { .label = "OpenCode Go" },
 	[acct_openrouter] = { .label = "OpenRouter" },
+	[acct_orcarouter] = { .label = "OrcaRouter" },
 	[acct_other] = { .label = "Other server" }
 };
 
@@ -70,12 +71,13 @@ unsigned agent_changes;
 
 static const char *const names[acct_count] = {
 	"chatgpt", "openai", "claude", "opencode", "opencode-go", "openrouter",
-	"other"
+	"orcarouter", "other"
 };
 
 static const char *const hosts[acct_count] = {
 	"api.openai.com", "api.openai.com", "api.anthropic.com",
-	"opencode.ai", "opencode.ai", "openrouter.ai", NULL
+	"opencode.ai", "opencode.ai", "openrouter.ai",
+	"api.orcarouter.ai", NULL
 };
 
 static const char *const protocols[] = {
