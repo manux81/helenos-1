@@ -71,10 +71,18 @@ struct fibril {
 	fibril_event_t *sleep_event;
 };
 
+/** @return the currently running fibril. */
+static inline fibril_t *fibril_self(void)
+{
+	assert(__tcb_is_set());
+	tcb_t *tcb = __tcb_get();
+	assert(tcb->fibril_data);
+	return (fibril_t *) tcb->fibril_data;
+}
+
 extern fibril_t *fibril_alloc(void);
 extern void fibril_setup(fibril_t *);
 extern void fibril_teardown(fibril_t *f);
-extern fibril_t *fibril_self(void);
 
 extern void __fibrils_init(void);
 extern void __fibrils_fini(void);

@@ -180,7 +180,7 @@ static void check_for_deadlock(fibril_owner_info_t *oi)
 
 void fibril_mutex_lock(fibril_mutex_t *fm)
 {
-	fibril_t *f = (fibril_t *) fibril_get_id();
+	fibril_t *f = fibril_self();
 
 	futex_lock(&fibril_synch_futex);
 
@@ -207,7 +207,7 @@ bool fibril_mutex_trylock(fibril_mutex_t *fm)
 	futex_lock(&fibril_synch_futex);
 	if (fm->counter > 0) {
 		fm->counter--;
-		fm->oi.owned_by = (fibril_t *) fibril_get_id();
+		fm->oi.owned_by = fibril_self();
 		locked = true;
 	}
 	futex_unlock(&fibril_synch_futex);
@@ -217,7 +217,7 @@ bool fibril_mutex_trylock(fibril_mutex_t *fm)
 
 static void _fibril_mutex_unlock_unsafe(fibril_mutex_t *fm)
 {
-	assert(fm->oi.owned_by == (fibril_t *) fibril_get_id());
+	assert(fm->oi.owned_by == fibril_self());
 
 	if (fm->counter++ < 0) {
 		awaiter_t *wdp = list_pop(&fm->waiters, awaiter_t, link);
@@ -243,7 +243,7 @@ void fibril_mutex_unlock(fibril_mutex_t *fm)
 bool fibril_mutex_is_locked(fibril_mutex_t *fm)
 {
 	futex_lock(&fibril_synch_futex);
-	bool locked = (fm->oi.owned_by == (fibril_t *) fibril_get_id());
+	bool locked = (fm->oi.owned_by == fibril_self());
 	futex_unlock(&fibril_synch_futex);
 	return locked;
 }
@@ -258,7 +258,7 @@ void fibril_rwlock_initialize(fibril_rwlock_t *frw)
 
 void fibril_rwlock_read_lock(fibril_rwlock_t *frw)
 {
-	fibril_t *f = (fibril_t *) fibril_get_id();
+	fibril_t *f = fibril_self();
 
 	futex_lock(&fibril_synch_futex);
 
@@ -284,7 +284,7 @@ void fibril_rwlock_read_lock(fibril_rwlock_t *frw)
 
 void fibril_rwlock_write_lock(fibril_rwlock_t *frw)
 {
-	fibril_t *f = (fibril_t *) fibril_get_id();
+	fibril_t *f = fibril_self();
 
 	futex_lock(&fibril_synch_futex);
 
@@ -311,7 +311,7 @@ static void _fibril_rwlock_common_unlock(fibril_rwlock_t *frw)
 {
 	if (frw->readers) {
 		if (--frw->readers) {
-			if (frw->oi.owned_by == (fibril_t *) fibril_get_id()) {
+			if (frw->oi.owned_by == fibril_self()) {
 				/*
 				 * If this reader fibril was considered the
 				 * owner of this rwlock, clear the ownership

@@ -782,15 +782,6 @@ void fibril_add_ready(fibril_t *fibril)
 	fibril_start(fibril);
 }
 
-/** @return the currently running fibril. */
-fibril_t *fibril_self(void)
-{
-	assert(__tcb_is_set());
-	tcb_t *tcb = __tcb_get();
-	assert(tcb->fibril_data);
-	return tcb->fibril_data;
-}
-
 /**
  * Obsolete, use fibril_self().
  *

@@ -62,7 +62,7 @@ errno_t futex_initialize(futex_t *futex, int val)
 void __futex_assert_is_locked(futex_t *futex, const char *name)
 {
 	void *owner = atomic_load_explicit(&futex->owner, memory_order_relaxed);
-	fibril_t *self = (fibril_t *) fibril_get_id();
+	fibril_t *self = fibril_self();
 	if (owner != self) {
 		DPRINTF("Assertion failed: %s (%p) is not locked by fibril %p (instead locked by fibril %p).\n", name, futex, self, owner);
 	}
@@ -72,7 +72,7 @@ void __futex_assert_is_locked(futex_t *futex, const char *name)
 void __futex_assert_is_not_locked(futex_t *futex, const char *name)
 {
 	void *owner = atomic_load_explicit(&futex->owner, memory_order_relaxed);
-	fibril_t *self = (fibril_t *) fibril_get_id();
+	fibril_t *self = fibril_self();
 	if (owner == self) {
 		DPRINTF("Assertion failed: %s (%p) is already locked by fibril %p.\n", name, futex, self);
 	}
@@ -88,7 +88,7 @@ void __futex_lock(futex_t *futex, const char *name)
 	 * The proper ordering is ensured by the surrounding futex operation.
 	 */
 
-	fibril_t *self = (fibril_t *) fibril_get_id();
+	fibril_t *self = fibril_self();
 	DPRINTF("Locking futex %s (%p) by fibril %p.\n", name, futex, self);
 	__futex_assert_is_not_locked(futex, name);
 	futex_down(futex);
@@ -101,7 +101,7 @@ void __futex_lock(futex_t *futex, const char *name)
 
 void __futex_unlock(futex_t *futex, const char *name)
 {
-	fibril_t *self = (fibril_t *) fibril_get_id();
+	fibril_t *self = fibril_self();
 	DPRINTF("Unlocking futex %s (%p) by fibril %p.\n", name, futex, self);
 	__futex_assert_is_locked(futex, name);
 	atomic_store_explicit(&futex->owner, NULL, memory_order_relaxed);
@@ -110,7 +110,7 @@ void __futex_unlock(futex_t *futex, const char *name)
 
 bool __futex_trylock(futex_t *futex, const char *name)
 {
-	fibril_t *self = (fibril_t *) fibril_get_id();
+	fibril_t *self = fibril_self();
 	bool success = futex_trydown(futex);
 	if (success) {
 		void *owner = atomic_load_explicit(&futex->owner,
