@@ -117,6 +117,18 @@ void udebug_stoppable_begin(void)
 
 	int nsc = --TASK->udebug.not_stoppable_count;
 
+	if (TASK->udebug.dt_state == UDEBUG_TS_INACTIVE) {
+		/*
+		 * Nobody debugs the task, and a session cannot begin before
+		 * we unlock it. Only an operation of a session could look at
+		 * the thread, so there is no need to lock it.
+		 */
+		assert(THREAD->udebug.stoppable == false);
+		THREAD->udebug.stoppable = true;
+		mutex_unlock(&TASK->udebug.lock);
+		return;
+	}
+
 	/* Lock order OK, THREAD->udebug.lock is after TASK->udebug.lock */
 	mutex_lock(&THREAD->udebug.lock);
 	assert(THREAD->udebug.stoppable == false);
@@ -177,6 +189,16 @@ void udebug_stoppable_end(void)
 {
 restart:
 	mutex_lock(&TASK->udebug.lock);
+
+	if (TASK->udebug.dt_state == UDEBUG_TS_INACTIVE) {
+		/* See udebug_stoppable_begin(). */
+		++TASK->udebug.not_stoppable_count;
+		assert(THREAD->udebug.stoppable == true);
+		THREAD->udebug.stoppable = false;
+		mutex_unlock(&TASK->udebug.lock);
+		return;
+	}
+
 	mutex_lock(&THREAD->udebug.lock);
 
 	if ((THREAD->udebug.active) && (THREAD->udebug.go == false)) {
