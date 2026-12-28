@@ -223,6 +223,21 @@ errno_t vfs_op_fsprobe(const char *fs_name, service_id_t sid,
 	return rc;
 }
 
+/** Number of mount points, protected by @c namespace_rwlock. */
+static size_t mount_count;
+
+/** Get number of mount points, the root is not one of them. */
+size_t vfs_op_mount_count(void)
+{
+	size_t count;
+
+	fibril_rwlock_read_lock(&namespace_rwlock);
+	count = mount_count;
+	fibril_rwlock_read_unlock(&namespace_rwlock);
+
+	return count;
+}
+
 errno_t vfs_op_mount(int mpfd, unsigned service_id, unsigned flags,
     unsigned instance, const char *opts, const char *fs_name, int *out_fd)
 {
@@ -271,6 +286,7 @@ errno_t vfs_op_mount(int mpfd, unsigned service_id, unsigned flags,
 		vfs_node_addref(mp->node);
 		vfs_node_addref(root);
 		mp->node->mount = root;
+		mount_count++;
 	}
 
 	fibril_rwlock_write_unlock(&namespace_rwlock);
@@ -825,6 +841,7 @@ errno_t vfs_op_unmount(int mpfd)
 	vfs_node_forget(mp->node->mount);
 	vfs_node_put(mp->node);
 	mp->node->mount = NULL;
+	mount_count--;
 
 	fibril_rwlock_write_unlock(&namespace_rwlock);
 

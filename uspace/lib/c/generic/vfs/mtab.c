@@ -33,8 +33,13 @@
  */
 
 #include <vfs/vfs.h>
+#include <async.h>
+#include <ipc/vfs.h>
+#include <vfs/vfs.h>
 #include <vfs/vfs_mtab.h>
 #include <macros.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <dirent.h>
 #include <errno.h>
@@ -62,66 +67,105 @@ static void process_mp(const char *path, vfs_stat_t *stat, list_t *mtab_list)
 	list_append(&ent->link, mtab_list);
 }
 
-static errno_t vfs_get_mtab_visit(const char *path, list_t *mtab_list,
-    fs_handle_t fs_handle, service_id_t service_id)
+/** Directory which has not been searched yet */
+typedef struct {
+	link_t link;
+	fs_handle_t fs_handle;
+	service_id_t service_id;
+	char path[];
+} dir_t;
+
+static errno_t dir_add(list_t *dirs, const char *path, vfs_stat_t *stat)
 {
-	DIR *dir;
-	struct dirent *dirent;
+	size_t size = str_size(path) + 1;
+	dir_t *dir = malloc(sizeof(dir_t) + size);
 
-	dir = opendir(path);
-	if (!dir)
-		return ENOENT;
-
-	while ((dirent = readdir(dir)) != NULL) {
-		char *child;
-		vfs_stat_t st;
-		errno_t rc;
-		int ret;
-
-		ret = asprintf(&child, "%s/%s", path, dirent->d_name);
-		if (ret < 0) {
-			closedir(dir);
-			return ENOMEM;
-		}
-
-		char *pa = vfs_absolutize(child, NULL);
-		if (!pa) {
-			free(child);
-			closedir(dir);
-			return ENOMEM;
-		}
-
-		free(child);
-		child = pa;
-
-		rc = vfs_stat_path(child, &st);
-		if (rc != EOK) {
-			free(child);
-			closedir(dir);
-			return rc;
-		}
-
-		if (st.fs_handle != fs_handle || st.service_id != service_id) {
-			/*
-			 * We have discovered a mountpoint.
-			 */
-			process_mp(child, &st, mtab_list);
-		}
-
-		if (st.is_directory) {
-			(void) vfs_get_mtab_visit(child, mtab_list,
-			    st.fs_handle, st.service_id);
-		}
-
-		free(child);
-	}
-
-	closedir(dir);
+	if (dir == NULL)
+		return ENOMEM;
+	link_initialize(&dir->link);
+	dir->fs_handle = stat->fs_handle;
+	dir->service_id = stat->service_id;
+	str_cpy(dir->path, size, path);
+	/* The volume server mounts disks there, look at it first. */
+	if (str_cmp(path, "/vol") == 0)
+		list_prepend(&dir->link, dirs);
+	else
+		list_append(&dir->link, dirs);
 	return EOK;
 }
 
+/** Get number of mount points without the root.
+ *
+ * @return Number of mount points or @c SIZE_MAX if it is not known
+ */
+static size_t mount_count(void)
+{
+	async_exch_t *exch = vfs_exchange_begin();
+	sysarg_t count;
+	errno_t rc = async_req_0_1(exch, VFS_IN_MOUNT_COUNT, &count);
+
+	vfs_exchange_end(exch);
+	return rc == EOK ? count : SIZE_MAX;
+}
+
+/** Search one directory for mount points.
+ *
+ * @param dir       Directory
+ * @param mtab_list Where to add mount points
+ * @param dirs      Where to add subdirectories
+ * @param left      Number of mount points which have not been found yet
+ */
+static void dir_search(dir_t *dir, list_t *mtab_list, list_t *dirs,
+    size_t *left)
+{
+	struct dirent *dirent;
+	DIR *d = opendir(dir->path);
+
+	if (d == NULL)
+		return;
+
+	while (*left > 0 && (dirent = readdir(d)) != NULL) {
+		vfs_stat_t st;
+		char *child;
+		char *path;
+
+		if (asprintf(&child, "%s/%s", dir->path, dirent->d_name) < 0)
+			break;
+		path = vfs_absolutize(child, NULL);
+		free(child);
+		if (path == NULL)
+			break;
+
+		/* The file could have been removed in the meantime. */
+		if (vfs_stat_path(path, &st) == EOK) {
+			if (st.fs_handle != dir->fs_handle ||
+			    st.service_id != dir->service_id) {
+				/* We have discovered a mount point. */
+				process_mp(path, &st, mtab_list);
+				--*left;
+			}
+			if (st.is_directory)
+				(void) dir_add(dirs, path, &st);
+		}
+		free(path);
+	}
+
+	closedir(d);
+}
+
+/** Get list of mounted file systems.
+ *
+ * Only nodes know that something is mounted on them, so we have to look for
+ * the paths. Mount points use to be close to the root. Search directories
+ * from the closest ones and stop when all mount points are found.
+ *
+ * @param mtab_list List where to add entries of type mtab_ent_t
+ * @return EOK on success or an error code
+ */
 errno_t vfs_get_mtab_list(list_t *mtab_list)
 {
+	size_t left = mount_count();
+	list_t dirs;
 	vfs_stat_t st;
 
 	errno_t rc = vfs_stat_path("/", &st);
@@ -130,7 +174,18 @@ errno_t vfs_get_mtab_list(list_t *mtab_list)
 
 	process_mp("/", &st, mtab_list);
 
-	return vfs_get_mtab_visit("/", mtab_list, st.fs_handle, st.service_id);
+	list_initialize(&dirs);
+	rc = dir_add(&dirs, "/", &st);
+	while (!list_empty(&dirs)) {
+		dir_t *dir = list_get_instance(list_first(&dirs), dir_t, link);
+
+		list_remove(&dir->link);
+		if (left > 0)
+			dir_search(dir, mtab_list, &dirs, &left);
+		free(dir);
+	}
+
+	return rc;
 }
 
 /** @}

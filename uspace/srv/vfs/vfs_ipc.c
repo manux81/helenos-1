@@ -347,6 +347,9 @@ void vfs_connection(ipc_call_t *icall, void *arg)
 		case VFS_IN_MOUNT:
 			vfs_in_mount(&call);
 			break;
+		case VFS_IN_MOUNT_COUNT:
+			async_answer_1(&call, EOK, vfs_op_mount_count());
+			break;
 		case VFS_IN_OPEN:
 			vfs_in_open(&call);
 			break;

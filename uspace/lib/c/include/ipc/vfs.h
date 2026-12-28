@@ -88,6 +88,7 @@ typedef enum {
 	VFS_IN_WAIT_HANDLE,
 	VFS_IN_WALK,
 	VFS_IN_WRITE,
+	VFS_IN_MOUNT_COUNT,
 } vfs_in_request_t;
 
 typedef enum {

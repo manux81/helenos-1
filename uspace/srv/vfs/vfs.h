@@ -221,6 +221,7 @@ extern errno_t vfs_op_statfs(int fd);
 extern errno_t vfs_op_sync(int fd);
 extern errno_t vfs_op_unlink(int parentfd, int expectfd, char *path);
 extern errno_t vfs_op_unmount(int mpfd);
+extern size_t vfs_op_mount_count(void);
 extern errno_t vfs_op_wait_handle(bool high_fd, int *out_fd);
 extern errno_t vfs_op_walk(int parentfd, int flags, char *path, int *out_fd);
 extern errno_t vfs_op_write(int fd, aoff64_t, size_t *out_bytes);
