@@ -474,15 +474,18 @@ void kobject_add_ref(kobject_t *kobj)
 /** Drop reference to kernel object
  *
  * The encapsulated object and the kobject_t wrapper are both destroyed when the
- * last reference is dropped.
+ * last reference is dropped, no matter if they were allocated together.
  *
  * @param kobj  Kernel object whose reference to drop.
  */
 void kobject_put(kobject_t *kobj)
 {
 	if (atomic_postdec(&kobj->refcnt) == 1) {
-		KOBJECT_OP(kobj)->destroy(kobj->raw);
-		kobject_free(kobj);
+		kobject_ops_t *ops = KOBJECT_OP(kobj);
+
+		ops->destroy(kobj->raw);
+		if (!ops->embedded)
+			kobject_free(kobj);
 	}
 }
 

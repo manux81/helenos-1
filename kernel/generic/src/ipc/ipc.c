@@ -197,7 +197,8 @@ static void call_destroy(void *arg)
 }
 
 kobject_ops_t call_kobject_ops = {
-	.destroy = call_destroy
+	.destroy = call_destroy,
+	.embedded = true
 };
 
 /** Allocate and initialize a call structure.
@@ -210,21 +211,13 @@ kobject_ops_t call_kobject_ops = {
  */
 call_t *ipc_call_alloc(void)
 {
-	// TODO: Allocate call and kobject in single allocation
-
 	call_t *call = slab_alloc(call_cache, FRAME_ATOMIC);
 	if (!call)
 		return NULL;
 
-	kobject_t *kobj = kobject_alloc(0);
-	if (!kobj) {
-		slab_free(call_cache, call);
-		return NULL;
-	}
-
 	_ipc_call_init(call);
-	kobject_initialize(kobj, KOBJECT_TYPE_CALL, call);
-	call->kobject = kobj;
+	call->kobject = &call->embedded_kobject;
+	kobject_initialize(call->kobject, KOBJECT_TYPE_CALL, call);
 
 	return call;
 }

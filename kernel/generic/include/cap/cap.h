@@ -67,6 +67,8 @@ struct waitq;
 
 typedef struct kobject_ops {
 	void (*destroy)(void *);
+	/** The kobject_t is a part of the object and destroy() frees it too. */
+	bool embedded;
 } kobject_ops_t;
 
 extern kobject_ops_t *kobject_ops[];

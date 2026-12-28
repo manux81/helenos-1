@@ -110,7 +110,11 @@ typedef struct answerbox {
 } answerbox_t;
 
 typedef struct call {
+	/** Points to @c embedded_kobject. */
 	kobject_t *kobject;
+
+	/** Calls are frequent, so both structures use one allocation. */
+	kobject_t embedded_kobject;
 
 	/**
 	 * Task link.
