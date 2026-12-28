@@ -334,7 +334,7 @@ static void finish_chatgpt(tcp_conn_t *conn, const char *query)
 	char *got_code = form_get(query, "code");
 	char *client_id = form_get(query, "client_id");
 	char *problem = form_get(query, "error_description");
-	char error[320];
+	char error[1024];
 	char uri[64];
 	errno_t rc;
 

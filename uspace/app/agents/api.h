@@ -63,7 +63,7 @@ typedef struct {
 	bool started;
 	/** It makes sense to try it again later */
 	bool temporary;
-	char error[320];
+	char error[1024];
 } turn_t;
 
 /** Called with pieces of text */
