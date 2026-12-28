@@ -64,6 +64,7 @@
 #include <stdio.h>
 #include <log.h>
 #include <stacktrace.h>
+#include <smp/ipi.h>
 
 atomic_size_t nrdy;  /**< Number of ready threads in the system. */
 
@@ -375,7 +376,18 @@ static void add_to_rq(thread_t *thread, cpu_t *cpu, int i)
 	irq_spinlock_unlock(&rq->lock, false);
 
 	atomic_inc(&nrdy);
-	atomic_inc(&cpu->nrdy);
+	size_t cpu_nrdy = atomic_fetch_add(&cpu->nrdy, 1);
+
+#ifdef CONFIG_SMP
+	/*
+	 * Another CPU sleeps only if it had no ready threads. If it had some,
+	 * it is awake or it has already been woken up.
+	 */
+	if (cpu != CPU && cpu_nrdy == 0)
+		ipi_wakeup(cpu);
+#else
+	(void) cpu_nrdy;
+#endif
 }
 
 /** Requeue a thread that was just preempted on this CPU.

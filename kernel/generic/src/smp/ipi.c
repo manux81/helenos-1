@@ -59,6 +59,24 @@ void ipi_broadcast(int ipi)
 		ipi_broadcast_arch(ipi);
 }
 
+/** Wake up another CPU
+ *
+ * Without the interrupt a sleeping CPU finds out that it has a thread to run
+ * at its next clock tick. Architectures that cannot interrupt one CPU do not
+ * define VECTOR_WAKEUP_IPI and wait for the tick.
+ *
+ * Interrupts must be disabled.
+ *
+ * @param cpu CPU to wake up.
+ *
+ */
+void ipi_wakeup(cpu_t *cpu)
+{
+#ifdef VECTOR_WAKEUP_IPI
+	ipi_send_arch(cpu, VECTOR_WAKEUP_IPI);
+#endif
+}
+
 #endif /* CONFIG_SMP */
 
 /** @}

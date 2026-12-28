@@ -35,10 +35,18 @@
 #ifndef KERN_IPI_H_
 #define KERN_IPI_H_
 
+#include <arch/interrupt.h>
+#include <cpu.h>
+
 #ifdef CONFIG_SMP
 
 extern void ipi_broadcast(int);
 extern void ipi_broadcast_arch(int);
+extern void ipi_wakeup(cpu_t *);
+
+#ifdef VECTOR_WAKEUP_IPI
+extern void ipi_send_arch(cpu_t *, int);
+#endif
 
 #else
 
