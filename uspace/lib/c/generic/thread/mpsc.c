@@ -34,6 +34,7 @@
 #include <fibril.h>
 #include <fibril_synch.h>
 #include <mem.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
 #include "../private/fibril.h"
@@ -58,6 +59,8 @@ struct mpsc {
 	mpsc_node_t *head;
 	mpsc_node_t *tail;
 	mpsc_node_t *close_node;
+	/** Received node which can be used for the next message, or NULL. */
+	_Atomic(mpsc_node_t *) spare;
 	fibril_event_t event;
 };
 
@@ -102,6 +105,7 @@ void mpsc_destroy(mpsc_t *q)
 		n = next;
 	}
 
+	free(atomic_load_explicit(&q->spare, memory_order_relaxed));
 	fibril_rmutex_destroy(&q->t_lock);
 
 	free(q);
@@ -135,7 +139,10 @@ static errno_t _mpsc_push(mpsc_t *q, mpsc_node_t *n)
  */
 errno_t mpsc_send(mpsc_t *q, const void *b)
 {
-	mpsc_node_t *n = malloc(sizeof(mpsc_node_t) + q->elem_size);
+	mpsc_node_t *n = atomic_exchange_explicit(&q->spare, NULL,
+	    memory_order_acquire);
+	if (!n)
+		n = malloc(sizeof(mpsc_node_t) + q->elem_size);
 	if (!n)
 		return ENOMEM;
 
@@ -173,7 +180,7 @@ errno_t mpsc_receive(mpsc_t *q, void *b, const struct timespec *expires)
 	memcpy(b, new_head->data, q->elem_size);
 	q->head = new_head;
 
-	free(n);
+	free(atomic_exchange_explicit(&q->spare, n, memory_order_acq_rel));
 	return EOK;
 }
 

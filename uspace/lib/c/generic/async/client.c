@@ -109,6 +109,7 @@
 #include <adt/hash.h>
 #include <adt/list.h>
 #include <assert.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <timeint.h>
 #include <barrier.h>
@@ -143,13 +144,35 @@ typedef struct {
 	errno_t retval;
 } amsg_t;
 
+/** Records of messages prepared for reuse.
+ *
+ * One request needs one record, or two if it transfers data, so a few of them
+ * are enough to avoid malloc() in nearly all requests.
+ */
+static _Atomic(amsg_t *) spare_amsg[4];
+
 static amsg_t *amsg_create(void)
 {
+	for (size_t i = 0; i < ARRAY_SIZE(spare_amsg); i++) {
+		amsg_t *msg = atomic_exchange_explicit(&spare_amsg[i], NULL,
+		    memory_order_acquire);
+
+		if (msg != NULL) {
+			*msg = (amsg_t) { 0 };
+			return msg;
+		}
+	}
+
 	return calloc(1, sizeof(amsg_t));
 }
 
 static void amsg_destroy(amsg_t *msg)
 {
+	for (size_t i = 0; i < ARRAY_SIZE(spare_amsg) && msg != NULL; i++) {
+		msg = atomic_exchange_explicit(&spare_amsg[i], msg,
+		    memory_order_acq_rel);
+	}
+
 	free(msg);
 }
 
