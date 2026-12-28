@@ -508,6 +508,10 @@ void termui_force_viewport_update(const termui_t *termui, int first_row, int row
 	first_row += updated;
 	rows -= updated;
 
+	/* All of the rows can be in the history */
+	if (rows == 0)
+		return;
+
 	assert(sb_rows <= first_row);
 
 	for (int row = first_row; row < first_row + rows; row++) {
