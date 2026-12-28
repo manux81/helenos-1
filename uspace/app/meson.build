@@ -58,6 +58,7 @@ apps = [
 	'hello',
 	'inet',
 	'ipc-inspector',
+	'ipcbench',
 	'init',
 	'kill',
 	'killall',
