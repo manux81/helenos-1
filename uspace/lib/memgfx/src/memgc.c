@@ -159,11 +159,16 @@ static errno_t mem_gc_fill_rect(void *arg, gfx_rect_t *rect)
 	if (!mem_gc_is_inside(&crect, &mgc->rect))
 		return EOK;
 
-	for (y = crect.p0.y; y < crect.p1.y; y++) {
-		pixel_t *dp = pixelmap.data + (size_t)y * pixelmap.width;
+	/* The compiler does not know that drawing cannot change these. */
+	const gfx_coord_t width = crect.p1.x - crect.p0.x;
+	const pixel_t color = mgc->color;
 
-		for (x = crect.p0.x; x < crect.p1.x; x++)
-			dp[x] = mgc->color;
+	for (y = crect.p0.y; y < crect.p1.y; y++) {
+		pixel_t *dp = pixelmap.data + (size_t)y * pixelmap.width +
+		    crect.p0.x;
+
+		for (x = 0; x < width; x++)
+			dp[x] = color;
 	}
 
 	mem_gc_invalidate_rect(mgc, &crect);

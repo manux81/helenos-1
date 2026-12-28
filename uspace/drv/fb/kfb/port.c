@@ -334,14 +334,16 @@ static errno_t kfb_gc_bitmap_render(void *bm, gfx_rect_t *srect0,
 		 * Copy without conversion. It makes the time when a part of
 		 * the old and of the new picture is visible much shorter.
 		 */
+		const gfx_coord_t width = crect.p1.x - crect.p0.x;
+
 		for (pos.y = crect.p0.y; pos.y < crect.p1.y; pos.y++) {
-			const pixel_t *srow = pbm.data + (size_t) (pos.y -
+			const pixel_t *restrict srow = pbm.data + (size_t) (pos.y -
 			    kfbbm->rect.p0.y) * pbm.width +
 			    (crect.p0.x - kfbbm->rect.p0.x);
-			uint32_t *drow = (uint32_t *) (kfb->addr +
+			uint32_t *restrict drow = (uint32_t *) (kfb->addr +
 			    FB_POS(kfb, crect.p0.x + offs.x, pos.y + offs.y));
 
-			for (gfx_coord_t i = 0; i < crect.p1.x - crect.p0.x; i++)
+			for (gfx_coord_t i = 0; i < width; i++)
 				drow[i] = srow[i] & 0xffffff;
 		}
 	} else if ((kfbbm->flags & bmpf_color_key) != 0) {
