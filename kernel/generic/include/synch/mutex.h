@@ -50,6 +50,12 @@ struct thread;
 typedef struct {
 	mutex_type_t type;
 	int nesting;
+	/**
+	 * One if the mutex is free, zero if it is locked, and lower by the
+	 * number of waiting threads.
+	 */
+	atomic_int tokens;
+	/** Where threads wait for a mutex which is not free. */
 	semaphore_t sem;
 	_Atomic(struct thread *) owner;
 } mutex_t;
@@ -57,7 +63,8 @@ typedef struct {
 #define MUTEX_INITIALIZER(name, mtype) (mutex_t) { \
 	.type = (mtype), \
 	.nesting = 0, \
-	.sem = SEMAPHORE_INITIALIZER((name).sem, 1), \
+	.tokens = 1, \
+	.sem = SEMAPHORE_INITIALIZER((name).sem, 0), \
 	.owner = NULL, \
 }
 

@@ -38,10 +38,12 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <preemption.h>
 #include <proc/thread.h>
 #include <stdatomic.h>
 #include <synch/mutex.h>
 #include <synch/semaphore.h>
+#include <synch/waitq.h>
 
 /** Initialize mutex.
  *
@@ -68,6 +70,26 @@ static inline thread_t *_get_owner(mutex_t *mtx)
 static inline void _set_owner(mutex_t *mtx, thread_t *owner)
 {
 	atomic_store_explicit(&mtx->owner, owner, memory_order_relaxed);
+}
+
+/** Take the token of a mutex, wait for it if there is none.
+ *
+ * Nothing but one atomic operation is needed if the mutex is free, which is
+ * the usual case. Threads get the mutex in the order in which they came.
+ */
+static inline void _take_token(mutex_t *mtx)
+{
+	if (atomic_fetch_sub_explicit(&mtx->tokens, 1,
+	    memory_order_acquire) <= 0)
+		semaphore_down(&mtx->sem);
+}
+
+/** Return the token of a mutex, give it to the first waiting thread. */
+static inline void _return_token(mutex_t *mtx)
+{
+	if (atomic_fetch_add_explicit(&mtx->tokens, 1,
+	    memory_order_release) < 0)
+		semaphore_up(&mtx->sem);
 }
 
 /** Find out whether the mutex is currently locked.
@@ -104,7 +126,8 @@ void mutex_lock(mutex_t *mtx)
 		return;
 	}
 
-	semaphore_down(&mtx->sem);
+	assert(!PREEMPTION_DISABLED);
+	_take_token(mtx);
 
 	_set_owner(mtx, THREAD);
 	assert(mtx->nesting == 0);
@@ -133,9 +156,26 @@ errno_t mutex_lock_timeout(mutex_t *mtx, uint32_t usec)
 		return EOK;
 	}
 
-	errno_t rc = semaphore_down_timeout(&mtx->sem, usec);
-	if (rc != EOK)
-		return rc;
+	if (usec == 0) {
+		int expected = 1;
+
+		if (!atomic_compare_exchange_strong_explicit(&mtx->tokens,
+		    &expected, 0, memory_order_acquire, memory_order_relaxed))
+			return ETIMEOUT;
+	} else if (atomic_fetch_sub_explicit(&mtx->tokens, 1,
+	    memory_order_acquire) <= 0) {
+		/*
+		 * If the time runs out, the wait queue ignores one wakeup.
+		 * It is the one which we may cause by returning the token,
+		 * or the one from a thread which has already counted with us.
+		 */
+		errno_t rc = _waitq_sleep_timeout(&mtx->sem.wq, usec,
+		    SYNCH_FLAGS_NON_BLOCKING | SYNCH_FLAGS_FUTEX);
+		if (rc != EOK) {
+			_return_token(mtx);
+			return rc;
+		}
+	}
 
 	_set_owner(mtx, THREAD);
 	assert(mtx->nesting == 0);
@@ -171,7 +211,7 @@ void mutex_unlock(mutex_t *mtx)
 	assert(_get_owner(mtx) == THREAD);
 	_set_owner(mtx, NULL);
 
-	semaphore_up(&mtx->sem);
+	_return_token(mtx);
 }
 
 /** @}
