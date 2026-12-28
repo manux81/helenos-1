@@ -125,6 +125,13 @@ typedef struct cap_info {
 
 	hash_table_t caps;
 	ra_arena_t *handles;
+
+	/**
+	 * Free capabilities, linked by type_link, which keep their handles and
+	 * stay in the hash table, so that they can be quickly used again.
+	 */
+	list_t free_caps;
+	size_t free_count;
 } cap_info_t;
 
 extern void caps_init(void);

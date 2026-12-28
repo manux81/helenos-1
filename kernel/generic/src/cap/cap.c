@@ -95,6 +95,9 @@
 #define CAPS_SIZE	(INT_MAX - (int) CAPS_START)
 #define CAPS_LAST	(CAPS_SIZE - 1)
 
+/** Number of free capabilities kept by a task for the next cap_alloc(). */
+#define CAPS_FREE_MAX	16
+
 static slab_cache_t *cap_cache;
 static slab_cache_t *kobject_cache;
 
@@ -154,6 +157,8 @@ errno_t caps_task_alloc(task_t *task)
 		goto error_span;
 	if (!hash_table_create(&task->cap_info->caps, 0, 0, &caps_ops))
 		goto error_span;
+	list_initialize(&task->cap_info->free_caps);
+	task->cap_info->free_count = 0;
 	return EOK;
 
 error_span:
@@ -163,6 +168,27 @@ error_handles:
 	return ENOMEM;
 }
 
+/** Destroy a capability and release its handle */
+static void cap_destroy(task_t *task, cap_t *cap)
+{
+	hash_table_remove_item(&task->cap_info->caps, &cap->caps_link);
+	ra_free(task->cap_info->handles, cap_handle_raw(cap->handle), 1);
+	slab_free(cap_cache, cap);
+}
+
+/** Destroy capabilities kept for the next cap_alloc() */
+static void caps_free_destroy(task_t *task)
+{
+	while (!list_empty(&task->cap_info->free_caps)) {
+		cap_t *cap = list_get_instance(
+		    list_first(&task->cap_info->free_caps), cap_t, type_link);
+
+		list_remove(&cap->type_link);
+		cap_destroy(task, cap);
+	}
+	task->cap_info->free_count = 0;
+}
+
 /** Initialize the capability info structure
  *
  * @param task  Task for which to initialize the info structure.
@@ -170,6 +196,13 @@ error_handles:
 void caps_task_init(task_t *task)
 {
 	mutex_initialize(&task->cap_info->lock, MUTEX_RECURSIVE);
+
+	/*
+	 * The structure may have been used by a task which does not exist any
+	 * more. The first handles must be the same in each task, because the
+	 * task knows its phone to the naming service by its number.
+	 */
+	caps_free_destroy(task);
 
 	for (kobject_type_t t = 0; t < KOBJECT_TYPE_MAX; t++)
 		list_initialize(&task->cap_info->type_list[t]);
@@ -181,6 +214,7 @@ void caps_task_init(task_t *task)
  */
 void caps_task_free(task_t *task)
 {
+	caps_free_destroy(task);
 	hash_table_destroy(&task->cap_info->caps);
 	ra_arena_destroy(task->cap_info->handles);
 	free(task->cap_info);
@@ -265,6 +299,19 @@ static cap_t *cap_get(task_t *task, cap_handle_t handle, cap_state_t state)
 errno_t cap_alloc(task_t *task, cap_handle_t *handle)
 {
 	mutex_lock(&task->cap_info->lock);
+	if (!list_empty(&task->cap_info->free_caps)) {
+		cap_t *cap = list_get_instance(
+		    list_first(&task->cap_info->free_caps), cap_t, type_link);
+
+		assert(cap->state == CAP_STATE_FREE);
+		list_remove(&cap->type_link);
+		task->cap_info->free_count--;
+		cap->state = CAP_STATE_ALLOCATED;
+		*handle = cap->handle;
+		mutex_unlock(&task->cap_info->lock);
+		return EOK;
+	}
+
 	cap_t *cap = slab_alloc(cap_cache, FRAME_ATOMIC);
 	if (!cap) {
 		mutex_unlock(&task->cap_info->lock);
@@ -401,9 +448,13 @@ void cap_free(task_t *task, cap_handle_t handle)
 
 	assert(cap);
 
-	hash_table_remove_item(&task->cap_info->caps, &cap->caps_link);
-	ra_free(task->cap_info->handles, cap_handle_raw(handle), 1);
-	slab_free(cap_cache, cap);
+	if (task->cap_info->free_count < CAPS_FREE_MAX) {
+		cap->state = CAP_STATE_FREE;
+		list_prepend(&cap->type_link, &task->cap_info->free_caps);
+		task->cap_info->free_count++;
+	} else {
+		cap_destroy(task, cap);
+	}
 	mutex_unlock(&task->cap_info->lock);
 }
 
