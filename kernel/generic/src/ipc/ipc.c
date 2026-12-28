@@ -514,7 +514,11 @@ static void _ipc_call(phone_t *phone, answerbox_t *box, call_t *call,
 
 	irq_spinlock_lock(&box->lock, true);
 #ifdef CONFIG_IPC_LATENCY
-	if (!preforget && !(call->flags &
+	/*
+	 * A call without a label is a notification, nobody waits for its
+	 * answer. The receiver may answer it as late as it wants.
+	 */
+	if (!preforget && call->data.answer_label != 0 && !(call->flags &
 	    (IPC_CALL_FORWARDED | IPC_CALL_DISCARD_ANSWER)))
 		ipc_latency_start(call);
 #endif
