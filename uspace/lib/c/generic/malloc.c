@@ -393,6 +393,27 @@ static bool area_grow(heap_area_t *area, size_t size)
 	return true;
 }
 
+/** Determine if there is an unused heap area besides the given one.
+ *
+ * Should be called only inside the critical section.
+ */
+static bool other_area_is_empty(heap_area_t *area)
+{
+	for (heap_area_t *cur = first_heap_area; cur != NULL;
+	    cur = cur->next) {
+		heap_block_head_t *first_head =
+		    (heap_block_head_t *) AREA_FIRST_BLOCK_HEAD(cur);
+		heap_block_foot_t *last_foot =
+		    (heap_block_foot_t *) AREA_LAST_BLOCK_FOOT(cur);
+
+		if (cur != area && first_head->free &&
+		    BLOCK_HEAD(last_foot) == first_head)
+			return true;
+	}
+
+	return false;
+}
+
 /** Try to shrink heap
  *
  * Should be called only inside the critical section.
@@ -431,8 +452,13 @@ static void heap_shrink(heap_area_t *area)
 			/*
 			 * The entire heap area consists of a single
 			 * free heap block. This means we can get rid
-			 * of it entirely.
+			 * of it entirely, unless it is worth keeping.
 			 */
+			if (shrink_size < SHRINK_GRANULARITY &&
+			    !other_area_is_empty(area)) {
+				next_fit = NULL;
+				return;
+			}
 
 			heap_area_t *prev = area->prev;
 			heap_area_t *next = area->next;
