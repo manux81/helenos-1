@@ -81,6 +81,7 @@
 #ifndef __ASSEMBLER__
 
 #include <arch/pm.h>
+#include <stdbool.h>
 
 typedef struct {
 	int vendor;
@@ -92,6 +93,7 @@ typedef struct {
 	unsigned int id; /** CPU's local, ie physical, APIC ID. */
 
 	size_t iomapver_copy;  /** Copy of TASK's I/O Permission bitmap generation count. */
+	bool iomap_empty;  /** The TSS is loaded and allows no I/O port. */
 } cpu_arch_t;
 
 struct star_msr {

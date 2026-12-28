@@ -62,6 +62,16 @@ void io_perm_bitmap_install(void)
 	size_t ver = TASK->arch.iomapver;
 	size_t elements = TASK->arch.iomap.elements;
 
+	/*
+	 * Most tasks may not use any port. If it was the same with the last
+	 * task, spare the CPU from loading its descriptor tables again.
+	 */
+	if (elements == 0 && CPU->arch.iomap_empty) {
+		irq_spinlock_unlock(&TASK->lock, false);
+		CPU->arch.iomapver_copy = ver;
+		return;
+	}
+
 	if (elements > 0) {
 		assert(TASK->arch.iomap.bits);
 
@@ -110,6 +120,7 @@ void io_perm_bitmap_install(void)
 	 * early accesses can be serviced.
 	 */
 	CPU->arch.iomapver_copy = ver;
+	CPU->arch.iomap_empty = elements == 0;
 }
 
 /** @}

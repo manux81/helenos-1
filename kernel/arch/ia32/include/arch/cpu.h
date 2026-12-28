@@ -66,6 +66,7 @@
 #ifndef __ASSEMBLER__
 
 #include <arch/pm.h>
+#include <stdbool.h>
 #include <arch/asm.h>
 #include <arch/cpuid.h>
 
@@ -81,6 +82,7 @@ typedef struct {
 	tss_t *tss;
 
 	size_t iomapver_copy;  /** Copy of TASK's I/O Permission bitmap generation count. */
+	bool iomap_empty;  /** The TSS is loaded and allows no I/O port. */
 } cpu_arch_t;
 
 #endif
