@@ -49,6 +49,7 @@
 #include <io/console.h>
 #include <io/pixelmap.h>
 #include <macros.h>
+#include <mem.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +68,9 @@
 #define SMOOTH_FONT_SIZE 13
 /** Position of base line in a cell */
 #define SMOOTH_FONT_BASELINE 12
+
+/** Minimum time between updates of the window by a program, in us. */
+#define SHOW_PERIOD 20000
 
 #define NAME       "terminal"
 #define NAMESPACE  "terminal"
@@ -357,21 +361,30 @@ static bool term_draw_smooth(pixelmap_t *pixelmap, int bx, int by, char32_t ch,
 	if (g == NULL)
 		return false;
 
+	/* Most pixels are empty */
+	const pixel_t background = PIXEL(255, RED(bgcolor), GREEN(bgcolor),
+	    BLUE(bgcolor));
+	int x0 = max(g->x, 0);
+	int x1 = min(g->x + g->width, FONT_WIDTH);
+
 	for (int y = 0; y < FONT_SCANLINES; y++) {
 		pixel_t *dst = pixelmap_pixel_at(pixelmap, bx, by + y);
 		if (!dst || !pixelmap_pixel_at(pixelmap, bx + FONT_WIDTH - 1,
 		    by + y))
 			continue;
 
+		for (int x = 0; x < FONT_WIDTH; x++)
+			dst[x] = background;
+
 		int gy = y - SMOOTH_FONT_BASELINE - g->y;
+		if (gy < 0 || gy >= g->height)
+			continue;
 
-		for (int x = 0; x < FONT_WIDTH; x++) {
-			int gx = x - g->x;
-			unsigned c = 0;
+		for (int x = x0; x < x1; x++) {
+			unsigned c = g->coverage[gy * g->width + x - g->x];
 
-			if (gx >= 0 && gx < g->width && gy >= 0 && gy < g->height)
-				c = g->coverage[gy * g->width + gx];
-
+			if (c == 0)
+				continue;
 			dst[x] = PIXEL(255,
 			    (RED(fgcolor) * c + RED(bgcolor) * (255 - c)) / 255,
 			    (GREEN(fgcolor) * c + GREEN(bgcolor) * (255 - c)) / 255,
@@ -430,31 +443,6 @@ static void term_draw_cell(terminal_t *term, pixelmap_t *pixelmap, int col, int 
 	term_update_region(term, bx, by, FONT_WIDTH, FONT_SCANLINES);
 }
 
-static void term_render(terminal_t *term)
-{
-	(void) gfx_bitmap_render(term->bmp, &term->update, &term->off);
-
-	term->update.p0.x = 0;
-	term->update.p0.y = 0;
-	term->update.p1.x = 0;
-	term->update.p1.y = 0;
-}
-
-static void termui_refresh_cb(void *userdata)
-{
-	terminal_t *term = userdata;
-
-	termui_force_viewport_update(term->termui, 0, termui_get_rows(term->termui));
-}
-
-static void termui_scroll_cb(void *userdata, int delta)
-{
-	(void) delta;
-
-	// Until we have support for hardware accelerated scrolling, just redraw everything.
-	termui_refresh_cb(userdata);
-}
-
 static pixelmap_t term_get_pixelmap(terminal_t *term)
 {
 	pixelmap_t pixelmap = { };
@@ -470,6 +458,126 @@ static pixelmap_t term_get_pixelmap(terminal_t *term)
 	return pixelmap;
 }
 
+/** Draw text which has changed since the last time.
+ *
+ * A row can change many times and scroll away before anybody sees it, so
+ * changes only mark rows and everything is drawn at once.
+ */
+static void term_draw_dirty(terminal_t *term)
+{
+	int rows = termui_get_rows(term->termui);
+	pixelmap_t pixelmap = term_get_pixelmap(term);
+
+	if (pixelmap.data == NULL)
+		return;
+
+	if (term->dirty_rows != rows) {
+		free(term->dirty);
+		term->dirty = calloc(rows, sizeof(bool));
+		term->dirty_rows = term->dirty != NULL ? rows : 0;
+		term->dirty_all = true;
+	}
+	if (term->scroll >= rows)
+		term->dirty_all = true;
+
+	if (term->scroll > 0 && !term->dirty_all) {
+		size_t line = FONT_SCANLINES * pixelmap.width;
+
+		memmove(pixelmap.data, pixelmap.data + term->scroll * line,
+		    (rows - term->scroll) * line * sizeof(pixel_t));
+		term_update_region(term, 0, 0, pixelmap.width,
+		    rows * FONT_SCANLINES);
+	}
+
+	term->drawing = true;
+	for (int row = 0; row < rows; row++) {
+		if (term->dirty_all || term->dirty[row])
+			termui_force_viewport_update(term->termui, row, 1);
+		if (term->dirty != NULL)
+			term->dirty[row] = false;
+	}
+	term->drawing = false;
+	term->dirty_all = false;
+	term->scroll = 0;
+}
+
+static void term_render(terminal_t *term)
+{
+	gfx_rect_t rect;
+
+	if (term->termui != NULL)
+		term_draw_dirty(term);
+	rect = term->update;
+
+	if (gfx_rect_is_empty(&rect))
+		return;
+
+	/* Somebody may draw something else before the rendering finishes. */
+	term->update = (gfx_rect_t) { 0 };
+	(void) gfx_bitmap_render(term->bmp, &rect, &term->off);
+}
+
+static void term_show_now(terminal_t *term)
+{
+	term_render(term);
+	(void) gfx_update(term->gc);
+	getuptime(&term->shown);
+}
+
+static void term_show_timer(void *arg)
+{
+	terminal_t *term = arg;
+
+	term->show_planned = false;
+	term_show_now(term);
+}
+
+/** Show output of the program.
+ *
+ * Programs write lines, colors and positions of the cursor one by one. Show
+ * the first change immediately, but if they are too frequent, show more of
+ * them at once.
+ */
+static void term_show(terminal_t *term)
+{
+	struct timespec now;
+
+	if (term->show_planned)
+		return;
+
+	getuptime(&now);
+	if (ts_sub_diff(&now, &term->shown) >= USEC2NSEC(SHOW_PERIOD)) {
+		term_show_now(term);
+		return;
+	}
+
+	term->show_planned = true;
+	fibril_timer_set(term->show_timer, SHOW_PERIOD, term_show_timer, term);
+}
+
+static void termui_refresh_cb(void *userdata)
+{
+	terminal_t *term = userdata;
+
+	term->dirty_all = true;
+}
+
+static void termui_scroll_cb(void *userdata, int delta)
+{
+	terminal_t *term = userdata;
+
+	if (delta <= 0 || delta >= term->dirty_rows) {
+		term->dirty_all = true;
+		return;
+	}
+
+	term->scroll += delta;
+	memmove(term->dirty, term->dirty + delta,
+	    (term->dirty_rows - delta) * sizeof(bool));
+	for (int row = term->dirty_rows - delta; row < term->dirty_rows; row++)
+		term->dirty[row] = true;
+}
+
 static void term_clear_bitmap(terminal_t *term, pixel_t color)
 {
 	pixelmap_t pixelmap = term_get_pixelmap(term);
@@ -480,12 +588,21 @@ static void term_clear_bitmap(terminal_t *term, pixel_t color)
 	for (sysarg_t i = 0; i < pixels; i++)
 		pixelmap.data[i] = color;
 
+	term->dirty_all = true;
 	term_update_region(term, 0, 0, pixelmap.width, pixelmap.height);
 }
 
 static void termui_update_cb(void *userdata, int col, int row, const termui_cell_t *cell, int len)
 {
 	terminal_t *term = userdata;
+
+	if (!term->drawing) {
+		if (row < term->dirty_rows)
+			term->dirty[row] = true;
+		else
+			term->dirty_all = true;
+		return;
+	}
 
 	pixelmap_t pixelmap = term_get_pixelmap(term);
 	if (pixelmap.data == NULL)
@@ -592,8 +709,7 @@ static errno_t term_write(con_srv_t *srv, void *data, size_t size, size_t *nwrit
 
 	fibril_mutex_unlock(&term->mtx);
 
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 	*nwritten = size;
 
 	return EOK;
@@ -603,8 +719,7 @@ static void term_sync(con_srv_t *srv)
 {
 	terminal_t *term = srv_to_terminal(srv);
 
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 }
 
 static void term_clear(con_srv_t *srv)
@@ -615,8 +730,7 @@ static void term_clear(con_srv_t *srv)
 	termui_clear_screen(term->termui);
 	fibril_mutex_unlock(&term->mtx);
 
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 }
 
 static void term_set_pos(con_srv_t *srv, sysarg_t col, sysarg_t row)
@@ -627,8 +741,7 @@ static void term_set_pos(con_srv_t *srv, sysarg_t col, sysarg_t row)
 	termui_set_pos(term->termui, col, row);
 	fibril_mutex_unlock(&term->mtx);
 
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 }
 
 static errno_t term_get_pos(con_srv_t *srv, sysarg_t *col, sysarg_t *row)
@@ -742,8 +855,7 @@ static void term_set_cursor_visibility(con_srv_t *srv, bool visible)
 	termui_set_cursor_visibility(term->termui, visible);
 	fibril_mutex_unlock(&term->mtx);
 
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 }
 
 static errno_t term_set_caption(con_srv_t *srv, const char *caption)
@@ -761,8 +873,7 @@ static errno_t term_set_caption(con_srv_t *srv, const char *caption)
 	ui_window_set_caption(term->window, cap);
 	fibril_mutex_unlock(&term->mtx);
 
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 	return EOK;
 }
 
@@ -838,8 +949,7 @@ static void term_unmap(con_srv_t *srv)
 	fibril_mutex_unlock(&term->mtx);
 
 	/* Update terminal */
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 
 	if (buf != NULL)
 		as_area_destroy(buf);
@@ -894,8 +1004,7 @@ static void term_buf_update(con_srv_t *srv, sysarg_t c0, sysarg_t r0,
 	fibril_mutex_unlock(&term->mtx);
 
 	/* Update terminal */
-	term_render(term);
-	gfx_update(term->gc);
+	term_show(term);
 }
 
 static errno_t terminal_window_resize(terminal_t *term)
@@ -950,6 +1059,9 @@ void terminal_destroy(terminal_t *term)
 {
 	list_remove(&term->link);
 
+	(void) fibril_timer_clear(term->show_timer);
+	fibril_timer_destroy(term->show_timer);
+	free(term->dirty);
 	termui_destroy(term->termui);
 
 	if (term->ubuf)
@@ -1253,6 +1365,13 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 		return ENOMEM;
 	}
 
+	term->show_timer = fibril_timer_create(NULL);
+	if (term->show_timer == NULL) {
+		printf("Out of memory.\n");
+		free(term);
+		return ENOMEM;
+	}
+
 	link_initialize(&term->link);
 	fibril_mutex_initialize(&term->mtx);
 	atomic_flag_clear(&term->refcnt);
@@ -1335,6 +1454,8 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	*rterm = term;
 	return EOK;
 error:
+	(void) fibril_timer_clear(term->show_timer);
+	fibril_timer_destroy(term->show_timer);
 	if (term->dsid != 0)
 		loc_service_unregister(term->srv, term->dsid);
 	if (term->srv != NULL)
@@ -1345,6 +1466,7 @@ error:
 		ui_destroy(term->ui);
 	if (term->termui != NULL)
 		termui_destroy(term->termui);
+	free(term->dirty);
 	free(term);
 	return rc;
 }

@@ -53,6 +53,7 @@
 #include <termui.h>
 #include <ui/ui.h>
 #include <ui/window.h>
+#include <time.h>
 
 #define UTF8_CHAR_BUFFER_SIZE  (STR_BOUNDS(1) + 1)
 
@@ -70,6 +71,20 @@ typedef struct {
 	sysarg_t w;
 	sysarg_t h;
 	gfx_rect_t update;
+	/** Rows whose text has to be drawn */
+	bool *dirty;
+	int dirty_rows;
+	/** The whole text has to be drawn */
+	bool dirty_all;
+	/** By how many rows the picture has to be moved up before drawing */
+	int scroll;
+	/** Dirty rows are being drawn */
+	bool drawing;
+	/** When the window was updated by the program running in it */
+	struct timespec shown;
+	/** The timer is going to update the window */
+	bool show_planned;
+	fibril_timer_t *show_timer;
 	gfx_coord2_t off;
 	bool is_focused;
 
