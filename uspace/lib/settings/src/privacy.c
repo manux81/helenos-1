@@ -42,13 +42,15 @@
 #include "../private/settings.h"
 
 #define REMCONS "/srv/hid/remcons"
+#define SSHD "/app/sshd"
 
-/** Find the server or end it.
+/** Find a server or end it.
  *
+ * @param name Path of the server
  * @param end End it
  * @param running Place to store if it was running
  */
-static errno_t find_remcons(bool end, bool *running)
+static errno_t find_server(const char *name, bool end, bool *running)
 {
 	size_t count;
 	stats_task_t *tasks = stats_get_tasks(&count);
@@ -58,7 +60,7 @@ static errno_t find_remcons(bool end, bool *running)
 	if (tasks == NULL)
 		return ENOMEM;
 	for (size_t i = 0; i < count; i++) {
-		if (str_cmp(tasks[i].name, REMCONS) != 0)
+		if (str_cmp(tasks[i].name, name) != 0)
 			continue;
 		*running = true;
 		if (end)
@@ -71,7 +73,7 @@ static errno_t find_remcons(bool end, bool *running)
 static errno_t get_remote_terminal(setting_value_t *value)
 {
 	bool running;
-	errno_t rc = find_remcons(false, &running);
+	errno_t rc = find_server(REMCONS, false, &running);
 
 	value->number = running;
 	return rc;
@@ -81,7 +83,7 @@ static errno_t set_remote_terminal(const setting_value_t *value)
 {
 	bool enable = value->number != 0;
 	bool running;
-	errno_t rc = find_remcons(!enable, &running);
+	errno_t rc = find_server(REMCONS, !enable, &running);
 
 	if (rc == EOK && enable && !running)
 		rc = task_spawnl(NULL, NULL, REMCONS, REMCONS, NULL);
@@ -89,12 +91,44 @@ static errno_t set_remote_terminal(const setting_value_t *value)
 	    enable ? "true" : "false") : rc;
 }
 
+static errno_t get_ssh_server(setting_value_t *value)
+{
+	bool running;
+	errno_t rc = find_server(SSHD, false, &running);
+
+	value->number = running;
+	return rc;
+}
+
+static errno_t set_ssh_server(const setting_value_t *value)
+{
+	bool enable = value->number != 0;
+	bool running;
+	errno_t rc = find_server(SSHD, !enable, &running);
+
+	if (rc == EOK && enable && !running)
+		rc = task_spawnl(NULL, NULL, SSHD, SSHD, "-d", NULL);
+	return rc == EOK ? deskcfg_save_value("privacy.ssh_server",
+	    enable ? "true" : "false") : rc;
+}
+
 const setting_t settings_privacy[] = {
+	{
+		.key = "privacy.ssh_server",
+		.name = "SSH server",
+		.text = "Those who know the password or have an accepted key can "
+		    "use this computer from the network",
+		.type = setting_bool,
+		.sensitive = true,
+		.get = get_ssh_server,
+		.set = set_ssh_server,
+		.restore = true
+	},
 	{
 		.key = "privacy.remote_terminal",
 		.name = "Remote terminal",
 		.text = "Anybody in the network can use this computer by telnet, "
-		    "without a password",
+		    "without a password and encryption",
 		.type = setting_bool,
 		.sensitive = true,
 		.get = get_remote_terminal,

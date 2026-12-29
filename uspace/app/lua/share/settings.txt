@@ -19,6 +19,7 @@ Every program can read:
   settings.sound()         devices, levels = { { device, item, name, level,
                            max } }
   settings.accounts()      services with AI, without their keys
+  settings.ssh()           password, keys = { { type, comment, fingerprint } }
   settings.windows()       { id, title, minimized }
 
 Your program cannot change a setting itself, it can ask the user:
@@ -28,7 +29,8 @@ allowed.
 
 Only programs of the system in /usr/share/lua can call set(key, value),
 add_address(link, address, name), remove_address(id), add_route(dest, router,
-name), remove_route(id), set_level(device, item, level), sign_out(id) and
+name), remove_route(id), set_level(device, item, level), sign_out(id),
+ssh_password(text), ssh_add_key(line), ssh_remove_key(fingerprint) and
 window(id, action).
 
 In a terminal: settings list, settings get mouse.speed, settings set mouse.speed
@@ -39,7 +41,7 @@ desktop.dock_position, desktop.dock_size, desktop.dock_labels,
 desktop.clock_format, desktop.clock_date, desktop.clock_seconds,
 multitasking.panel_menus, keyboard.layout, mouse.speed, mouse.left_handed,
 mouse.natural_scroll, sound.volume, network.dns, agents.service,
-privacy.remote_terminal
+privacy.ssh_server, privacy.remote_terminal
 
 Example:
   local settings = require "helenos.settings"

@@ -2090,8 +2090,9 @@ function ui.ask(title, text, yes, no)
 	return answer
 end
 
--- Ask for a text, returns nil if the user cancels it
-function ui.prompt(title, text, value)
+-- Ask for a text, returns nil if the user cancels it. What is written is not
+-- visible if it is a password.
+function ui.prompt(title, text, value, password)
 	local w = ui.window { title = title, width = 420, height = 142,
 		icon = "help" }
 	local answer
@@ -2102,6 +2103,7 @@ function ui.prompt(title, text, value)
 	end
 	w:label { x = 20, y = 18, w = -20, text = text }
 	field = w:field { x = 20, y = 46, w = -20, text = value or "",
+		password = password,
 		on_enter = accept }
 	w:button { x = -204, y = -44, w = 90, text = "Cancel",
 		on_click = function() w:close() end }

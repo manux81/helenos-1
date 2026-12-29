@@ -44,6 +44,7 @@
 #include <inet/inetcfg.h>
 #include <lauxlib.h>
 #include <settings.h>
+#include <ssh/access.h>
 #include <stats.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -534,6 +535,55 @@ static int module_show_accounts(lua_State *L)
 }
 
 /*
+ * Access from outside
+ */
+
+/** ssh(): { password, keys = { { type, comment, fingerprint } } } */
+static int module_ssh(lua_State *L)
+{
+	access_key_t *keys;
+	size_t count;
+	errno_t rc = access_keys(&keys, &count);
+
+	if (rc != EOK)
+		return push_result(L, rc);
+	lua_createtable(L, 0, 2);
+	set_flag(L, "password", access_has_password());
+	lua_createtable(L, count, 0);
+	for (size_t i = 0; i < count; i++) {
+		lua_createtable(L, 0, 3);
+		set_text(L, "type", keys[i].type);
+		set_text(L, "comment", keys[i].comment);
+		set_text(L, "fingerprint", keys[i].fingerprint);
+		lua_rawseti(L, -2, i + 1);
+	}
+	free(keys);
+	lua_setfield(L, -2, "keys");
+	return 1;
+}
+
+/** ssh_password(text): choose the password, without it only keys work */
+static int module_ssh_password(lua_State *L)
+{
+	check_system(L);
+	return push_result(L, access_set_password(luaL_optstring(L, 1, NULL)));
+}
+
+/** ssh_add_key(text): accept a public key */
+static int module_ssh_add_key(lua_State *L)
+{
+	check_system(L);
+	return push_result(L, access_add_key(luaL_checkstring(L, 1)));
+}
+
+/** ssh_remove_key(fingerprint) */
+static int module_ssh_remove_key(lua_State *L)
+{
+	check_system(L);
+	return push_result(L, access_remove_key(luaL_checkstring(L, 1)));
+}
+
+/*
  * Windows
  */
 
@@ -686,6 +736,10 @@ static const luaL_Reg settings_functions[] = {
 	{ "accounts", module_accounts },
 	{ "sign_out", module_sign_out },
 	{ "show_accounts", module_show_accounts },
+	{ "ssh", module_ssh },
+	{ "ssh_password", module_ssh_password },
+	{ "ssh_add_key", module_ssh_add_key },
+	{ "ssh_remove_key", module_ssh_remove_key },
 	{ "windows", module_windows },
 	{ "window", module_window },
 	{ "about", module_about },

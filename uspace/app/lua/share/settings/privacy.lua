@@ -2,6 +2,7 @@
 
 local ui = require "ui"
 local desktop = require "helenos.desktop"
+local settings = require "helenos.settings"
 local try = require("settings.view").try
 
 -- Lists of documents opened by Preview
@@ -22,11 +23,78 @@ local function recent_files()
 	return found
 end
 
+local function choose_password()
+	local first = ui.prompt("SSH Password", "New password, at least 8 " ..
+		"characters:", "", true)
+	if not first or first == "" then return end
+	local second = ui.prompt("SSH Password", "The same again:", "", true)
+	if not second then return end
+	if first ~= second then
+		ui.message("SSH Password", "They are different, nothing was changed.")
+	elseif #first < 8 then
+		ui.message("SSH Password", "It must have at least 8 characters.")
+	else
+		try(settings.ssh_password(first))
+	end
+end
+
+local ssh_page = { name = "SSH", live = true, build = function(p)
+	local ssh, message = settings.ssh()
+	if not ssh then
+		p:group()
+		p:info { title = "It does not work", text = message }
+		return
+	end
+	local ready = ssh.password or #ssh.keys > 0
+	p:group(nil, "Connect from another computer by ssh and any name, for " ..
+		"example ssh helenos@address. HelenOS does not have users, so " ..
+		"everybody who is accepted can do everything.")
+	p:setting("privacy.ssh_server", { disabled = not ready and
+		not settings.get("privacy.ssh_server"),
+		text = not ready and "Choose a password or add a key first" or nil })
+
+	p:group("Password")
+	p:button { title = ssh.password and "Change the password" or
+		"Choose a password", button = ssh.password and "Change..." or
+		"Choose...", on_click = choose_password }
+	if ssh.password then
+		p:button { title = "Accept only keys", button = "Remove...",
+			text = "Nobody can guess a key", on_click = function()
+				if ui.ask("SSH Password", "Remove the password? " ..
+				    (#ssh.keys > 0 and "Only accepted keys will work." or
+				    "There are no keys, so nobody could connect."),
+				    "Remove", "Cancel") then
+					try(settings.ssh_password(nil))
+				end
+			end }
+	end
+
+	p:group("Accepted Keys")
+	for _, key in ipairs(ssh.keys) do
+		p:menu { title = key.comment ~= "" and key.comment or key.type,
+			text = key.fingerprint, icon = "lock", items = {
+				{ text = "Remove", icon = "close", on_click = function()
+					if ui.ask("Accepted Keys", "Do not accept this key " ..
+					    "any more?", "Remove", "Cancel") then
+						try(settings.ssh_remove_key(key.fingerprint))
+					end
+				end } } }
+	end
+	p:button { title = "Add a key", button = "Add...",
+		text = "Line from a file like id_ed25519.pub of the other computer",
+		on_click = function()
+			local line = ui.prompt("Add Key", "Public key:")
+			if line and line ~= "" then try(settings.ssh_add_key(line)) end
+		end }
+end }
+
 return { name = "Privacy & Security", icon = "shield", live = true,
-	keywords = "permissions remote access telnet history recent",
+	keywords = "permissions remote access ssh telnet history recent",
 	build = function(p)
-		p:group("Access", "Connections of the remote terminal are not encrypted " ..
-			"and ask for no password.")
+		p:group("Remote Access")
+		p:link { title = "SSH", icon = "lock", page = ssh_page,
+			text = "Use this computer from another one, encrypted",
+			value = settings.get("privacy.ssh_server") and "On" or "Off" }
 		p:setting("privacy.remote_terminal")
 
 		p:group("Permissions")
