@@ -762,6 +762,7 @@ static void describe_error(int status, const char *text, size_t size,
 
 			len = str_size(turn->error);
 			if (value[0] != '\0') {
+				turn->explained = true;
 				(void) snprintf(turn->error + len,
 				    sizeof(turn->error) - len, "\n%s: %s",
 				    details[i], value);
@@ -911,7 +912,9 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 		rc = connect_to(acct->host, acct->port, acct->plain,
 		    acct->ca_file, cancel, &https, turn->error, sizeof(turn->error));
 		if (rc != EOK) {
-			turn->temporary = rc == ETIMEOUT || rc == ECONNRESET;
+			/* The network can be down after the computer slept */
+			turn->temporary = rc != EINTR && rc != EPERM &&
+			    rc != ENOMEM;
 			goto finish;
 		}
 		rc = https_request(https, "POST", target.str,
@@ -926,8 +929,12 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 	if (status != 200) {
 		(void) read_all(https, &line);
 		describe_error(status, strbuf_get(&line), body.len, turn);
-		/* It can be valid only according to our clock */
-		if (status == 401 && account_expire(id))
+		/*
+		 * It can be valid only according to our clock. Some servers
+		 * say just Bad Request without a reason then.
+		 */
+		if ((status == 401 || (status == 400 && !turn->explained)) &&
+		    account_expire(id))
 			turn->temporary = true;
 		rc = EIO;
 		goto finish;

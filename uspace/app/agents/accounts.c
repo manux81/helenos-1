@@ -529,6 +529,15 @@ void account_forget(acct_id_t id)
 	(void) accounts_save();
 }
 
+/** Get seconds since the start of the system, never zero. */
+static long uptime(void)
+{
+	struct timespec ts;
+
+	getuptime(&ts);
+	return ts.tv_sec + 1;
+}
+
 /** Get a new access token if the current one is about to expire.
  *
  * @param id Account
@@ -555,6 +564,7 @@ errno_t account_refresh(acct_id_t id, char *error, size_t size)
 	rc = oauth_refresh(acct, error, size);
 	busy = false;
 	if (rc == EOK) {
+		acct->renewed = uptime();
 		(void) accounts_save();
 	} else if (time(NULL) < acct->expires) {
 		/* The old one can still be used for a moment */
@@ -571,11 +581,13 @@ errno_t account_refresh(acct_id_t id, char *error, size_t size)
 
 /** The access token was refused, get a new one before the next request.
  *
- * @return @c true if it is possible
+ * @return @c true if it is possible and the token is not a new one
  */
 bool account_expire(acct_id_t id)
 {
 	if (id != acct_chatgpt || accounts[id].refresh == NULL)
+		return false;
+	if (accounts[id].renewed != 0 && uptime() - accounts[id].renewed < 60)
 		return false;
 	accounts[id].expires = 0;
 	return true;

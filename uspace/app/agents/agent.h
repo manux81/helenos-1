@@ -102,6 +102,8 @@ typedef struct {
 	char *refresh;
 	char *client_id;
 	long expires;
+	/** Uptime when the token was renewed or zero */
+	long renewed;
 } account_t;
 
 typedef enum {

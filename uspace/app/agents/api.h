@@ -63,6 +63,8 @@ typedef struct {
 	bool started;
 	/** It makes sense to try it again later */
 	bool temporary;
+	/** The server has said a reason of the error */
+	bool explained;
 	char error[1024];
 } turn_t;
 
