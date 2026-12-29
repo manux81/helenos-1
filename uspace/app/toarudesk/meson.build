@@ -1,7 +1,7 @@
 # Desktop of HelenOS based on ToaruOS, see lib/toaru/LICENSE.toaru for the license
 # of the code and artwork taken from ToaruOS.
 
-deps = [ 'deskcfg', 'toaru', 'math' ]
+deps = [ 'deskcfg', 'settings', 'toaru', 'math' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files('desktop.c')
 

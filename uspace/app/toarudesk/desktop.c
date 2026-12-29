@@ -17,6 +17,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include <deskcfg.h>
+#include <settings.h>
 #include <toaru/frame.h>
 #include <toaru/graphics.h>
 #include <toaru/helenos.h>
@@ -35,14 +36,18 @@
 #define SETTINGS      "/app/lua -g /usr/share/lua/settings.lua"
 
 #define PANEL_HEIGHT  32
-#define CLOCK_WIDTH   70
 #define MAX_TASKS     16
 
-#define DOCK_WIDTH    66
 #define DOCK_GAP      10
-#define DOCK_ITEM     62
-#define DOCK_ITEM_MIN 40
+#define DOCK_WIDTH    (dock_icon + 40)
+/** Usual height of an item */
+#define DOCK_ITEM     (dock_icon + (config.dock_labels ? 36 : 22))
+#define DOCK_ITEM_MIN (dock_icon + 14)
 #define DOCK_PAD      6
+
+/** What the user has chosen in Settings */
+static settings_desktop_t config;
+static int dock_icon = 26;
 
 static yutani_t *yctx;
 static yutani_window_t *background;
@@ -117,7 +122,7 @@ static int dock_count = NPINNED;
 static int dock_hover = -1;
 /** Item under the pointer, the dock may still show the previous one */
 static int dock_pointed = -1;
-static int dock_item_h = DOCK_ITEM;
+static int dock_item_h;
 
 static void menu_launch(struct MenuEntry *self)
 {
@@ -165,11 +170,15 @@ static struct TT_Font *bar_font(int i)
 /** Compute positions of items in the panel. */
 static void panel_layout(void)
 {
+	char longest[32];
 	int x = 6;
 
 	/* The longest date, so that the item does not move as time passes */
 	tt_set_size(font, 13);
-	bar[bar_clock].width = tt_string_width(font, "Wed 28 Dec 00:00") + 24;
+	(void) snprintf(longest, sizeof(longest), "%s00:00%s%s",
+	    config.clock_date ? "Wed 28 Dec " : "", config.clock_seconds ?
+	    ":00" : "", config.clock_12h ? " AM" : "");
+	bar[bar_clock].width = tt_string_width(font, longest) + 24;
 	bar[bar_clock].x = panel->width - bar[bar_clock].width - 6;
 
 	for (int i = 0; i < bar_count; i++) {
@@ -212,8 +221,15 @@ static void panel_draw(void)
 
 		tt_set_size(f, 13);
 		if (i == bar_clock) {
-			strftime(str, sizeof(str), "%a %d %b %H:%M",
-			    localtime(&now));
+			struct tm *tm = localtime(&now);
+
+			str[0] = '\0';
+			if (config.clock_date)
+				strftime(str, sizeof(str), "%a %d %b ", tm);
+			strftime(str + strlen(str), sizeof(str) - strlen(str),
+			    config.clock_12h ? config.clock_seconds ?
+			    "%I:%M:%S %p" : "%I:%M %p" : config.clock_seconds ?
+			    "%H:%M:%S" : "%H:%M", tm);
 			tt_draw_string(panel_ctx, f, x + (bar[i].width -
 			    tt_string_width(f, str)) / 2, 20, str, text);
 			continue;
@@ -248,8 +264,8 @@ static const char *task_name(const char *title)
 static void dock_draw_item(int i)
 {
 	int y = DOCK_PAD + i * dock_item_h;
-	bool labels = dock_item_h >= 54;
-	float icon_y = y + (labels ? 8 : (dock_item_h - 26) / 2);
+	bool labels = config.dock_labels && dock_item_h >= dock_icon + 28;
+	float icon_y = y + (labels ? 8 : (dock_item_h - dock_icon) / 2);
 	const char *label;
 	const char *icon;
 	bool running = false;
@@ -283,14 +299,17 @@ static void dock_draw_item(int i)
 	if (running) {
 		int h = focused ? dock_item_h - 18 : 6;
 
-		toaru_vec_box(dock_ctx, 1.5f, y + (dock_item_h - h) / 2, 3, h,
+		toaru_vec_box(dock_ctx, config.dock_right ? DOCK_WIDTH - 4.5f :
+		    1.5f, y + (dock_item_h - h) / 2, 3, h,
 		    1.5f, THEME_OPAQUE(THEME_ACCENT), THEME_OPAQUE(THEME_ACCENT));
 	}
 
-	if (!toaru_vec_icon(dock_ctx, icon, (DOCK_WIDTH - 26) / 2, icon_y, 26,
+	if (!toaru_vec_icon(dock_ctx, icon, (DOCK_WIDTH - dock_icon) / 2, icon_y,
+	    dock_icon,
 	    THEME_OPAQUE(THEME_TEXT))) {
 		draw_sprite_scaled(dock_ctx, icon_get_48(icon),
-		    (DOCK_WIDTH - 26) / 2, icon_y, 26, 26);
+		    (DOCK_WIDTH - dock_icon) / 2, icon_y, dock_icon,
+		    dock_icon);
 	}
 
 	if (labels) {
@@ -421,7 +440,8 @@ static void dock_update(void)
 			dock_count = avail / dock_item_h;
 	}
 
-	if ((int)dock->height != dock_height()) {
+	if ((int)dock->height != dock_height() ||
+	    (int)dock->width != DOCK_WIDTH) {
 		yutani_window_resize_accept(yctx, dock, DOCK_WIDTH,
 		    dock_height());
 		reinit_graphics_yutani(dock_ctx, dock);
@@ -445,8 +465,12 @@ static void dock_activate(int item)
 
 	if (pinned[item].cmd == NULL) {
 		if (devel_menu != NULL) {
-			menu_show_at(devel_menu, dock, DOCK_WIDTH + 4,
-			    DOCK_PAD + item * dock_item_h);
+			int w, h;
+
+			menu_calculate_dimensions(devel_menu, &h, &w);
+			menu_show_at(devel_menu, dock, config.dock_right ?
+			    -w - 4 : DOCK_WIDTH + 4, DOCK_PAD + item *
+			    dock_item_h);
 		}
 		return;
 	}
@@ -889,15 +913,23 @@ static struct MenuList *menu_load(const char *path)
 	return menu_set_get_root(set);
 }
 
-static int background_load(void)
+/** Draw the background, a picture or a color. */
+static void background_load(void)
 {
 	gfx_context_t *ctx = init_graphics_yutani(background);
+	bool chosen = config.background[0] == '/';
+	const char *path = chosen ? config.background : WALLPAPER;
 	sprite_t image;
 
 	draw_fill(ctx, rgb(50, 60, 80));
 	memset(&image, 0, sizeof(image));
-	if (load_sprite(&image, WALLPAPER) != 0 || image.width == 0) {
-		printf("toarudesk: cannot load %s\n", WALLPAPER);
+	if (config.background[0] == '#') {
+		draw_fill(ctx, 0xff000000 | (strtoul(config.background + 1,
+		    NULL, 16) & 0xffffff));
+	} else if ((load_sprite(&image, path) != 0 || image.width == 0) &&
+	    (!chosen || load_sprite(&image, WALLPAPER) != 0 ||
+	    image.width == 0)) {
+		printf("toarudesk: cannot load %s\n", path);
 	} else {
 		/* Cover the screen, keeping the aspect ratio */
 		double sx = (double)ctx->width / image.width;
@@ -913,7 +945,46 @@ static int background_load(void)
 
 	free(ctx);
 	panel_back();
-	return 0;
+}
+
+static void dock_move(void)
+{
+	yutani_window_move(yctx, dock, config.dock_right ?
+	    (int)yctx->display_width - DOCK_WIDTH - DOCK_GAP : DOCK_GAP,
+	    PANEL_HEIGHT + DOCK_GAP);
+}
+
+/** Read the configuration, sizes of the dock depend on it. */
+static void config_load(void)
+{
+	static const int icons[] = { 20, 26, 34 };
+
+	settings_desktop(&config);
+	dock_icon = icons[config.dock_size];
+}
+
+/** Use a new configuration. */
+static void config_update(void)
+{
+	settings_desktop_t old = config;
+
+	config_load();
+	if (memcmp(&old, &config, sizeof(config)) == 0)
+		return;
+	if (strcmp(old.background, config.background) != 0) {
+		background_load();
+		yutani_flip(yctx, background);
+	}
+	if (old.panel_menus != config.panel_menus)
+		toaru_wm_show_menus(config.panel_menus);
+
+	menus_close(-1);
+	free(dock_back);
+	dock_back = NULL;
+	dock_update();
+	dock_move();
+	yutani_flip(yctx, dock);
+	bar_changed = true;
 }
 
 int main(int argc, char *argv[])
@@ -935,6 +1006,10 @@ int main(int argc, char *argv[])
 		printf("toarudesk: cannot load font\n");
 		return 1;
 	}
+
+	memset(&config, 0, sizeof(config));
+	config_load();
+	dock_item_h = DOCK_ITEM;
 
 	/* If the disk is not there yet, the startup manager does it later */
 	if (deskcfg_load_appearance(&appearance) == EOK) {
@@ -969,11 +1044,11 @@ int main(int argc, char *argv[])
 	dock = yutani_window_create(yctx, DOCK_WIDTH, dock_height());
 	yutani_set_stack(yctx, dock, YUTANI_ZORDER_TOP);
 	yutani_window_advertise(yctx, dock, (char *)"Dock");
-	yutani_window_move(yctx, dock, DOCK_GAP, PANEL_HEIGHT + DOCK_GAP);
+	dock_move();
 	dock_ctx = init_graphics_yutani_double_buffer(dock);
 
 	if (toaru_wm_open() == 0) {
-		toaru_wm_show_menus();
+		toaru_wm_show_menus(config.panel_menus);
 		ntasks = toaru_wm_list(tasks, MAX_TASKS);
 	}
 	dock_update();
@@ -1017,6 +1092,7 @@ int main(int argc, char *argv[])
 
 		if (theme_version != drawn_theme) {
 			drawn_theme = theme_version;
+			config_update();
 			panel_back();
 			free(dock_back);
 			dock_back = NULL;
@@ -1042,8 +1118,7 @@ int main(int argc, char *argv[])
 
 		time_t now = time(NULL);
 		if (now != last) {
-			/* The panel does not show seconds */
-			if (now / 60 != last / 60)
+			if (config.clock_seconds || now / 60 != last / 60)
 				redraw = true;
 			last = now;
 			if (clockmenu->window != NULL)
