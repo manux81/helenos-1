@@ -44,8 +44,8 @@ extern int toaru_wm_list(struct toaru_wm_window * list, int max);
 extern void toaru_wm_activate(unsigned long id);
 extern void toaru_wm_close(unsigned long id);
 extern void toaru_wm_minimize(unsigned long id);
-/** Tell programs started from now that this one shows their menus. */
-extern void toaru_wm_show_menus(void);
+/** Tell programs started from now if this one shows their menus. */
+extern void toaru_wm_show_menus(bool show);
 /** Menu of a window (see display_window_set_menu()), new string or NULL */
 extern char * toaru_wm_menu(unsigned long id);
 extern void toaru_wm_select(unsigned long id, unsigned item);

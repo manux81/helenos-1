@@ -37,6 +37,7 @@
 
 #include <async.h>
 #include <errno.h>
+#include <stdbool.h>
 #include "types/wndmgt.h"
 
 typedef struct wndmgt_ops wndmgt_ops_t;
@@ -56,7 +57,7 @@ struct wndmgt_ops {
 	errno_t (*get_event)(void *, wndmgt_ev_t *);
 	errno_t (*move_window)(void *, sysarg_t, gfx_coord2_t *);
 	errno_t (*minimize_window)(void *, sysarg_t);
-	errno_t (*show_menus)(void *);
+	errno_t (*show_menus)(void *, bool);
 	errno_t (*get_window_menu)(void *, sysarg_t, char **);
 	errno_t (*select_menu)(void *, sysarg_t, unsigned);
 };

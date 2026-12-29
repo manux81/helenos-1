@@ -36,6 +36,7 @@
 #define _LIBWNDMGT_WNDMGT_H_
 
 #include <errno.h>
+#include <stdbool.h>
 #include <types/common.h>
 #include "types/wndmgt.h"
 
@@ -50,7 +51,7 @@ extern errno_t wndmgt_activate_window(wndmgt_t *, sysarg_t, sysarg_t);
 extern errno_t wndmgt_move_window(wndmgt_t *, sysarg_t, gfx_coord2_t *);
 extern errno_t wndmgt_minimize_window(wndmgt_t *, sysarg_t);
 extern errno_t wndmgt_close_window(wndmgt_t *, sysarg_t);
-extern errno_t wndmgt_show_menus(wndmgt_t *);
+extern errno_t wndmgt_show_menus(wndmgt_t *, bool);
 extern errno_t wndmgt_get_window_menu(wndmgt_t *, sysarg_t, char **);
 extern errno_t wndmgt_select_menu(wndmgt_t *, sysarg_t, unsigned);
 

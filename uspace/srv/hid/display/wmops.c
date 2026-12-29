@@ -51,7 +51,7 @@ static errno_t dispwm_close_window(void *, sysarg_t);
 static errno_t dispwm_get_event(void *, wndmgt_ev_t *);
 static errno_t dispwm_move_window(void *, sysarg_t, gfx_coord2_t *);
 static errno_t dispwm_minimize_window(void *, sysarg_t);
-static errno_t dispwm_show_menus(void *);
+static errno_t dispwm_show_menus(void *, bool);
 static errno_t dispwm_get_window_menu(void *, sysarg_t, char **);
 static errno_t dispwm_select_menu(void *, sysarg_t, unsigned);
 
@@ -272,19 +272,20 @@ static errno_t dispwm_minimize_window(void *arg, sysarg_t wnd_id)
 	return rc;
 }
 
-/** Show menus of windows from now.
+/** Show or do not show menus of windows from now.
  *
  * @param arg Argument (WM client)
+ * @param show Menus are shown
  * @return EOK on success or an error code
  */
-static errno_t dispwm_show_menus(void *arg)
+static errno_t dispwm_show_menus(void *arg, bool show)
 {
 	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_show_menus()");
 
 	ds_display_lock(wmclient->display);
-	wmclient->menus = true;
+	wmclient->menus = show;
 	ds_display_unlock(wmclient->display);
 	return EOK;
 }

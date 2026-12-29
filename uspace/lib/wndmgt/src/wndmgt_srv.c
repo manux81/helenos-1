@@ -266,7 +266,8 @@ static void wndmgt_show_menus_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	errno_t rc = ENOTSUP;
 
 	if (srv->ops->show_menus != NULL)
-		rc = srv->ops->show_menus(srv->arg);
+		rc = srv->ops->show_menus(srv->arg,
+		    ipc_get_arg1(icall) != 0);
 	async_answer_0(icall, rc);
 }
 

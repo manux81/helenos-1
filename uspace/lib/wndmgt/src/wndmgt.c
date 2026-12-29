@@ -288,21 +288,22 @@ void wndmgt_free_window_info(wndmgt_window_info_t *info)
 	free(info);
 }
 
-/** Tell windows that this program shows their menus.
+/** Tell windows if this program shows their menus.
  *
  * It is valid until the session is closed. Programs find it out when they
  * start, therefore the panel should do it as soon as possible.
  *
  * @param wndmgt Window management session
+ * @param show Menus of programs started from now are shown
  * @return EOK on success or an error code
  */
-errno_t wndmgt_show_menus(wndmgt_t *wndmgt)
+errno_t wndmgt_show_menus(wndmgt_t *wndmgt, bool show)
 {
 	async_exch_t *exch;
 	errno_t rc;
 
 	exch = async_exchange_begin(wndmgt->sess);
-	rc = async_req_0_0(exch, WNDMGT_SHOW_MENUS);
+	rc = async_req_1_0(exch, WNDMGT_SHOW_MENUS, show);
 	async_exchange_end(exch);
 	return rc;
 }

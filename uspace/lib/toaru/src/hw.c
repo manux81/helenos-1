@@ -695,7 +695,7 @@ extern int toaru_wm_list(struct toaru_wm_window *, int);
 extern void toaru_wm_activate(unsigned long);
 extern void toaru_wm_close(unsigned long);
 extern void toaru_wm_minimize(unsigned long);
-extern void toaru_wm_show_menus(void);
+extern void toaru_wm_show_menus(bool);
 extern char *toaru_wm_menu(unsigned long);
 extern void toaru_wm_select(unsigned long, unsigned);
 
@@ -775,11 +775,11 @@ void toaru_wm_minimize(unsigned long id)
 		(void) wndmgt_minimize_window(wndmgt, id);
 }
 
-/** Tell programs started from now that this one shows their menus. */
-void toaru_wm_show_menus(void)
+/** Tell programs started from now if this one shows their menus. */
+void toaru_wm_show_menus(bool show)
 {
-	if (wndmgt != NULL && wndmgt_show_menus(wndmgt) == EOK)
-		menus_shown = true;
+	if (wndmgt != NULL && wndmgt_show_menus(wndmgt, show) == EOK)
+		menus_shown = show;
 }
 
 /** Get menu of a window, new string or @c NULL */
