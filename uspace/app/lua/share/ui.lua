@@ -1729,7 +1729,12 @@ local function run_timers()
 				t.stopped = true
 			end
 			-- Those which only wait do not change windows
-			if t.quiet then t.func(t) else call(t.func, t) end
+			-- A quiet one says itself if something visible has changed
+			if not t.quiet then
+				call(t.func, t)
+			elseif t.func(t) then
+				touch()
+			end
 		end
 	end
 	for i = #timers, 1, -1 do

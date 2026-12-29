@@ -44,6 +44,7 @@
 #include <tinput.h>
 #include "core.h"
 #include "settings.h"
+#include "tcp.h"
 
 #define NAME "lua"
 
@@ -129,6 +130,8 @@ static lua_State *create_state(void)
 	lua_setfield(L, -2, "helenos.preview");
 	lua_pushcfunction(L, settings_module_open);
 	lua_setfield(L, -2, "helenos.settings");
+	lua_pushcfunction(L, tcp_module_open);
+	lua_setfield(L, -2, "helenos.tcp");
 	lua_settop(L, 0);
 	return L;
 }
@@ -317,8 +320,9 @@ int main(int argc, char *argv[])
 		report(L);
 	}
 
-	/* This closes windows */
+	/* This closes windows and connections */
 	lua_close(L);
+	tcp_module_finish();
 	if (output != NULL)
 		printf(rc == LUA_OK ? "[Finished]\n" : "[Error]\n");
 	(void) fflush(stdout);

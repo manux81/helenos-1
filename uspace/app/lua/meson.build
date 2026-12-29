@@ -14,6 +14,7 @@ src = files(
 	'settings.c',
 	'style.c',
 	'system.c',
+	'tcp.c',
 )
 
 installed_data += [
