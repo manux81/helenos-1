@@ -2113,4 +2113,17 @@ function ui.prompt(title, text, value, password)
 	return answer
 end
 
+-- Say what to do when controls are made without a window
+local control_names = { label = true, button = true, check = true,
+	slider = true, progress = true, field = true, list = true, table = true,
+	editor = true, canvas = true }
+
+setmetatable(ui, { __index = function(_, name)
+	if control_names[name] then
+		error(string.format("there is no ui.%s, controls belong to a window: " ..
+			"local win = ui.window { ... } and then " ..
+			"win:%s { x = 20, y = 20, ... }", name, name), 2)
+	end
+end })
+
 return ui
