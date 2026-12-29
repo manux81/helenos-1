@@ -93,6 +93,7 @@ apps = [
 	'redir',
 	'rename',
 	'sbi',
+	'settings',
 	'shutdown',
 	'shutdown-dlg',
 	'sportdmp',

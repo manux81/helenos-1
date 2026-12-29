@@ -82,6 +82,9 @@ extern errno_t deskcfg_set_dir(const char *);
 extern errno_t deskcfg_load_appearance(uint32_t *);
 extern errno_t deskcfg_save_appearance(uint32_t);
 
+extern errno_t deskcfg_load_value(const char *, char *, size_t);
+extern errno_t deskcfg_save_value(const char *, const char *);
+
 extern const char *startup_mode_name(startup_mode_t);
 extern bool startup_mode_parse(const char *, startup_mode_t *);
 extern errno_t startup_load(startup_entry_t **, size_t *);

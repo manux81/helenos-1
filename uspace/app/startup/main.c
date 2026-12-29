@@ -48,6 +48,7 @@
 #include <fibril.h>
 #include <fibril_synch.h>
 #include <inttypes.h>
+#include <settings.h>
 #include <stats.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -55,6 +56,7 @@
 #include <str.h>
 #include <str_error.h>
 #include <task.h>
+#include <toaru/theme.h>
 #include <types/display/wndparams.h>
 #include <wndmgt.h>
 
@@ -374,7 +376,7 @@ static void apply_theme(void)
 	if (deskcfg_load_appearance(&value) != EOK ||
 	    display_open(DISPLAY_DEFAULT, &display) != EOK)
 		return;
-	if (display_get_info(display, &info) == EOK && info.appearance != value)
+	if (display_get_info(display, &info) == EOK && (info.appearance & ~THEME_REVISION) != value)
 		(void) display_set_appearance(display, value);
 	display_close(display);
 }
@@ -430,6 +432,7 @@ static int run_session(void)
 		return 0;
 	}
 	apply_theme();
+	settings_restore();
 
 	rc = load_apps();
 	if (rc != EOK) {

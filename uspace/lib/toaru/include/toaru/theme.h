@@ -99,6 +99,9 @@ enum {
  */
 #define THEME_LIGHT            0x1u
 #define THEME_ARRANGE          0x2u
+/** Changes when the desktop has to read its configuration again */
+#define THEME_REVISION         0xf0u
+#define THEME_REVISION_STEP    0x10u
 #define THEME_MAKE(light, rgb) ((light ? THEME_LIGHT : 0u) | \
     ((uint32_t) (rgb) & 0xffffffu) << 8)
 

@@ -253,5 +253,84 @@ errno_t deskcfg_save_appearance(uint32_t value)
 	return rc;
 }
 
+/** Find a value in the file or @c NULL. */
+static sif_node_t *find_value(sif_node_t *node, const char *name)
+{
+	const char *found;
+
+	node = sif_node_first_child(node);
+	while (node != NULL) {
+		found = sif_node_get_attr(node, "name");
+		if (found != NULL && str_cmp(found, name) == 0)
+			break;
+		node = sif_node_next_child(node);
+	}
+	return node;
+}
+
+/** Load a value which was saved by the user.
+ *
+ * @param name Name of the value
+ * @param buf Place to store it
+ * @param size Size of @a buf
+ * @return EOK on success, ENOENT if it was not saved or an error code
+ */
+errno_t deskcfg_load_value(const char *name, char *buf, size_t size)
+{
+	const char *text;
+	sif_node_t *node;
+	sif_doc_t *doc;
+	errno_t rc;
+
+	rc = deskcfg_load_file("settings", &doc, &node);
+	if (rc != EOK)
+		return rc;
+	node = find_value(node, name);
+	text = node != NULL ? sif_node_get_attr(node, "value") : NULL;
+	if (text != NULL)
+		str_cpy(buf, size, text);
+	else
+		rc = ENOENT;
+	sif_delete(doc);
+	return rc;
+}
+
+/** Save a value.
+ *
+ * @param name Name of the value
+ * @param value Value or @c NULL to forget it
+ * @return EOK on success or an error code
+ */
+errno_t deskcfg_save_value(const char *name, const char *value)
+{
+	sif_node_t *root;
+	sif_node_t *node;
+	sif_doc_t *doc;
+	errno_t rc;
+
+	rc = deskcfg_load_file("settings", &doc, &root);
+	if (rc != EOK)
+		rc = deskcfg_new_file("settings", &doc, &root);
+	if (rc != EOK)
+		return rc;
+
+	node = find_value(root, name);
+	if (value == NULL) {
+		if (node != NULL)
+			sif_node_destroy(node);
+	} else {
+		if (node == NULL)
+			rc = sif_node_append_child(root, "value", &node);
+		if (rc == EOK)
+			rc = sif_node_set_attr(node, "name", name);
+		if (rc == EOK)
+			rc = sif_node_set_attr(node, "value", value);
+	}
+	if (rc == EOK)
+		rc = deskcfg_save_file("settings", doc);
+	sif_delete(doc);
+	return rc;
+}
+
 /** @}
  */

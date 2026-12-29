@@ -26,5 +26,5 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'deskcfg', 'display', 'wndmgt' ]
+deps = [ 'deskcfg', 'display', 'settings', 'wndmgt' ]
 src = files('main.c')
