@@ -108,6 +108,19 @@ static list_t serial_devs;
 
 static FIBRIL_MUTEX_INITIALIZE(discovery_lock);
 
+/** Layout of all keyboards, also of those connected later */
+static unsigned current_layout;
+
+/** Configuration of mice, see input_config_t */
+static unsigned mouse_speed = 100;
+static bool mouse_left_handed;
+static bool mouse_natural_scroll;
+
+enum {
+	min_mouse_speed = 10,
+	max_mouse_speed = 1000
+};
+
 static void *client_data_create(void)
 {
 	client_t *client = (client_t *) calloc(1, sizeof(client_t));
@@ -139,6 +152,28 @@ void kbd_push_data(kbd_dev_t *kdev, sysarg_t data)
 void mouse_push_data(mouse_dev_t *mdev, sysarg_t data)
 {
 	(*mdev->proto_ops->parse)(data);
+}
+
+/** Use a layout on all keyboards.
+ *
+ * @param index Index of the layout
+ * @return EOK on success, EINVAL if there is no such layout
+ */
+static errno_t kbd_set_layout(unsigned index)
+{
+	if (index >= NUM_LAYOUTS)
+		return EINVAL;
+
+	list_foreach(kbd_devs, link, kbd_dev_t, kdev) {
+		layout_t *next = layout_create(layout[index]);
+
+		if (next == NULL)
+			return ENOMEM;
+		layout_destroy(kdev->active_layout);
+		kdev->active_layout = next;
+	}
+	current_layout = index;
+	return EOK;
 }
 
 void kbd_push_event(kbd_dev_t *kdev, int type, unsigned int key)
@@ -207,38 +242,9 @@ void kbd_push_event(kbd_dev_t *kdev, int type, unsigned int key)
 		}
 	}
 
-	// TODO: More elegant layout switching
-
-	if ((type == KEY_PRESS) && (kdev->mods & KM_LCTRL)) {
-		switch (key) {
-		case KC_F1:
-			layout_destroy(kdev->active_layout);
-			kdev->active_layout = layout_create(layout[0]);
-			break;
-		case KC_F2:
-			layout_destroy(kdev->active_layout);
-			kdev->active_layout = layout_create(layout[1]);
-			break;
-		case KC_F3:
-			layout_destroy(kdev->active_layout);
-			kdev->active_layout = layout_create(layout[2]);
-			break;
-		case KC_F4:
-			layout_destroy(kdev->active_layout);
-			kdev->active_layout = layout_create(layout[3]);
-			break;
-		case KC_F5:
-			layout_destroy(kdev->active_layout);
-			kdev->active_layout = layout_create(layout[4]);
-			break;
-		case KC_F6:
-			layout_destroy(kdev->active_layout);
-			kdev->active_layout = layout_create(layout[5]);
-			break;
-		default: // default: is here to avoid compiler warning about unhandled cases
-			break;
-		}
-	}
+	if (type == KEY_PRESS && (kdev->mods & KM_LCTRL) != 0 &&
+	    key >= KC_F1 && key < KC_F1 + NUM_LAYOUTS)
+		(void) kbd_set_layout(key - KC_F1);
 
 	if (type == KEY_PRESS) {
 		switch (key) {
@@ -267,6 +273,19 @@ void kbd_push_event(kbd_dev_t *kdev, int type, unsigned int key)
 /** Mouse pointer has moved (relative mode). */
 void mouse_push_event_move(mouse_dev_t *mdev, int dx, int dy, int dz)
 {
+	/* What is less than a pixel is kept for the next time */
+	static int rest_x;
+	static int rest_y;
+
+	rest_x += dx * (int) mouse_speed;
+	rest_y += dy * (int) mouse_speed;
+	dx = rest_x / 100;
+	dy = rest_y / 100;
+	rest_x -= dx * 100;
+	rest_y -= dy * 100;
+	if (mouse_natural_scroll)
+		dz = -dz;
+
 	list_foreach(clients, link, client_t, client) {
 		if (client->active) {
 			async_exch_t *exch = async_exchange_begin(client->sess);
@@ -312,6 +331,9 @@ void mouse_push_event_abs_move(mouse_dev_t *mdev, unsigned int x, unsigned int y
 /** Mouse button has been pressed. */
 void mouse_push_event_button(mouse_dev_t *mdev, int bnum, int press)
 {
+	if (mouse_left_handed && (bnum == 1 || bnum == 2))
+		bnum = 3 - bnum;
+
 	list_foreach(clients, link, client_t, client) {
 		if (client->active) {
 			async_exch_t *exch = async_exchange_begin(client->sess);
@@ -325,6 +347,9 @@ void mouse_push_event_button(mouse_dev_t *mdev, int bnum, int press)
 /** Mouse button has been double-clicked. */
 void mouse_push_event_dclick(mouse_dev_t *mdev, int bnum)
 {
+	if (mouse_left_handed && (bnum == 1 || bnum == 2))
+		bnum = 3 - bnum;
+
 	list_foreach(clients, link, client_t, client) {
 		if (client->active) {
 			async_exch_t *exch = async_exchange_begin(client->sess);
@@ -344,11 +369,29 @@ static void client_arbitration(void)
 
 	/* Notify clients about the arbitration */
 	list_foreach(clients, link, client_t, client) {
+		/* Those which only change configuration do not get events */
+		if (client->sess == NULL)
+			continue;
+
 		async_exch_t *exch = async_exchange_begin(client->sess);
 		async_msg_0(exch, client->active ?
 		    INPUT_EVENT_ACTIVE : INPUT_EVENT_DEACTIVE);
 		async_exchange_end(exch);
 	}
+}
+
+/** Configure all mice. */
+static errno_t mouse_configure(ipc_call_t *call)
+{
+	sysarg_t speed = ipc_get_arg1(call);
+
+	if (speed < min_mouse_speed || speed > max_mouse_speed)
+		return EINVAL;
+
+	mouse_speed = speed;
+	mouse_left_handed = ipc_get_arg2(call) != 0;
+	mouse_natural_scroll = ipc_get_arg3(call) != 0;
+	return EOK;
 }
 
 /** New client connection */
@@ -391,6 +434,18 @@ static void client_connection(ipc_call_t *icall, void *arg)
 				client_arbitration();
 				async_answer_0(&call, EOK);
 				break;
+			case INPUT_GET_CONFIG:
+				async_answer_4(&call, EOK, current_layout,
+				    mouse_speed, mouse_left_handed,
+				    mouse_natural_scroll);
+				break;
+			case INPUT_SET_LAYOUT:
+				async_answer_0(&call,
+				    kbd_set_layout(ipc_get_arg1(&call)));
+				break;
+			case INPUT_SET_MOUSE:
+				async_answer_0(&call, mouse_configure(&call));
+				break;
 			default:
 				async_answer_0(&call, EINVAL);
 			}
@@ -424,7 +479,7 @@ static kbd_dev_t *kbd_dev_new(void)
 
 	kdev->mods = KM_NUM_LOCK;
 	kdev->lock_keys = 0;
-	kdev->active_layout = layout_create(layout[0]);
+	kdev->active_layout = layout_create(layout[current_layout]);
 
 	return kdev;
 }

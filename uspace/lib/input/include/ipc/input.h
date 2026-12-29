@@ -38,7 +38,10 @@
 #include <ipc/common.h>
 
 typedef enum {
-	INPUT_ACTIVATE = IPC_FIRST_USER_METHOD
+	INPUT_ACTIVATE = IPC_FIRST_USER_METHOD,
+	INPUT_GET_CONFIG,
+	INPUT_SET_LAYOUT,
+	INPUT_SET_MOUSE
 } input_request_t;
 
 typedef enum {

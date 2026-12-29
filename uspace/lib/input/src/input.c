@@ -40,9 +40,113 @@
 #include <io/kbd_event.h>
 #include <io/input.h>
 #include <ipc/input.h>
+#include <loc.h>
 #include <stdlib.h>
 
 static void input_cb_conn(ipc_call_t *icall, void *arg);
+
+/** Names of keyboard layouts in the order of the input server */
+static const char *const layout_names[] = {
+	"US QWERTY",
+	"US Dvorak",
+	"Czech",
+	"Arabic",
+	"French AZERTY",
+	"Italian"
+};
+
+/** Get name of a keyboard layout.
+ *
+ * @param index Index from zero
+ * @return Name or @c NULL if there is no such layout
+ */
+const char *input_layout_name(unsigned index)
+{
+	return index < sizeof(layout_names) / sizeof(layout_names[0]) ?
+	    layout_names[index] : NULL;
+}
+
+static async_sess_t *input_connect(void)
+{
+	service_id_t sid;
+
+	if (loc_service_get_id("hid/input", &sid, 0) != EOK)
+		return NULL;
+	return loc_service_connect(sid, INTERFACE_INPUT, 0);
+}
+
+/** Get configuration of keyboards and mice.
+ *
+ * @param config Place to store it
+ * @return EOK on success or an error code
+ */
+errno_t input_get_config(input_config_t *config)
+{
+	async_sess_t *sess = input_connect();
+	async_exch_t *exch;
+	sysarg_t layout;
+	sysarg_t speed;
+	sysarg_t left_handed;
+	sysarg_t natural;
+	errno_t rc;
+
+	if (sess == NULL)
+		return ENOENT;
+	exch = async_exchange_begin(sess);
+	rc = async_req_0_4(exch, INPUT_GET_CONFIG, &layout, &speed,
+	    &left_handed, &natural);
+	async_exchange_end(exch);
+	(void) async_hangup(sess);
+	if (rc != EOK)
+		return rc;
+
+	config->layout = layout;
+	config->speed = speed;
+	config->left_handed = left_handed != 0;
+	config->natural_scroll = natural != 0;
+	return EOK;
+}
+
+/** Use another layout on all keyboards.
+ *
+ * @param index Index of the layout, see input_layout_name()
+ * @return EOK on success or an error code
+ */
+errno_t input_set_layout(unsigned index)
+{
+	async_sess_t *sess = input_connect();
+	async_exch_t *exch;
+	errno_t rc;
+
+	if (sess == NULL)
+		return ENOENT;
+	exch = async_exchange_begin(sess);
+	rc = async_req_1_0(exch, INPUT_SET_LAYOUT, index);
+	async_exchange_end(exch);
+	(void) async_hangup(sess);
+	return rc;
+}
+
+/** Configure all mice.
+ *
+ * @param config Configuration, the keyboard layout is not used
+ * @return EOK on success or an error code
+ */
+errno_t input_set_mouse(const input_config_t *config)
+{
+	async_sess_t *sess = input_connect();
+	async_exch_t *exch;
+	errno_t rc;
+
+	if (sess == NULL)
+		return ENOENT;
+	exch = async_exchange_begin(sess);
+	rc = async_req_3_0(exch, INPUT_SET_MOUSE, config->speed,
+	    config->left_handed, config->natural_scroll);
+	async_exchange_end(exch);
+	(void) async_hangup(sess);
+	return rc;
+}
 
 errno_t input_open(async_sess_t *sess, input_ev_ops_t *ev_ops,
     void *arg, input_t **rinput)

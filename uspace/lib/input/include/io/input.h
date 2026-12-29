@@ -37,6 +37,7 @@
 
 #include <async.h>
 #include <io/kbd_event.h>
+#include <stdbool.h>
 
 struct input_ev_ops;
 
@@ -58,6 +59,22 @@ typedef struct input_ev_ops {
 	errno_t (*dclick)(input_t *, unsigned, int);
 } input_ev_ops_t;
 
+/** Configuration of keyboards and mice */
+typedef struct {
+	/** Index of the keyboard layout, see input_layout_name() */
+	unsigned layout;
+	/** Speed of mice in percent, does not apply to tablets */
+	unsigned speed;
+	/** The main button is the right one */
+	bool left_handed;
+	/** The wheel moves the content instead of the view */
+	bool natural_scroll;
+} input_config_t;
+
+extern const char *input_layout_name(unsigned);
+extern errno_t input_get_config(input_config_t *);
+extern errno_t input_set_layout(unsigned);
+extern errno_t input_set_mouse(const input_config_t *);
 extern errno_t input_open(async_sess_t *, input_ev_ops_t *, void *, input_t **);
 extern void input_close(input_t *);
 extern errno_t input_activate(input_t *);
