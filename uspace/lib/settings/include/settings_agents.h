@@ -37,6 +37,7 @@
 #define LIBSETTINGS_SETTINGS_AGENTS_H
 
 #include <ipc/common.h>
+#include <stdbool.h>
 
 #define AGENTS_SERVICE "desktop/agents"
 
@@ -50,8 +51,51 @@ typedef enum {
 	/** Sign out */
 	AGENTS_FORGET,
 	/** Show the window with accounts */
-	AGENTS_SHOW_ACCOUNTS
+	AGENTS_SHOW_ACCOUNTS,
+	/** Start a conversation, or continue the last one if the first
+	 * argument is not zero. Its text follows. The conversation belongs
+	 * to the connection and stops when the connection is closed.
+	 */
+	AGENTS_TALK,
+	/** Get what is new in the conversation, one agents_part_t */
+	AGENTS_FOLLOW,
+	/** Answer the question of the agent by agents_answer_t */
+	AGENTS_ANSWER
 } agents_request_t;
+
+typedef enum {
+	/** Nothing is new */
+	AGENTS_PART_NONE,
+	/** Text of the agent, more parts can belong together */
+	AGENTS_PART_TEXT,
+	/** What the agent has done */
+	AGENTS_PART_ACTION,
+	/** Plan or another information */
+	AGENTS_PART_NOTE,
+	/** The conversation has failed */
+	AGENTS_PART_ERROR,
+	/** The agent waits until the user allows something */
+	AGENTS_PART_QUESTION,
+	/** The question was answered elsewhere */
+	AGENTS_PART_ANSWERED,
+	/** The agent has finished */
+	AGENTS_PART_END
+} agents_part_type_t;
+
+/** Part of a conversation */
+typedef struct {
+	agents_part_type_t type;
+	/** The text does not continue the previous part */
+	bool start;
+	char text[2048];
+} agents_part_t;
+
+typedef enum {
+	AGENTS_DENY,
+	AGENTS_ALLOW,
+	/** Do not ask in this conversation again */
+	AGENTS_ALLOW_ALL
+} agents_answer_t;
 
 #endif
 

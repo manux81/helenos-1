@@ -950,13 +950,7 @@ static bool ask(const char *text)
 		show(view_accounts);
 		return false;
 	}
-	if (!account_ready(account_current)) {
-		for (int i = 0; i < acct_count; i++) {
-			if (account_ready(i))
-				account_select(i);
-		}
-	}
-
+	account_select_ready();
 	chat = chat_start(account_current, text);
 	if (chat == NULL)
 		return false;

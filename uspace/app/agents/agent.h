@@ -155,6 +155,8 @@ typedef struct chat {
 	/** Steps of the plan, zero if there is no plan */
 	int steps_done;
 	int steps;
+	/** Number of questions for the user */
+	unsigned questions;
 	/** Question for the user in the state chat_asking */
 	char *question;
 	char *detail;
@@ -189,6 +191,7 @@ extern bool accounts_save(void);
 extern bool accounts_persistent(void);
 extern bool account_ready(acct_id_t);
 extern void account_select(acct_id_t);
+extern void account_select_ready(void);
 extern void account_forget(acct_id_t);
 extern bool account_any(void);
 /** Set key of an API and check it */

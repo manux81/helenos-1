@@ -213,6 +213,7 @@ static bool ask_user(chat_t *chat, tool_plan_t *plan)
 	chat->answer = answer_none;
 	set_str(&chat->question, plan->summary);
 	set_str(&chat->detail, strbuf_get(&plan->detail));
+	chat->questions++;
 	set_status(chat, chat_asking, "Waiting for you");
 
 	while (chat->answer == answer_none && !chat->cancel)

@@ -37,6 +37,7 @@
 #include <clipboard.h>
 #include <errno.h>
 #include <loc.h>
+#include <mem.h>
 #include <settings.h>
 #include <settings_agents.h>
 #include <stdio.h>
@@ -51,6 +52,18 @@
 enum {
 	max_text = 4000
 };
+
+/** Conversation of a program, for example of the command ask */
+typedef struct {
+	chat_t *chat;
+	/** Part which is being sent and how much of it was sent */
+	item_t *item;
+	size_t pos;
+	/** The question which was sent */
+	unsigned question;
+	bool asking;
+	bool finished;
+} talk_t;
 
 /** The window should be shown */
 bool service_show;
@@ -137,11 +150,164 @@ static void settings_request(ipc_call_t *call)
 	async_answer_0(call, EOK);
 }
 
+/** Start or continue a conversation of a program. */
+static void talk_start(talk_t *talk, ipc_call_t *icall)
+{
+	bool next = ipc_get_arg1(icall) != 0;
+	chat_t *chat = NULL;
+	char *text;
+	errno_t rc;
+
+	rc = async_data_write_accept((void **) &text, true, 1, max_text, 0,
+	    NULL);
+	if (rc != EOK) {
+		async_answer_0(icall, rc);
+		return;
+	}
+	if (talk->chat != NULL && !talk->finished) {
+		rc = EBUSY;
+	} else if (!account_any()) {
+		rc = ENOENT;
+	} else if (next && (talk->chat != NULL || chat_list() != NULL)) {
+		chat = talk->chat != NULL ? talk->chat : chat_list();
+		if (!chat_continue(chat, text))
+			rc = EBUSY;
+	} else {
+		account_select_ready();
+		chat = chat_start(account_current, text);
+		if (chat == NULL)
+			rc = ENOMEM;
+	}
+	free(text);
+	if (rc == EOK) {
+		talk->chat = chat;
+		/* The last part is the text of the user */
+		talk->item = chat->last;
+		talk->pos = str_size(chat->last->text);
+		talk->question = chat->questions;
+		talk->asking = false;
+		talk->finished = false;
+	}
+	async_answer_0(icall, rc);
+}
+
+/** Copy a part of a text, characters stay whole.
+ *
+ * @return Number of bytes
+ */
+static size_t copy_part(agents_part_t *part, const char *text)
+{
+	size_t size = str_size(text);
+
+	if (size >= sizeof(part->text)) {
+		size = sizeof(part->text) - 1;
+		while (size > 0 && ((uint8_t) text[size] & 0xc0) == 0x80)
+			size--;
+	}
+	/* Functions for strings would remove ends of lines */
+	memcpy(part->text, text, size);
+	return size;
+}
+
+/** Find what the program has not got yet. */
+static void talk_next(talk_t *talk, agents_part_t *part)
+{
+	static const agents_part_type_t types[] = {
+		[role_user] = AGENTS_PART_NOTE,
+		[role_agent] = AGENTS_PART_TEXT,
+		[role_tool] = AGENTS_PART_ACTION,
+		[role_note] = AGENTS_PART_NOTE,
+		[role_error] = AGENTS_PART_ERROR
+	};
+	chat_t *chat = talk->chat;
+
+	if (talk->pos >= str_size(talk->item->text) &&
+	    talk->item->next != NULL) {
+		talk->item = talk->item->next;
+		talk->pos = 0;
+	}
+	if (talk->pos < str_size(talk->item->text)) {
+		part->type = types[talk->item->role];
+		part->start = talk->pos == 0;
+		talk->pos += copy_part(part, talk->item->text + talk->pos);
+		return;
+	}
+
+	if (talk->asking && (chat->state != chat_asking ||
+	    chat->questions != talk->question)) {
+		talk->asking = false;
+		part->type = AGENTS_PART_ANSWERED;
+	} else if (chat->state == chat_asking &&
+	    chat->questions != talk->question) {
+		talk->question = chat->questions;
+		talk->asking = true;
+		part->type = AGENTS_PART_QUESTION;
+		part->start = true;
+		(void) snprintf(part->text, sizeof(part->text), "%s%s%s",
+		    chat->question, chat->detail != NULL &&
+		    chat->detail[0] != '\0' ? "\n" : "",
+		    chat->detail != NULL ? chat->detail : "");
+	} else if (chat->state == chat_done || chat->state == chat_failed) {
+		part->type = AGENTS_PART_END;
+		talk->finished = true;
+	}
+}
+
+static void talk_follow(talk_t *talk, ipc_call_t *icall)
+{
+	agents_part_t *part;
+	ipc_call_t call;
+	size_t size;
+	errno_t rc;
+
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+	part = calloc(1, sizeof(agents_part_t));
+	rc = talk->chat == NULL ? ENOENT : part == NULL ? ENOMEM :
+	    size != sizeof(agents_part_t) ? EINVAL : EOK;
+	if (rc != EOK) {
+		async_answer_0(&call, rc);
+	} else {
+		talk_next(talk, part);
+		rc = async_data_read_finalize(&call, part,
+		    sizeof(agents_part_t));
+	}
+	free(part);
+	async_answer_0(icall, rc);
+}
+
+/** Only the program which has started the conversation can answer. */
+static void talk_answer(talk_t *talk, ipc_call_t *icall)
+{
+	if (!talk->asking || talk->chat->state != chat_asking ||
+	    talk->chat->questions != talk->question) {
+		async_answer_0(icall, ENOENT);
+		return;
+	}
+	switch (ipc_get_arg1(icall)) {
+	case AGENTS_ALLOW:
+		chat_answer(talk->chat, answer_allow);
+		break;
+	case AGENTS_ALLOW_ALL:
+		chat_answer(talk->chat, answer_always);
+		break;
+	default:
+		chat_answer(talk->chat, answer_deny);
+		break;
+	}
+	talk->asking = false;
+	async_answer_0(icall, EOK);
+}
+
 /** Somebody has connected, to show the window or to ask an agent. */
 static void service_conn(ipc_call_t *icall, void *arg)
 {
 	ipc_call_t call;
 	bool asked = false;
+	talk_t talk = { 0 };
 	char *text;
 	errno_t rc;
 
@@ -150,7 +316,19 @@ static void service_conn(ipc_call_t *icall, void *arg)
 
 	while (async_get_call(&call) && ipc_get_imethod(&call)) {
 		asked = true;
-		if (ipc_get_imethod(&call) != AGENTS_ASK) {
+		switch (ipc_get_imethod(&call)) {
+		case AGENTS_ASK:
+			break;
+		case AGENTS_TALK:
+			talk_start(&talk, &call);
+			continue;
+		case AGENTS_FOLLOW:
+			talk_follow(&talk, &call);
+			continue;
+		case AGENTS_ANSWER:
+			talk_answer(&talk, &call);
+			continue;
+		default:
 			settings_request(&call);
 			continue;
 		}
@@ -164,6 +342,9 @@ static void service_conn(ipc_call_t *icall, void *arg)
 		async_answer_0(&call, rc);
 	}
 	async_answer_0(&call, EOK);
+	/* Nobody waits for the answer any more */
+	if (talk.chat != NULL && !talk.finished)
+		chat_stop(talk.chat);
 	if (!asked) {
 		service_show = true;
 		agent_changes++;

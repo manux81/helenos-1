@@ -422,6 +422,15 @@ void account_select(acct_id_t id)
 	(void) accounts_save();
 }
 
+/** Use an account which is ready if the current one is not. */
+void account_select_ready(void)
+{
+	for (int i = 0; i < acct_count && !account_ready(account_current); i++) {
+		if (account_ready(i))
+			account_select(i);
+	}
+}
+
 /** Set key of an API and use the account. */
 void account_set_key(acct_id_t id, const char *key)
 {
