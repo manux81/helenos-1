@@ -57,7 +57,7 @@ int cmd_echo(char **argv)
 	unsigned int argc;
 
 	for (argc = 1; argv[argc] != NULL; argc++) {
-		printf("%s ", argv[argc]);
+		printf("%s%s", argc > 1 ? " " : "", argv[argc]);
 	}
 	printf("\n");
 	return CMD_SUCCESS;

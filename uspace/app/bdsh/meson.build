@@ -36,6 +36,7 @@ src = files(
 	'cmds/builtins/builtins.c',
 	'cmds/builtins/cd/cd.c',
 	'cmds/builtins/exit/exit.c',
+	'cmds/builtins/interactive/interactive.c',
 	'cmds/mod_cmds.c',
 	'cmds/modules/alias/alias.c',
 	'cmds/modules/cat/cat.c',

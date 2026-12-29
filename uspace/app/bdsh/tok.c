@@ -34,244 +34,229 @@
 
 #include "tok.h"
 
-/* Forward declarations of static functions */
-static char32_t tok_get_char(tokenizer_t *);
-static char32_t tok_look_char(tokenizer_t *);
-static errno_t tok_push_char(tokenizer_t *, char32_t);
-static errno_t tok_push_token(tokenizer_t *);
-static bool tok_pending_chars(tokenizer_t *);
-static errno_t tok_finish_string(tokenizer_t *);
-static void tok_start_token(tokenizer_t *, token_type_t);
-
-/** Initialize the token parser
- *
- * @param tok the tokenizer structure to initialize
- * @param input the input string to tokenize
- * @param out_tokens array of strings where to store the result
- * @param max_tokens number of elements of the out_tokens array
- */
-errno_t tok_init(tokenizer_t *tok, char *input, token_t *out_tokens,
+errno_t tok_init(tokenizer_t *tok, const char *input, token_t *tokens,
     size_t max_tokens)
 {
 	tok->in = input;
-	tok->in_offset = 0;
-	tok->last_in_offset = 0;
-	tok->in_char_offset = 0;
-	tok->last_in_char_offset = 0;
-
-	tok->outtok = out_tokens;
-	tok->outtok_offset = 0;
+	tok->outtok = tokens;
 	tok->outtok_size = max_tokens;
+	/* At most one extra terminator per token. Unquoting only shrinks text. */
+	tok->outbuf = malloc(str_size(input) + max_tokens + 1);
+	return tok->outbuf ? EOK : ENOMEM;
+}
 
-	/* Prepare a buffer where all the token strings will be stored */
-	size_t len = str_size(input) + max_tokens + 1;
-	char *tmp = malloc(len);
+void tok_fini(tokenizer_t *tok)
+{
+	free(tok->outbuf);
+}
 
-	if (tmp == NULL) {
+bool tok_separator(token_type_t type)
+{
+	return type == TOKTYPE_PIPE || type == TOKTYPE_SEMI ||
+	    type == TOKTYPE_AND || type == TOKTYPE_OR;
+}
+
+bool tok_redirection(token_type_t type)
+{
+	return type == TOKTYPE_IN || type == TOKTYPE_OUT || type == TOKTYPE_APPEND;
+}
+
+static token_type_t classify(const char *s)
+{
+	switch (*s) {
+	case ' ':
+	case '\t':
+		return TOKTYPE_SPACE;
+	case '|':
+		return s[1] == '|' ? TOKTYPE_OR : TOKTYPE_PIPE;
+	case '&':
+		return s[1] == '&' ? TOKTYPE_AND : TOKTYPE_TEXT;
+	case ';':
+		return TOKTYPE_SEMI;
+	case '<':
+		return TOKTYPE_IN;
+	case '>':
+		return s[1] == '>' ? TOKTYPE_APPEND : TOKTYPE_OUT;
+	default:
+		return TOKTYPE_TEXT;
+	}
+}
+
+static bool special(char c)
+{
+	return c == ' ' || c == '\t' || c == '\\' || c == '\'' || c == '"' ||
+	    c == '|' || c == '&' || c == ';' || c == '<' || c == '>';
+}
+
+/** Quote completed names so they remain a single argument, even on reparse. */
+char *tok_escape(const char *text)
+{
+	char *result = malloc(2 * str_size(text) + 1);
+	if (!result)
+		return NULL;
+	char *out = result;
+	while (*text) {
+		if (special(*text))
+			*out++ = '\\';
+		*out++ = *text++;
+	}
+	*out = '\0';
+	return result;
+}
+
+/** Operators and quoting use ASCII. Copy UTF-8 bytes intact and derive
+ * character coordinates from the original text, including quotes.
+ */
+static errno_t tokenize(tokenizer_t *tok, size_t *count, bool partial)
+{
+	const char *p = tok->in;
+	char *out = tok->outbuf;
+	size_t pos = 0;
+	*count = 0;
+
+	while (*p) {
+		if (*count == tok->outtok_size)
+			return EOVERFLOW;
+		token_t *t = &tok->outtok[(*count)++];
+		const char *start = p;
+		t->text = out;
+		t->type = classify(p);
+
+		if (t->type == TOKTYPE_TEXT) {
+			char quote = 0;
+			while (*p && (quote || classify(p) == TOKTYPE_TEXT)) {
+				char c = *p++;
+				if (quote && c == quote) {
+					/* Bdsh uses two single quotes for a literal one. */
+					if (c == '\'' && *p == '\'')
+						*out++ = *p++;
+					else
+						quote = 0;
+				} else if (!quote && (c == '\'' || c == '"')) {
+					quote = c;
+				} else if (c == '\\' && ((!quote && special(*p)) ||
+				    (quote == '"' && (*p == '"' || *p == '\\')))) {
+					*out++ = *p++;
+				} else {
+					*out++ = c;
+				}
+			}
+			if (quote && !partial)
+				return EINVAL;
+		} else if (t->type == TOKTYPE_SPACE) {
+			while (*p == ' ' || *p == '\t')
+				*out++ = *p++;
+		} else {
+			*out++ = *p++;
+			if (t->type == TOKTYPE_AND || t->type == TOKTYPE_OR ||
+			    t->type == TOKTYPE_APPEND)
+				*out++ = *p++;
+		}
+
+		*out++ = '\0';
+		t->byte_start = start - tok->in;
+		t->byte_length = p - start;
+		t->char_start = pos;
+		t->char_length = str_nlength(start, t->byte_length);
+		pos += t->char_length;
+	}
+	return EOK;
+}
+
+errno_t tok_tokenize(tokenizer_t *tok, size_t *count)
+{
+	return tokenize(tok, count, false);
+}
+
+/** Completion also needs the last word when its quote is still open. */
+errno_t tok_tokenize_partial(tokenizer_t *tok, size_t *count)
+{
+	return tokenize(tok, count, true);
+}
+
+void tok_list_fini(command_list_t *list)
+{
+	free(list->commands);
+	free(list->args);
+}
+
+/** Group an entire line before opening files or running any commands.
+ * Space tokens are kept by the lexer for interactive completion only.
+ */
+errno_t tok_parse(token_t *tokens, size_t count, command_list_t *list)
+{
+	size_t n = 0;
+	size_t argc = 0;
+	for (size_t i = 0; i < count; i++) {
+		if (tokens[i].type != TOKTYPE_SPACE)
+			tokens[n++] = tokens[i];
+	}
+	list->count = 0;
+	list->commands = calloc(n / 2 + 1, sizeof(command_t));
+	list->args = calloc(n + 1, sizeof(char *));
+	if (!list->commands || !list->args) {
+		tok_list_fini(list);
 		return ENOMEM;
 	}
 
-	tok->outbuf = tmp;
-	tok->outbuf_offset = 0;
-	tok->outbuf_size = len;
-	tok->outbuf_last_start = 0;
+	size_t i = 0;
+	while (i < n) {
+		command_t *cmd = &list->commands[list->count];
+		cmd->argv = list->args + argc;
+		bool piped = list->count && cmd[-1].next == TOKTYPE_PIPE;
 
-	return EOK;
-}
-
-/** Finalize the token parser */
-void tok_fini(tokenizer_t *tok)
-{
-	if (tok->outbuf != NULL) {
-		free(tok->outbuf);
-	}
-}
-
-/** Tokenize the input string into the tokens */
-errno_t tok_tokenize(tokenizer_t *tok, size_t *tokens_length)
-{
-	errno_t rc;
-	char32_t next_char;
-
-	/* Read the input line char by char and append tokens */
-	while ((next_char = tok_look_char(tok)) != 0) {
-		if (next_char == ' ') {
-			/*
-			 * Push the token if there is any.
-			 * There may not be any pending char for a token in case
-			 * there are several spaces in the input.
-			 */
-			if (tok_pending_chars(tok)) {
-				rc = tok_push_token(tok);
-				if (rc != EOK) {
-					return rc;
-				}
-			}
-			tok_start_token(tok, TOKTYPE_SPACE);
-			/* Eat all the spaces */
-			while (tok_look_char(tok) == ' ') {
-				tok_push_char(tok, tok_get_char(tok));
-			}
-			tok_push_token(tok);
-
-		} else if (next_char == '|') {
-			/*
-			 * Pipes are tokens that are delimiters and should be
-			 * output as a separate token
-			 */
-			if (tok_pending_chars(tok)) {
-				rc = tok_push_token(tok);
-				if (rc != EOK) {
-					return rc;
-				}
-			}
-
-			tok_start_token(tok, TOKTYPE_PIPE);
-
-			rc = tok_push_char(tok, tok_get_char(tok));
-			if (rc != EOK) {
-				return rc;
-			}
-
-			rc = tok_push_token(tok);
-			if (rc != EOK) {
-				return rc;
-			}
-		} else if (next_char == '\'') {
-			/*
-			 * A string starts with a quote (') and ends again with a quote.
-			 * A literal quote is written as ''
-			 */
-			tok_start_token(tok, TOKTYPE_TEXT);
-			/* Eat the quote */
-			tok_get_char(tok);
-			rc = tok_finish_string(tok);
-			if (rc != EOK) {
-				return rc;
-			}
-		} else {
-			if (!tok_pending_chars(tok)) {
-				tok_start_token(tok, TOKTYPE_TEXT);
-			}
-			/*
-			 * If we are handling any other character, just append it to
-			 * the current token.
-			 */
-			rc = tok_push_char(tok, tok_get_char(tok));
-			if (rc != EOK) {
-				return rc;
-			}
+		/* Preserve the original 'from file | cmd | to file' syntax. */
+		if (!piped && i + 2 < n && tokens[i].type == TOKTYPE_TEXT &&
+		    !str_cmp(tokens[i].text, "from") &&
+		    tokens[i + 1].type == TOKTYPE_TEXT &&
+		    tokens[i + 2].type == TOKTYPE_PIPE) {
+			cmd->input = tokens[i + 1].text;
+			i += 3;
 		}
-	}
 
-	/* Push the last token */
-	if (tok_pending_chars(tok)) {
-		rc = tok_push_token(tok);
-		if (rc != EOK) {
-			return rc;
-		}
-	}
-
-	*tokens_length = tok->outtok_offset;
-
-	return EOK;
-}
-
-/** Finish tokenizing an opened string */
-errno_t tok_finish_string(tokenizer_t *tok)
-{
-	errno_t rc;
-	char32_t next_char;
-
-	while ((next_char = tok_look_char(tok)) != 0) {
-		if (next_char == '\'') {
-			/* Eat the quote */
-			tok_get_char(tok);
-			if (tok_look_char(tok) == '\'') {
-				/* Encode a single literal quote */
-				rc = tok_push_char(tok, '\'');
-				if (rc != EOK) {
-					return rc;
-				}
-
-				/* Swallow the additional one in the input */
-				tok_get_char(tok);
+		while (i < n && !tok_separator(tokens[i].type)) {
+			token_t *t = &tokens[i++];
+			if (t->type == TOKTYPE_TEXT) {
+				list->args[argc++] = t->text;
+				continue;
+			}
+			if (i >= n || tokens[i].type != TOKTYPE_TEXT)
+				goto invalid;
+			if (t->type == TOKTYPE_IN) {
+				if (piped || cmd->input)
+					goto invalid;
+				cmd->input = tokens[i++].text;
 			} else {
-				/* The string end */
-				return tok_push_token(tok);
-			}
-		} else {
-			rc = tok_push_char(tok, tok_get_char(tok));
-			if (rc != EOK) {
-				return rc;
+				if (cmd->output)
+					goto invalid;
+				cmd->output = tokens[i++].text;
+				cmd->append = t->type == TOKTYPE_APPEND;
 			}
 		}
+		if (!cmd->argv[0] || !cmd->argv[0][0])
+			goto invalid;
+		list->args[argc++] = NULL;
+
+		if (i + 2 < n && tokens[i].type == TOKTYPE_PIPE &&
+		    tokens[i + 1].type == TOKTYPE_TEXT &&
+		    !str_cmp(tokens[i + 1].text, "to") &&
+		    tokens[i + 2].type == TOKTYPE_TEXT) {
+			if (cmd->output)
+				goto invalid;
+			cmd->output = tokens[i + 2].text;
+			i += 3;
+			if (i < n && !tok_separator(tokens[i].type))
+				goto invalid;
+		}
+		cmd->next = i < n ? tokens[i++].type : TOKTYPE_SEMI;
+		if ((cmd->next == TOKTYPE_PIPE && cmd->output) ||
+		    (i == n && cmd->next != TOKTYPE_SEMI))
+			goto invalid;
+		list->count++;
 	}
-
-	/* If we are here, the string run to the end without being closed */
-	return EINVAL;
-}
-
-/** Get a char from input, advancing the input position */
-char32_t tok_get_char(tokenizer_t *tok)
-{
-	tok->in_char_offset++;
-	return str_decode(tok->in, &tok->in_offset, STR_NO_LIMIT);
-}
-
-/** Get a char from input, while staying on the same input position */
-char32_t tok_look_char(tokenizer_t *tok)
-{
-	size_t old_offset = tok->in_offset;
-	size_t old_char_offset = tok->in_char_offset;
-	char32_t ret = tok_get_char(tok);
-	tok->in_offset = old_offset;
-	tok->in_char_offset = old_char_offset;
-	return ret;
-}
-
-/** Append a char to the end of the current token */
-errno_t tok_push_char(tokenizer_t *tok, char32_t ch)
-{
-	return chr_encode(ch, tok->outbuf, &tok->outbuf_offset, tok->outbuf_size);
-}
-
-void tok_start_token(tokenizer_t *tok, token_type_t type)
-{
-	tok->current_type = type;
-}
-
-/** Push the current token to the output array */
-errno_t tok_push_token(tokenizer_t *tok)
-{
-	if (tok->outtok_offset >= tok->outtok_size) {
-		return EOVERFLOW;
-	}
-
-	if (tok->outbuf_offset >= tok->outbuf_size) {
-		return EOVERFLOW;
-	}
-
-	tok->outbuf[tok->outbuf_offset++] = 0;
-	token_t *tokinfo = &tok->outtok[tok->outtok_offset++];
-	tokinfo->type = tok->current_type;
-	tokinfo->text = tok->outbuf + tok->outbuf_last_start;
-	tokinfo->byte_start = tok->last_in_offset;
-	tokinfo->byte_length = tok->in_offset - tok->last_in_offset;
-	tokinfo->char_start = tok->last_in_char_offset;
-	tokinfo->char_length = tok->in_char_offset - tok->last_in_char_offset;
-	tok->outbuf_last_start = tok->outbuf_offset;
-
-	/* We have consumed the first char of the next token already */
-	tok->last_in_offset = tok->in_offset;
-	tok->last_in_char_offset = tok->in_char_offset;
-
 	return EOK;
-}
 
-/** Return true, if the current token is not empty */
-bool tok_pending_chars(tokenizer_t *tok)
-{
-	assert(tok->outbuf_offset >= tok->outbuf_last_start);
-	return (tok->outbuf_offset != tok->outbuf_last_start);
+invalid:
+	tok_list_fini(list);
+	return EINVAL;
 }

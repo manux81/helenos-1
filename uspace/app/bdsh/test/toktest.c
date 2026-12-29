@@ -91,4 +91,86 @@ PCUT_TEST(two_text_tokens)
 	ASSERT_TOKEN(2, TOKTYPE_TEXT, "bravo");
 }
 
+PCUT_TEST(quoted_arguments)
+{
+	prepare("alias l='ls -1' \"a b\" '' 'don''t' x\\ y", 11);
+	ASSERT_TOKEN(2, TOKTYPE_TEXT, "l=ls -1");
+	ASSERT_TOKEN(4, TOKTYPE_TEXT, "a b");
+	ASSERT_TOKEN(6, TOKTYPE_TEXT, "");
+	ASSERT_TOKEN(8, TOKTYPE_TEXT, "don't");
+	ASSERT_TOKEN(10, TOKTYPE_TEXT, "x y");
+}
+
+PCUT_TEST(completion_with_open_quote)
+{
+	const char *s = "cd 'città blu";
+	size_t n;
+	PCUT_ASSERT_ERRNO_VAL(EOK, tok_init(&tokenizer, s, tokens, MAX_TOKENS));
+	PCUT_ASSERT_ERRNO_VAL(EINVAL, tok_tokenize(&tokenizer, &n));
+	PCUT_ASSERT_ERRNO_VAL(EOK, tok_tokenize_partial(&tokenizer, &n));
+	PCUT_ASSERT_INT_EQUALS(3, n);
+	ASSERT_TOKEN(2, TOKTYPE_TEXT, "città blu");
+	PCUT_ASSERT_INT_EQUALS(3, tokens[2].char_start);
+	PCUT_ASSERT_INT_EQUALS(10, tokens[2].char_length);
+	PCUT_ASSERT_INT_EQUALS(11, tokens[2].byte_length);
+}
+
+PCUT_TEST(completion_escapes_operators)
+{
+	const char *name = "a b;c|'x'&&>é";
+	char *escaped = tok_escape(name);
+	PCUT_ASSERT_NOT_NULL(escaped);
+	prepare(escaped, 1);
+	free(escaped);
+	ASSERT_TOKEN(0, TOKTYPE_TEXT, name);
+}
+
+PCUT_TEST(pipeline_and_conditionals)
+{
+	command_list_t list;
+	prepare("a<in|b>>out&&c||d;e", 13);
+	PCUT_ASSERT_ERRNO_VAL(EOK, tok_parse(tokens, 13, &list));
+	PCUT_ASSERT_INT_EQUALS(5, list.count);
+	PCUT_ASSERT_STR_EQUALS("in", list.commands[0].input);
+	PCUT_ASSERT_INT_EQUALS(TOKTYPE_PIPE, list.commands[0].next);
+	PCUT_ASSERT_STR_EQUALS("out", list.commands[1].output);
+	PCUT_ASSERT_TRUE(list.commands[1].append);
+	PCUT_ASSERT_INT_EQUALS(TOKTYPE_AND, list.commands[1].next);
+	PCUT_ASSERT_INT_EQUALS(TOKTYPE_OR, list.commands[2].next);
+	PCUT_ASSERT_INT_EQUALS(TOKTYPE_SEMI, list.commands[3].next);
+	PCUT_ASSERT_STR_EQUALS("e", list.commands[4].argv[0]);
+	PCUT_ASSERT_NULL(list.commands[4].argv[1]);
+	tok_list_fini(&list);
+}
+
+PCUT_TEST(original_redirection)
+{
+	command_list_t list;
+	prepare("from a | cat | to 'x y'", 13);
+	PCUT_ASSERT_ERRNO_VAL(EOK, tok_parse(tokens, 13, &list));
+	PCUT_ASSERT_INT_EQUALS(1, list.count);
+	PCUT_ASSERT_STR_EQUALS("a", list.commands[0].input);
+	PCUT_ASSERT_STR_EQUALS("x y", list.commands[0].output);
+	PCUT_ASSERT_STR_EQUALS("cat", list.commands[0].argv[0]);
+	tok_list_fini(&list);
+}
+
+PCUT_TEST(invalid_syntax)
+{
+	const char *invalid[] = {
+		"a &&", "a; | b", "a > b > c", "a | b < c", "a || || b",
+		"a > b | c", "from a |", "| b", "a >"
+	};
+	PCUT_ASSERT_ERRNO_VAL(EOK, tok_init(&tokenizer, "", tokens, MAX_TOKENS));
+	for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+		command_list_t list;
+		size_t n;
+		tok_fini(&tokenizer);
+		PCUT_ASSERT_ERRNO_VAL(EOK, tok_init(&tokenizer, invalid[i],
+		    tokens, MAX_TOKENS));
+		PCUT_ASSERT_ERRNO_VAL(EOK, tok_tokenize(&tokenizer, &n));
+		PCUT_ASSERT_ERRNO_VAL(EINVAL, tok_parse(tokens, n, &list));
+	}
+}
+
 PCUT_MAIN();

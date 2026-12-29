@@ -45,6 +45,7 @@
 #include "entry.h"
 #include "cat.h"
 #include "cmds.h"
+#include "input.h"
 
 static const char *cmdname = "cat";
 #define CAT_VERSION "0.0.1"
@@ -87,7 +88,8 @@ void help_cmd_cat(unsigned int level)
 	} else {
 		help_cmd_cat(HELP_SHORT);
 		printf(
-		    "Usage:  %s [options] <file1> [file2] [...]\n"
+		    "Usage:  %s [options] [file ...]\n"
+		    "With no files, read redirected or piped input.\n"
 		    "Options:\n"
 		    "  -h, --help       A short option summary\n"
 		    "  -v, --version    Print version information and exit\n"
@@ -180,11 +182,12 @@ static void paged_char(char32_t c)
 static unsigned int cat_file(const char *fname, size_t blen, bool hex,
     off64_t head, off64_t tail, bool tail_first)
 {
-	int fd, count = 0, reads = 0;
+	int fd;
+	off64_t count = 0;
 	size_t bytes;
 	char *buff = NULL;
 	size_t i;
-	size_t offset = 0, copied_bytes = 0;
+	mbstate_t state = { 0 };
 	off64_t file_size = 0, length = 0;
 	aoff64_t pos = 0;
 	errno_t rc;
@@ -193,8 +196,8 @@ static unsigned int cat_file(const char *fname, size_t blen, bool hex,
 
 	if (reading_stdin) {
 		fd = fileno(stdin);
-		/* Allow storing the whole UTF-8 character. */
-		blen = STR_BOUNDS(1);
+		if (!input_redirected())
+			blen = 1;
 	} else {
 		errno_t rc = vfs_lookup_open(fname, WALK_REGULAR, MODE_READ, &fd);
 		if (rc != EOK) {
@@ -207,8 +210,9 @@ static unsigned int cat_file(const char *fname, size_t blen, bool hex,
 		return 1;
 	}
 
-	if (NULL == (buff = (char *) malloc(blen + 1))) {
-		vfs_put(fd);
+	if (NULL == (buff = (char *) malloc(blen))) {
+		if (!reading_stdin)
+			vfs_put(fd);
 		printf("Unable to allocate enough memory to read %s\n",
 		    fname);
 		return 1;
@@ -218,7 +222,8 @@ static unsigned int cat_file(const char *fname, size_t blen, bool hex,
 		vfs_stat_t st;
 
 		if (vfs_stat(fd, &st) != EOK) {
-			vfs_put(fd);
+			if (!reading_stdin)
+				vfs_put(fd);
 			free(buff);
 			printf("Unable to vfs_stat %d\n", fd);
 			return 1;
@@ -244,57 +249,40 @@ static unsigned int cat_file(const char *fname, size_t blen, bool hex,
 		length = head;
 
 	do {
-		size_t bytes_to_read;
-		if (reading_stdin) {
-			bytes_to_read = 1;
-		} else {
-			if ((length != CAT_FULL_FILE) &&
-			    (length - (off64_t)count <= (off64_t)(blen - copied_bytes))) {
-				bytes_to_read = (size_t) (length - count);
-			} else {
-				bytes_to_read = blen - copied_bytes;
-			}
-		}
+		size_t bytes_to_read = blen;
+		if (length != CAT_FULL_FILE && length - count < (off64_t)blen)
+			bytes_to_read = (size_t)(length - count);
+		rc = vfs_read(fd, &pos, buff, bytes_to_read, &bytes);
+		if (rc != EOK || !bytes)
+			break;
 
-		rc = vfs_read(fd, &pos, buff + copied_bytes, bytes_to_read,
-		    &bytes);
-		copied_bytes = 0;
-
-		if (rc == EOK && bytes > 0) {
-			buff[bytes] = '\0';
-			offset = 0;
+		if (hex) {
 			for (i = 0; i < bytes && !should_quit; i++) {
-				if (hex) {
-					paged_char(hexchars[((uint8_t)buff[i]) / 16]);
-					paged_char(hexchars[((uint8_t)buff[i]) % 16]);
-					paged_char(((count + i + 1) & 0xf) == 0 ? '\n' : ' ');
-				} else {
-					char32_t c = str_decode(buff, &offset, bytes);
-					if (c == 0) {
-						/* Reached end of string */
-						break;
-					} else if (c == U_SPECIAL && offset + 2 >= (size_t)bytes) {
-						/*
-						 * If an extended character is cut off due to the size of the buffer,
-						 * we will copy it over to the next buffer so it can be read correctly.
-						 */
-						copied_bytes = bytes - offset + 1;
-						memcpy(buff, buff + offset - 1, copied_bytes);
-						break;
-					}
-					paged_char(c);
-				}
-
+				paged_char(hexchars[(uint8_t)buff[i] / 16]);
+				paged_char(hexchars[(uint8_t)buff[i] % 16]);
+				paged_char(((count + i + 1) & 0xf) == 0 ? '\n' : ' ');
 			}
-			count += bytes;
-			reads++;
+		} else if (!number && !paging_enabled && output_redirected()) {
+			if (fwrite(buff, 1, bytes, stdout) != bytes) {
+				rc = EIO;
+				break;
+			}
+		} else {
+			size_t offset = 0;
+			while (offset < bytes && !should_quit) {
+				char32_t c = str_decode_r(buff, &offset, bytes,
+				    U_SPECIAL, &state);
+				if (c)
+					paged_char(c);
+			}
 		}
-
-		if (reading_stdin)
+		count += bytes;
+		if (reading_stdin && !input_redirected())
 			fflush(stdout);
-	} while (rc == EOK && bytes > 0 && !should_quit && (count < length || length == CAT_FULL_FILE));
+	} while (!should_quit && (length == CAT_FULL_FILE || count < length));
 
-	vfs_put(fd);
+	if (!reading_stdin)
+		vfs_put(fd);
 	if (rc != EOK) {
 		printf("Error reading %s\n", fname);
 		free(buff);
@@ -329,8 +317,8 @@ int cmd_cat(char **argv)
 	console_cols = 0;
 	console_rows = 0;
 	should_quit = false;
-	dash_represents_stdin = false;
-	console = console_init(stdin, stdout);
+	dash_represents_stdin = input_redirected();
+	console = tinput_console(input_editor());
 	number = false;
 	lineno = 0;
 	/* This enables printing of the first number. */
@@ -389,7 +377,7 @@ int cmd_cat(char **argv)
 
 	argc -= optind;
 
-	if (argc < 1) {
+	if (argc < 1 && !input_redirected()) {
 		printf("%s - incorrect number of arguments. Try `%s --help'\n",
 		    cmdname, cmdname);
 		return CMD_FAILURE;
@@ -398,7 +386,7 @@ int cmd_cat(char **argv)
 	if (buffer < 4)
 		buffer = CAT_DEFAULT_BUFLEN;
 
-	if (more) {
+	if (more && !output_redirected()) {
 		rc = console_get_size(console, &cols, &rows);
 		if (rc != EOK) {
 			printf("%s - cannot get console size\n", cmdname);
@@ -409,6 +397,9 @@ int cmd_cat(char **argv)
 		paging_enabled = true;
 		newpage();
 	}
+
+	if (!argc)
+		return cat_file("-", buffer, hex, head, tail, tailFirst);
 
 	for (i = optind; argv[i] != NULL && !should_quit; i++)
 		ret += cat_file(argv[i], buffer, hex, head, tail, tailFirst);

@@ -33,18 +33,13 @@
 #include <stdlib.h>
 #include <str.h>
 #include <io/console.h>
-#include <io/keycode.h>
 #include <io/style.h>
 #include <io/color.h>
-#include <vfs/vfs.h>
-#include <clipboard.h>
 #include <macros.h>
 #include <errno.h>
-#include <assert.h>
 #include <stdbool.h>
 #include <tinput.h>
 #include <adt/odict.h>
-#include <adt/list.h>
 
 #include "config.h"
 #include "compl.h"
@@ -59,333 +54,309 @@ extern volatile unsigned int cli_quit;
 
 /** Text input field. */
 static tinput_t *tinput;
+static console_ctrl_t *console;
+static FILE *console_in;
+static FILE *console_out;
+static bool indexed;
+static bool use_color = true;
+static console_color_t prompt_color = COLOR_CYAN;
 
-/* Private helpers */
-static int run_command(char **, cliuser_t *, iostate_t *);
-static void print_pipe_usage(void);
+typedef struct alias_chain {
+	const char *name;
+	const struct alias_chain *parent;
+} alias_chain_t;
 
-typedef struct {
-	link_t alias_hup_link;
-	alias_t *alias;
-} alias_hup_t;
+static errno_t execute(const char *, cliuser_t *, iostate_t *, const alias_chain_t *);
 
-static bool find_alias_hup(alias_t *alias, list_t *alias_hups)
+/** Expand the alias once per chain. Quote the already parsed arguments
+ * before reparsing so a filename cannot become an operator.
+ */
+static errno_t run_command(char **argv, cliuser_t *usr, iostate_t *io,
+    const alias_chain_t *chain)
 {
-	list_foreach(*alias_hups, alias_hup_link, alias_hup_t, link) {
-		if (alias == link->alias) {
-			return true;
+	odlink_t *link = odict_find_eq(&alias_dict, argv[0], NULL);
+	size_t depth = 0;
+	for (const alias_chain_t *p = chain; p; p = p->parent) {
+		if (!str_cmp(p->name, argv[0]))
+			link = NULL;
+		depth++;
+	}
+	if (link) {
+		if (depth >= HUBS_MAX) {
+			cli_error(CL_EFAIL, "Too many nested aliases");
+			return ELIMIT;
 		}
+		alias_t *alias = odict_get_instance(link, alias_t, odict);
+		size_t len = str_size(alias->value) + 1;
+		for (size_t i = 1; argv[i]; i++)
+			len += 2 * str_size(argv[i]) + 3;
+		char *line = malloc(len);
+		if (!line)
+			return ENOMEM;
+		str_cpy(line, len, alias->value);
+		for (size_t i = 1; argv[i]; i++) {
+			char *escaped = tok_escape(argv[i]);
+			if (!escaped) {
+				free(line);
+				return ENOMEM;
+			}
+			str_append(line, len, " ");
+			str_append(line, len, *escaped ? escaped : "''");
+			free(escaped);
+		}
+		alias_chain_t current = { argv[0], chain };
+		errno_t rc = execute(line, usr, io, &current);
+		free(line);
+		return rc;
 	}
 
-	return false;
+	int id = is_builtin(argv[0]);
+	if (id >= 0)
+		return run_builtin(id, argv, usr, io) == CMD_SUCCESS ? EOK : EINVAL;
+	id = is_module(argv[0]);
+	if (id >= 0)
+		return run_module(id, argv, io) == CMD_SUCCESS ? EOK : EINVAL;
+	return try_exec(argv[0], argv, io) == 0 ? EOK : EINVAL;
 }
 
-/*
- * Tokenizes input from console, sees if the first word is a built-in, if so
- * invokes the built-in entry point (a[0]) passing all arguments in a[] to
- * the handler
+/** HelenOS has no streaming pipe. Hand completed output to the next
+ * command through an anonymous file. At most two stages are open at once.
  */
-static errno_t process_input_nohup(cliuser_t *usr, list_t *alias_hups, size_t count_executed_hups)
+static errno_t pipeline(command_t *cmd, command_t *last, cliuser_t *usr,
+    iostate_t *base, const alias_chain_t *chain)
 {
-	if (count_executed_hups >= HUBS_MAX) {
-		cli_error(CL_EFAIL, "%s: maximal alias hubs reached\n", PACKAGE_NAME);
-		return ELIMIT;
+	FILE *in = NULL;
+	FILE *out = NULL;
+	errno_t rc = EIO;
+	if (cmd->input) {
+		in = fopen(cmd->input, "r");
+		if (!in) {
+			cli_error(CL_EFAIL, "Cannot read %s", cmd->input);
+			return EIO;
+		}
 	}
 
-	token_t *tokens_buf = calloc(WORD_MAX, sizeof(token_t));
-	if (tokens_buf == NULL)
-		return ENOMEM;
-	token_t *tokens = tokens_buf;
+	for (; cmd <= last; cmd++) {
+		if (cmd != last || cmd->output) {
+			out = cmd != last ? tmpfile() :
+			    fopen(cmd->output, cmd->append ? "a" : "w");
+			if (!out) {
+				cli_error(CL_EFAIL, "Cannot write %s",
+				    cmd->output ? cmd->output : "temporary file");
+				rc = EIO;
+				break;
+			}
+		}
 
-	char *cmd[WORD_MAX];
-	errno_t rc = EOK;
+		iostate_t io = *base;
+		if (in)
+			io.stdin = in;
+		if (out)
+			io.stdout = out;
+		fflush(base->stdout);
+		rc = run_command(cmd->argv, usr, &io, chain);
+		if (in) {
+			fclose(in);
+			in = NULL;
+		}
+		if (out && (fflush(out) != 0 || ferror(out))) {
+			cli_error(CL_EFAIL, "Error writing command output");
+			rc = EIO;
+		}
+		if (rc != EOK || cli_quit || cmd == last)
+			break;
+		if (fseek(out, 0, SEEK_SET) != 0) {
+			rc = EIO;
+			break;
+		}
+		in = out;
+		out = NULL;
+	}
+	if (in)
+		fclose(in);
+	if (out && fclose(out) != 0)
+		rc = EIO;
+	return rc;
+}
+
+static errno_t execute(const char *line, cliuser_t *usr, iostate_t *io,
+    const alias_chain_t *chain)
+{
+	size_t count;
 	tokenizer_t tok;
-	unsigned int i, pipe_count, processed_pipes;
-	unsigned int pipe_pos[2];
-	char *redir_from = NULL;
-	char *redir_to = NULL;
+	command_list_t list;
+	size_t limit = min(str_size(line) + 1, WORD_MAX);
+	token_t *tokens = calloc(limit, sizeof(token_t));
+	if (tokens == NULL)
+		return ENOMEM;
 
-	if (usr->line == NULL) {
-		free(tokens_buf);
-		return EINVAL;
-	}
-
-	rc = tok_init(&tok, usr->line, tokens, WORD_MAX);
+	errno_t rc = tok_init(&tok, line, tokens, limit);
+	if (rc == EOK)
+		rc = tok_tokenize(&tok, &count);
+	if (rc == EOK)
+		rc = tok_parse(tokens, count, &list);
+	free(tokens);
 	if (rc != EOK) {
-		goto finit;
+		cli_error(CL_EFAIL, "%s", rc == EINVAL ?
+		    "Check quotes, command separators and redirection paths" :
+		    "Cannot parse command line");
+		tok_fini(&tok);
+		return rc;
 	}
 
-	size_t tokens_length;
-	rc = tok_tokenize(&tok, &tokens_length);
-	if (rc != EOK) {
-		goto finit;
+	token_type_t op = TOKTYPE_SEMI;
+	for (size_t i = 0; i < list.count && !cli_quit; i++) {
+		command_t *first = &list.commands[i];
+		while (list.commands[i].next == TOKTYPE_PIPE)
+			i++;
+		command_t *last = &list.commands[i];
+		if (op == TOKTYPE_SEMI || (op == TOKTYPE_AND && rc == EOK) ||
+		    (op == TOKTYPE_OR && rc != EOK))
+			rc = pipeline(first, last, usr, io, chain);
+		op = last->next;
 	}
 
-	if (tokens_length > 0 && tokens[0].type == TOKTYPE_SPACE) {
-		tokens++;
-		tokens_length--;
-	}
-
-	if (tokens_length > 0 && tokens[tokens_length - 1].type == TOKTYPE_SPACE) {
-		tokens_length--;
-	}
-
-	/*
-	 * Until full support for pipes is implemented, allow for a simple case:
-	 * [from <file> |] command [| to <file>]
-	 *
-	 * First find the pipes and check that there are no more
-	 */
-	for (i = 0, pipe_count = 0; i < tokens_length; i++) {
-		if (tokens[i].type == TOKTYPE_PIPE) {
-			if (pipe_count >= 2) {
-				print_pipe_usage();
-				rc = ENOTSUP;
-				goto finit;
-			}
-			pipe_pos[pipe_count] = i;
-			pipe_count++;
-		}
-	}
-
-	unsigned int cmd_token_start = 0;
-	unsigned int cmd_token_end = tokens_length;
-
-	processed_pipes = 0;
-
-	/* Check if the first part (from <file> |) is present */
-	if (pipe_count > 0 && (pipe_pos[0] == 3 || pipe_pos[0] == 4) && str_cmp(tokens[0].text, "from") == 0) {
-		/* Ignore the first three tokens (from, file, pipe) and set from */
-		redir_from = tokens[2].text;
-		cmd_token_start = pipe_pos[0] + 1;
-		processed_pipes++;
-	}
-
-	/* Check if the second part (| to <file>) is present */
-	if ((pipe_count - processed_pipes) > 0 &&
-	    (pipe_pos[processed_pipes] == tokens_length - 4 ||
-	    (pipe_pos[processed_pipes] == tokens_length - 5 &&
-	    tokens[tokens_length - 4].type == TOKTYPE_SPACE)) &&
-	    str_cmp(tokens[tokens_length - 3].text, "to") == 0) {
-		/* Ignore the last three tokens (pipe, to, file) and set to */
-		redir_to = tokens[tokens_length - 1].text;
-		cmd_token_end = pipe_pos[processed_pipes];
-		processed_pipes++;
-	}
-
-	if (processed_pipes != pipe_count) {
-		print_pipe_usage();
-		rc = ENOTSUP;
-		goto finit;
-	}
-
-	/* Convert tokens of the command to string array */
-	unsigned int cmd_pos = 0;
-	for (i = cmd_token_start; i < cmd_token_end; i++) {
-		if (tokens[i].type != TOKTYPE_SPACE) {
-			cmd[cmd_pos++] = tokens[i].text;
-		}
-	}
-	cmd[cmd_pos++] = NULL;
-
-	if (cmd[0] == NULL) {
-		print_pipe_usage();
-		rc = ENOTSUP;
-		goto finit;
-	}
-
-	/* test if the passed cmd is an alias */
-	odlink_t *alias_link = odict_find_eq(&alias_dict, (void *)cmd[0], NULL);
-	if (alias_link != NULL) {
-		alias_t *data = odict_get_instance(alias_link, alias_t, odict);
-		/* check if the alias already has been resolved once */
-		if (!find_alias_hup(data, alias_hups)) {
-			alias_hup_t *hup = (alias_hup_t *)calloc(1, sizeof(alias_hup_t));
-			if (hup == NULL) {
-				cli_error(CL_EFAIL, "%s: cannot allocate alias structure\n", PACKAGE_NAME);
-				rc = ENOMEM;
-				goto finit;
-			}
-
-			hup->alias = data;
-			list_append(&hup->alias_hup_link, alias_hups);
-
-			char *oldLine = usr->line;
-			const size_t input_length = str_size(usr->line) - str_size(cmd[0]) + str_size(data->value) + 1;
-			usr->line = (char *)malloc(input_length);
-			if (usr->line == NULL) {
-				cli_error(CL_EFAIL, "%s: cannot allocate input structure\n", PACKAGE_NAME);
-				rc = ENOMEM;
-				goto finit;
-			}
-
-			usr->line[0] = '\0';
-
-			unsigned int cmd_replace_index = cmd_token_start;
-			for (i = 0; i < tokens_length; i++) {
-				if (i == cmd_replace_index) {
-					/* if there is a pipe symbol than cmd_token_start will point at the SPACE after the pipe symbol */
-					if (tokens[i].type == TOKTYPE_SPACE) {
-						cmd_replace_index++;
-						str_append(usr->line, input_length, tokens[i].text);
-						continue;
-					}
-
-					str_append(usr->line, input_length, data->value);
-				} else {
-					str_append(usr->line, input_length, tokens[i].text);
-				}
-			}
-
-			/* reprocess input after string replace */
-			rc = process_input_nohup(usr, alias_hups, count_executed_hups + 1);
-			usr->line = oldLine;
-			goto finit;
-		}
-	}
-
-	iostate_t new_iostate = {
-		.stdin = stdin,
-		.stdout = stdout,
-		.stderr = stderr
-	};
-
-	FILE *from = NULL;
-	FILE *to = NULL;
-
-	if (redir_from) {
-		from = fopen(redir_from, "r");
-		if (from == NULL) {
-			printf("Cannot open file %s\n", redir_from);
-			rc = errno;
-			goto finit_with_files;
-		}
-		new_iostate.stdin = from;
-	}
-
-	if (redir_to) {
-		to = fopen(redir_to, "w");
-		if (to == NULL) {
-			printf("Cannot open file %s\n", redir_to);
-			rc = errno;
-			goto finit_with_files;
-		}
-		new_iostate.stdout = to;
-	}
-
-	if (run_command(cmd, usr, &new_iostate) == 0) {
-		rc = EOK;
-	} else {
-		rc = EINVAL;
-	}
-
-finit_with_files:
-	if (from != NULL) {
-		fclose(from);
-	}
-	if (to != NULL) {
-		fclose(to);
-	}
-
-finit:
-	if (NULL != usr->line) {
-		free(usr->line);
-		usr->line = (char *) NULL;
-	}
+	tok_list_fini(&list);
 	tok_fini(&tok);
-	free(tokens_buf);
-
 	return rc;
 }
 
 errno_t process_input(cliuser_t *usr)
 {
-	list_t alias_hups;
-	list_initialize(&alias_hups);
-
-	errno_t rc = process_input_nohup(usr, &alias_hups, 0);
-
-	list_foreach_safe(alias_hups, cur_link, next_link) {
-		alias_hup_t *cur_item = list_get_instance(cur_link, alias_hup_t, alias_hup_link);
-		free(cur_item);
-	}
-
+	if (!usr->line)
+		return EINVAL;
+	errno_t rc = execute(usr->line, usr, get_iostate(), NULL);
+	free(usr->line);
+	usr->line = NULL;
 	return rc;
 }
 
-void print_pipe_usage(void)
+/** Color the line without doing a filesystem lookup on every keystroke. */
+static void highlight(const char32_t *line, uint8_t *colors)
 {
-	printf("Invalid syntax!\n");
-	printf("Usage of redirection (pipes in the future):\n");
-	printf("from filename | command ...\n");
-	printf("from filename | command ... | to filename\n");
-	printf("command ... | to filename\n");
+	bool command = true;
+	bool start = true;
+	char32_t quote = 0;
+	uint8_t color = 0;
 
+	for (size_t i = 0; line[i]; i++) {
+		char32_t c = line[i];
+		if (quote) {
+			colors[i] = COLOR_YELLOW;
+			if (c == quote)
+				quote = 0;
+		} else if (c == '\'' || c == '"') {
+			quote = c;
+			colors[i] = COLOR_YELLOW;
+			command = start = false;
+		} else if (c == ' ') {
+			start = true;
+		} else if (c == '|' || c == ';' || c == '>' || c == '<' ||
+		    (c == '&' && line[i + 1] == '&')) {
+			colors[i] = COLOR_MAGENTA;
+			if (c == '&')
+				colors[++i] = COLOR_MAGENTA;
+			command = c != '>' && c != '<';
+			start = true;
+		} else {
+			if (start)
+				color = command ? COLOR_GREEN : (c == '-' ? COLOR_BLUE : 0);
+			colors[i] = color;
+			command = start = false;
+		}
+	}
 }
 
-int run_command(char **cmd, cliuser_t *usr, iostate_t *new_iostate)
+/** Change console attributes only while writing to the original terminal. */
+void input_color(console_color_t color)
 {
-	int id = 0;
+	if (!indexed || !use_color || stdout != console_out)
+		return;
+	console_flush(console);
+	if (color == COLOR_BLACK)
+		console_set_style(console, STYLE_NORMAL);
+	else
+		console_set_color(console, COLOR_BLACK, color, CATTR_BRIGHT);
+}
 
-	/* We have rubbish */
-	if (NULL == cmd[0]) {
-		return CL_ENOENT;
+void input_set_color(bool enabled, console_color_t color)
+{
+	use_color = enabled;
+	prompt_color = color;
+}
+
+bool input_colors(void)
+{
+	return indexed && use_color;
+}
+
+tinput_t *input_editor(void)
+{
+	return tinput;
+}
+
+bool input_redirected(void)
+{
+	return stdin != console_in;
+}
+
+bool output_redirected(void)
+{
+	return stdout != console_out;
+}
+
+void input_clear(void)
+{
+	if (console && stdout == console_out) {
+		console_flush(console);
+		console_clear(console);
 	}
-
-	/* Is it a builtin command ? */
-	if ((id = (is_builtin(cmd[0]))) > -1) {
-		return run_builtin(id, cmd, usr, new_iostate);
-	}
-
-	/* Is it a module ? */
-	if ((id = (is_module(cmd[0]))) > -1) {
-		return run_module(id, cmd, new_iostate);
-	}
-
-	/* See what try_exec thinks of it */
-	return try_exec(cmd[0], cmd, new_iostate);
 }
 
 void get_input(cliuser_t *usr)
 {
 	char *str;
-	errno_t rc;
-
-	tinput_set_prompt(tinput, usr->prompt);
-
-	rc = tinput_read(tinput, &str);
-	if (rc == ENOENT) {
-		/* User requested exit */
-		cli_quit = 1;
-		putchar('\n');
-		return;
-	}
-
+	tinput_set_highlighter(tinput, usr->lasterr == EOK ? prompt_color :
+	    COLOR_RED, input_colors() ? highlight : NULL);
+	errno_t rc = tinput_set_prompt(tinput, usr->prompt);
+	if (rc == EOK)
+		rc = tinput_read(tinput, &str);
 	if (rc != EOK) {
-		/* Error in communication with console */
+		if (rc == ENOENT)
+			putchar('\n');
+		else
+			fprintf(stderr, "%s: Cannot read console input.\n", progname);
 		cli_quit = 1;
 		return;
 	}
 
-	/* Check for empty input. */
-	if (str_cmp(str, "") == 0) {
+	const char *p = str;
+	while (*p == ' ')
+		p++;
+	if (*p == '\0') {
 		free(str);
 		return;
 	}
-
 	usr->line = str;
-	return;
 }
 
 int input_init(void)
 {
+	sysarg_t caps;
 	tinput = tinput_new();
-	if (tinput == NULL) {
-		printf("Failed to initialize input.\n");
+	if (!tinput)
 		return 1;
-	}
-
+	console = tinput_console(tinput);
+	console_in = stdin;
+	console_out = stdout;
+	indexed = console_get_color_cap(console, &caps) == EOK &&
+	    (caps & CONSOLE_CAP_INDEXED);
+	tinput_set_shell_mode(tinput);
 	tinput_set_compl_ops(tinput, &compl_ops);
-
 	return 0;
+}
+
+void input_fini(void)
+{
+	tinput_destroy(tinput);
 }

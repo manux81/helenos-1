@@ -91,6 +91,7 @@ static int cli_init(cliuser_t *usr)
 /* Destructor */
 static void cli_finit(cliuser_t *usr)
 {
+	input_fini();
 	if (NULL != usr->line)
 		free(usr->line);
 	if (NULL != usr->prompt)

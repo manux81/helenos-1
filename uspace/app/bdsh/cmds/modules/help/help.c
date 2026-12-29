@@ -45,6 +45,7 @@
 static const char *cmdname = "help";
 extern const char *progname;
 
+#define HELP_IS_KEYS		3
 #define HELP_IS_COMMANDS	2
 #define HELP_IS_MODULE		1
 #define HELP_IS_BUILTIN		0
@@ -56,6 +57,9 @@ volatile int mod_switch = -1;
 static int is_mod_or_builtin(char *cmd)
 {
 	int rc = HELP_IS_RUBBISH;
+
+	if (str_cmp(cmd, "keys") == 0)
+		return HELP_IS_KEYS;
 
 	if (str_cmp(cmd, "commands") == 0)
 		return HELP_IS_COMMANDS;
@@ -124,37 +128,45 @@ static void help_commands(void)
 	    cmdname, cmdname, cmdname);
 }
 
-/** Display survival tips. ('help' without arguments) */
+static void help_keys(void)
+{
+	printf("Editing a command\n"
+	    "  Left/Right, Ctrl-B/F      Move one character\n"
+	    "  Ctrl-Left/Right, Alt-B/F  Move one word\n"
+	    "  Home/End, Ctrl-A/E        Go to start/end of line\n"
+	    "  Shift + movement          Select text. Ctrl-Shift-A selects all\n"
+	    "  Ctrl-C/X/V                Copy selection, cut or paste\n"
+	    "  Ctrl-U/K                  Cut to start/end of line\n"
+	    "  Ctrl-W, Ctrl-Backspace    Cut previous word\n"
+	    "  Alt-D, Ctrl-Delete        Cut next word\n"
+	    "  Ctrl-Y, Ctrl-T            Restore last cut, swap characters\n"
+	    "  Ctrl-Z, Ctrl-Shift-Z      Undo, redo\n"
+	    "History and completion\n"
+	    "  Up/Down                   Recall by prefix. Down restores the draft\n"
+	    "  Ctrl-P/N                  Browse all commands\n"
+	    "  Ctrl-R                    Search history. Type to filter\n"
+	    "  Ctrl-R/S, Up/Down         Older/newer match during a search\n"
+	    "  Enter, Tab, Esc           Run match, edit match, cancel search\n"
+	    "  Right at end              Accept a dim suggestion\n"
+	    "  Tab, Ctrl-Tab             Complete, cycle forward/back. Esc cancels\n"
+	    "  Ctrl-L                    Clear screen and redraw the line\n"
+	    "  Ctrl-C without selection  Discard input\n"
+	    "  Ctrl-D                    Delete at cursor, exit on empty line\n");
+}
+
 static void help_survival(void)
 {
 	print_wrapped_console(
-	    "Don't panic!\n\n"
-
-	    "This is Bdsh, the Brain dead shell, the HelenOS "
-	    "command-line interface. Bdsh allows you to enter "
-	    "commands and supports history (Up, Down arrow keys), "
-	    "line editing (Left Arrow, Right Arrow, Home, End, Backspace), "
-	    "selection (Shift + movement keys), copy and paste (Ctrl-C, "
-	    "Ctrl-V). You can also click your mouse within the input line "
-	    "to seek and use your mouse wheel to scroll through history.\n\n"
-
-	    "The most basic filesystem commands are Bdsh builtins. Type "
-	    "'help commands' [Enter] to see the list of Bdsh builtin commands. "
-	    "Other commands are external executables located in the /app "
-	    "directory. Type 'ls /app' [Enter] to see their list. "
-	    "You can execute an external command simply "
-	    "by entering its name. E.g., type 'nav' [Enter] to start "
-	    "Navigator, HelenOS interactive file manager).\n\n"
-
-	    "If you are not running in GUI mode, (where you can start "
-	    "multiple Terminal windows,) HelenOS console supports "
-	    "virtual consoles (VCs). You can switch between "
-	    "these using the F1-F11 keys.\n\n"
-
-	    "This is but a small glimpse of what you can do with HelenOS. "
-	    "To learn more please point your browser to the HelenOS User's "
-	    "Guide: https://www.helenos.org/wiki/UsersGuide\n\n",
-	    ALIGN_LEFT);
+	    "Type 'help keys' for keyboard shortcuts or 'help commands' for "
+	    "built-ins. Use 'help ls extended' for detailed command help. "
+	    "External programs live in /app. Commands in a volume's Commands "
+	    "directory can also be run by name.\n\n"
+	    "Press Tab to complete commands and paths. Type a prefix and press "
+	    "Up to recall a command, or press Ctrl-R to search anywhere in "
+	    "history. Use 'history' to list recent commands and 'color' to see "
+	    "the available prompt colors.\n\n"
+	    "Page Up and Page Down scroll the terminal. Outside the desktop "
+	    "use F1-F11 to switch virtual consoles.\n", ALIGN_LEFT);
 }
 
 int cmd_help(char *argv[])
@@ -184,6 +196,9 @@ int cmd_help(char *argv[])
 		case HELP_IS_RUBBISH:
 			printf("Invalid topic %s\n", argv[1]);
 			return CMD_FAILURE;
+		case HELP_IS_KEYS:
+			help_keys();
+			return CMD_SUCCESS;
 		case HELP_IS_COMMANDS:
 			help_commands();
 			return CMD_SUCCESS;

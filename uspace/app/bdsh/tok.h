@@ -29,10 +29,20 @@
 #ifndef TOK_H
 #define TOK_H
 
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+
 typedef enum {
 	TOKTYPE_TEXT,
 	TOKTYPE_PIPE,
-	TOKTYPE_SPACE
+	TOKTYPE_SPACE,
+	TOKTYPE_SEMI,
+	TOKTYPE_AND,
+	TOKTYPE_OR,
+	TOKTYPE_IN,
+	TOKTYPE_OUT,
+	TOKTYPE_APPEND
 } token_type_t;
 
 typedef struct {
@@ -45,25 +55,37 @@ typedef struct {
 } token_t;
 
 typedef struct {
-	char *in;
-	size_t in_offset;
-	size_t last_in_offset;
-	size_t in_char_offset;
-	size_t last_in_char_offset;
-
+	const char *in;
 	char *outbuf;
-	size_t outbuf_offset;
-	size_t outbuf_size;
-	size_t outbuf_last_start;
-
 	token_t *outtok;
-	token_type_t current_type;
-	size_t outtok_offset;
 	size_t outtok_size;
 } tokenizer_t;
 
-extern errno_t tok_init(tokenizer_t *, char *, token_t *, size_t);
+/** Simple commands and their following operators. All strings are owned
+ * by the tokenizer, so keep it alive as long as the command list.
+ */
+typedef struct {
+	char **argv;
+	char *input;
+	char *output;
+	bool append;
+	token_type_t next;
+} command_t;
+
+typedef struct {
+	command_t *commands;
+	size_t count;
+	char **args;
+} command_list_t;
+
+extern errno_t tok_parse(token_t *, size_t, command_list_t *);
+extern void tok_list_fini(command_list_t *);
+extern errno_t tok_init(tokenizer_t *, const char *, token_t *, size_t);
 extern void tok_fini(tokenizer_t *);
 extern errno_t tok_tokenize(tokenizer_t *, size_t *);
+extern errno_t tok_tokenize_partial(tokenizer_t *, size_t *);
+extern bool tok_separator(token_type_t);
+extern bool tok_redirection(token_type_t);
+extern char *tok_escape(const char *);
 
 #endif

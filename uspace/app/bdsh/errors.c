@@ -36,6 +36,7 @@
 #include "errors.h"
 #include "errstr.h"
 #include "scli.h"
+#include "input.h"
 
 volatile int cli_errno = CL_EOK;
 extern volatile unsigned int cli_quit;
@@ -64,6 +65,7 @@ static const char *err2str(int err)
 void cli_error(int err, const char *fmt, ...)
 {
 	va_list vargs;
+	input_color(COLOR_RED);
 	va_start(vargs, fmt);
 	vprintf(fmt, vargs);
 	va_end(vargs);
@@ -72,6 +74,8 @@ void cli_error(int err, const char *fmt, ...)
 		printf(" (%s)\n", err2str(err));
 	else
 		printf(" (Unknown Error %d)\n", err);
+
+	input_color(COLOR_BLACK);
 
 	/*
 	 * If fatal, raise cli_quit so that we try to exit

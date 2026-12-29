@@ -29,6 +29,7 @@
 #ifndef INPUT_H
 #define INPUT_H
 
+#include <tinput.h>
 #include "cmds/cmds.h"
 
 /* prototypes */
@@ -36,5 +37,13 @@
 extern void get_input(cliuser_t *);
 extern errno_t process_input(cliuser_t *);
 extern int input_init(void);
+extern void input_fini(void);
+extern tinput_t *input_editor(void);
+extern void input_clear(void);
+extern void input_color(console_color_t);
+extern void input_set_color(bool, console_color_t);
+extern bool input_colors(void);
+extern bool input_redirected(void);
+extern bool output_redirected(void);
 
 #endif

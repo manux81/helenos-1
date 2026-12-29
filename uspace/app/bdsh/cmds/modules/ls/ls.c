@@ -50,6 +50,7 @@
 #include "util.h"
 #include "entry.h"
 #include "cmds.h"
+#include "input.h"
 
 static const char *cmdname = "ls";
 
@@ -117,9 +118,12 @@ static errno_t ls_print(struct dir_elem_t *de)
 		*sep = '\0';
 
 		printf("%-40s\t%*s %2s\n", de->name, width - 3, fsize, sep + 1);
-	} else if (de->s.is_directory)
-		printf("%-40s\t%*s\n", de->name, width, "<dir>");
-	else
+	} else if (de->s.is_directory) {
+		input_color(COLOR_BLUE);
+		printf("%-40s", de->name);
+		input_color(COLOR_BLACK);
+		printf("\t%*s\n", width, "<dir>");
+	} else
 		printf("%-40s\n", de->name);
 
 	return EOK;
@@ -130,7 +134,9 @@ static errno_t ls_print_single_column(struct dir_elem_t *de)
 	if (de->s.is_file) {
 		printf("%s\n", de->name);
 	} else {
+		input_color(COLOR_BLUE);
 		printf("%s/\n", de->name);
+		input_color(COLOR_BLACK);
 	}
 
 	return EOK;
@@ -483,8 +489,8 @@ int cmd_ls(char **argv)
 		}
 		if (ls.recursive)
 			ret = ls_recursive(de.name, dirp);
-		else
-			ret = ls_scan_dir(de.name, dirp, NULL);
+		else if (ls_scan_dir(de.name, dirp, NULL) < 0)
+			ret = CMD_FAILURE;
 
 		closedir(dirp);
 		break;
