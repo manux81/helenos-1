@@ -37,6 +37,7 @@
 #define LIBCLUI_TINPUT_H_
 
 #include <inttypes.h>
+#include <io/color.h>
 #include <io/console.h>
 #include <stdio.h>
 
@@ -95,63 +96,19 @@ typedef struct {
 	tinput_compl_fini_fn fini;
 } tinput_compl_ops_t;
 
-/** Text input field (command line).
- *
- * Applications should treat this structure as opaque.
- */
-typedef struct {
-	/** Console */
-	console_ctrl_t *console;
+/** Editor instance. */
+typedef struct tinput tinput_t;
 
-	/** Prompt string */
-	char *prompt;
+/** Foreground for each character. Zero leaves the console default. */
+typedef void (*tinput_highlight_fn)(const char32_t *, uint8_t *);
 
-	/** Completion ops. */
-	tinput_compl_ops_t *compl_ops;
-
-	/** Buffer holding text currently being edited */
-	char32_t buffer[INPUT_MAX_SIZE + 1];
-
-	/** Linear position on screen where the prompt starts */
-	unsigned prompt_coord;
-	/** Linear position on screen where the text field starts */
-	unsigned text_coord;
-
-	/** Screen dimensions */
-	sysarg_t con_cols;
-	sysarg_t con_rows;
-
-	/** Number of characters in @c buffer */
-	size_t nc;
-
-	/** Caret position within buffer */
-	size_t pos;
-
-	/** Selection mark position within buffer */
-	size_t sel_start;
-
-	/** History (dynamically allocated strings) */
-	char *history[HISTORY_LEN + 1];
-
-	/** Number of entries in @c history, not counting [0] */
-	size_t hnum;
-
-	/** Current position in history */
-	size_t hpos;
-
-	/** @c true if finished with this line (return to caller) */
-	bool done;
-
-	/** @c true if user requested to abort interactive loop */
-	bool exit_clui;
-
-	/** @c true if left shift key is currently held */
-	bool lshift_held;
-
-	/** @c true if right shift key is currently held */
-	bool rshift_held;
-} tinput_t;
-
+extern console_ctrl_t *tinput_console(tinput_t *);
+extern void tinput_set_shell_mode(tinput_t *);
+extern void tinput_set_highlighter(tinput_t *, console_color_t, tinput_highlight_fn);
+extern size_t tinput_history_size(const tinput_t *);
+extern const char *tinput_history_get(const tinput_t *, size_t);
+extern errno_t tinput_history_append(tinput_t *, const char *);
+extern void tinput_history_clear(tinput_t *);
 extern tinput_t *tinput_new(void);
 extern errno_t tinput_set_prompt(tinput_t *, const char *);
 extern void tinput_set_compl_ops(tinput_t *, tinput_compl_ops_t *);

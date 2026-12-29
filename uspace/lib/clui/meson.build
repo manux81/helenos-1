@@ -28,6 +28,10 @@
 
 deps = [ 'clipboard', 'console' ]
 src = files(
+	'src/complete.c',
+	'src/edit.c',
 	'src/nchoice.c',
 	'src/tinput.c',
 )
+
+test_src = files('test/edit.c')
