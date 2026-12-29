@@ -280,6 +280,12 @@ int main(int argc, char *argv[])
 
 	/* Determine source address */
 	rc = inetping_get_srcaddr(&dest_addr, &src_addr);
+	if (rc != EOK && ip_ver == ip_any && dest_addr.version == ip_v6 &&
+	    inet_host_plookup_one(host, ip_v4, &dest_addr, NULL, &errmsg) ==
+	    EOK) {
+		/* The host has an IPv6 address, but there is no route to it */
+		rc = inetping_get_srcaddr(&dest_addr, &src_addr);
+	}
 	if (rc != EOK) {
 		printf("Failed determining source address.\n");
 		goto error;
