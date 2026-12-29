@@ -22,6 +22,7 @@ typedef enum {
 	hwe_resize,
 	hwe_theme,
 	hwe_menu,
+	hwe_maximize,
 	hwe_wm
 } hw_ev_type_t;
 
@@ -75,6 +76,7 @@ extern void hw_minimize(hw_win_t *);
 extern void hw_maximize(hw_win_t *, bool);
 extern void hw_set_caption(hw_win_t *, const char *);
 extern void hw_set_menu(hw_win_t *, const char *);
+extern void hw_set_restart(const char *);
 extern bool hw_has_menus(void);
 extern void hw_set_cursor(hw_win_t *, int);
 extern bool hw_event_get(hw_event_t *, int);

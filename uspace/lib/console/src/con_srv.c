@@ -331,6 +331,25 @@ static void con_set_menu_srv(con_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void con_set_restart_srv(con_srv_t *srv, ipc_call_t *icall)
+{
+	char *text;
+	errno_t rc;
+
+	rc = async_data_write_accept((void **) &text, true, 0,
+	    DATA_XFER_LIMIT, 0, NULL);
+	if (rc != EOK) {
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	rc = ENOTSUP;
+	if (srv->srvs->ops->set_restart != NULL)
+		rc = srv->srvs->ops->set_restart(srv, text);
+	free(text);
+	async_answer_0(icall, rc);
+}
+
 static void con_get_event_srv(con_srv_t *srv, ipc_call_t *icall)
 {
 	errno_t rc;
@@ -545,6 +564,9 @@ errno_t con_conn(ipc_call_t *icall, con_srvs_t *srvs)
 			break;
 		case CONSOLE_SET_MENU:
 			con_set_menu_srv(srv, &call);
+			break;
+		case CONSOLE_SET_RESTART:
+			con_set_restart_srv(srv, &call);
 			break;
 		case CONSOLE_GET_EVENT:
 			con_get_event_srv(srv, &call);

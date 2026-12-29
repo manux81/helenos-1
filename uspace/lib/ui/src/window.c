@@ -73,6 +73,7 @@ static void dwnd_unfocus_event(void *, unsigned);
 static void dwnd_drop_event(void *, gfx_coord2_t *, const char *);
 static void dwnd_appearance_event(void *, uint32_t);
 static void dwnd_menu_event(void *, unsigned);
+static void dwnd_maximize_event(void *);
 
 static display_wnd_cb_t dwnd_cb = {
 	.close_event = dwnd_close_event,
@@ -83,7 +84,8 @@ static display_wnd_cb_t dwnd_cb = {
 	.unfocus_event = dwnd_unfocus_event,
 	.drop_event = dwnd_drop_event,
 	.appearance_event = dwnd_appearance_event,
-	.menu_event = dwnd_menu_event
+	.menu_event = dwnd_menu_event,
+	.maximize_event = dwnd_maximize_event
 };
 
 static void wd_sysmenu_open(ui_wdecor_t *, void *, sysarg_t);
@@ -1262,6 +1264,19 @@ static void dwnd_menu_event(void *arg, unsigned item)
 	/* The callback can destroy the window */
 	if (window->mbar != NULL)
 		ui_menu_bar_shared_select(window->mbar, item);
+	fibril_mutex_unlock(&ui->lock);
+}
+
+/** Handle request to maximize the window. */
+static void dwnd_maximize_event(void *arg)
+{
+	ui_window_t *window = (ui_window_t *) arg;
+	ui_t *ui = window->ui;
+
+	fibril_mutex_lock(&ui->lock);
+	if (window->wdecor != NULL && !window->wdecor->maximized &&
+	    (window->wdecor->style & ui_wds_maximize_btn) != 0)
+		ui_window_send_maximize(window);
 	fibril_mutex_unlock(&ui->lock);
 }
 

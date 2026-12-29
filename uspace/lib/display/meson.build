@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'gfx', 'ipcgfx', 'input' ]
+deps = [ 'gfx', 'ipcgfx', 'input', 'restart' ]
 src = files(
 	'src/display.c',
 	'src/disp_srv.c',

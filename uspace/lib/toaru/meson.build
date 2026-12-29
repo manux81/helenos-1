@@ -1,6 +1,6 @@
 # HelenOS port of the ToaruOS graphics libraries, see LICENSE.toaru
 
-deps = [ 'math', 'display', 'gfx', 'wndmgt', 'input', 'vgfx', 'gfximage' ]
+deps = [ 'math', 'display', 'gfx', 'wndmgt', 'input', 'vgfx', 'gfximage', 'restart' ]
 includes += include_directories('include', 'include/compat')
 
 # Upstream code is kept as close to the original as possible, so relax

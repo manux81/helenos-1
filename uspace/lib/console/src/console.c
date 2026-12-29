@@ -180,6 +180,27 @@ errno_t console_set_menu(console_ctrl_t *ctrl, const char *text)
 	return rc != EOK ? rc : retval;
 }
 
+/** Tell the terminal how to start this program again.
+ *
+ * It is used when the workspace is restored.
+ *
+ * @param ctrl Console
+ * @param text Result of restart_format(), empty if it is not possible
+ * @return EOK on success, ENOTSUP if it is not a terminal in a window or
+ *         an error code
+ */
+errno_t console_set_restart(console_ctrl_t *ctrl, const char *text)
+{
+	async_exch_t *exch = async_exchange_begin(ctrl->output_sess);
+	aid_t req = async_send_0(exch, CONSOLE_SET_RESTART, NULL);
+	errno_t rc = async_data_write_start(exch, text, str_size(text));
+	errno_t retval;
+
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	return rc != EOK ? rc : retval;
+}
+
 errno_t console_get_color_cap(console_ctrl_t *ctrl, sysarg_t *ccap)
 {
 	async_exch_t *exch = async_exchange_begin(ctrl->output_sess);

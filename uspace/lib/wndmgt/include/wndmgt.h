@@ -55,6 +55,10 @@ extern errno_t wndmgt_show_menus(wndmgt_t *, bool);
 extern errno_t wndmgt_get_window_menu(wndmgt_t *, sysarg_t, char **);
 extern errno_t wndmgt_select_menu(wndmgt_t *, sysarg_t, unsigned);
 extern errno_t wndmgt_arrange_windows(wndmgt_t *);
+extern errno_t wndmgt_get_window_restart(wndmgt_t *, sysarg_t, gfx_rect_t *,
+    char **);
+extern errno_t wndmgt_place_window(wndmgt_t *, sysarg_t, gfx_rect_t *);
+extern errno_t wndmgt_maximize_window(wndmgt_t *, sysarg_t);
 
 #endif
 

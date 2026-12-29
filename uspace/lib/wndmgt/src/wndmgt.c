@@ -454,6 +454,92 @@ errno_t wndmgt_arrange_windows(wndmgt_t *wndmgt)
 	return rc;
 }
 
+/** Get what is needed to open a window again.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @param rect Place to store its position and size on the display when it is
+ *             not maximized
+ * @param rtext Place to store new string, see display_set_restart()
+ * @return EOK on success, ENOENT if it cannot be opened or an error code
+ */
+errno_t wndmgt_get_window_restart(wndmgt_t *wndmgt, sysarg_t wnd_id,
+    gfx_rect_t *rect, char **rtext)
+{
+	async_exch_t *exch;
+	ipc_call_t answer;
+	aid_t req;
+	char *text;
+	errno_t rc;
+	errno_t retval;
+
+	text = calloc(1, DATA_XFER_LIMIT + 1);
+	if (text == NULL)
+		return ENOMEM;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	req = async_send_1(exch, WNDMGT_GET_WINDOW_RESTART, wnd_id, &answer);
+	rc = async_data_read_start(exch, text, DATA_XFER_LIMIT);
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	if (rc == EOK)
+		rc = retval;
+	if (rc != EOK) {
+		free(text);
+		return rc;
+	}
+
+	rect->p0.x = (gfx_coord_t) ipc_get_arg1(&answer);
+	rect->p0.y = (gfx_coord_t) ipc_get_arg2(&answer);
+	rect->p1.x = (gfx_coord_t) ipc_get_arg3(&answer);
+	rect->p1.y = (gfx_coord_t) ipc_get_arg4(&answer);
+	*rtext = text;
+	return EOK;
+}
+
+/** Set position and size of a window.
+ *
+ * A window whose size cannot be changed is only moved.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @param rect Rectangle on the display
+ * @return EOK on success, EAGAIN if it was only moved because the program did
+ *         not draw it yet or an error code
+ */
+errno_t wndmgt_place_window(wndmgt_t *wndmgt, sysarg_t wnd_id,
+    gfx_rect_t *rect)
+{
+	async_exch_t *exch;
+	aid_t req;
+	errno_t rc;
+	errno_t retval;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	req = async_send_1(exch, WNDMGT_PLACE_WINDOW, wnd_id, NULL);
+	rc = async_data_write_start(exch, rect, sizeof(*rect));
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	return rc != EOK ? rc : retval;
+}
+
+/** Ask a window to become maximized.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @return EOK on success or an error code
+ */
+errno_t wndmgt_maximize_window(wndmgt_t *wndmgt, sysarg_t wnd_id)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_1_0(exch, WNDMGT_MAXIMIZE_WINDOW, wnd_id);
+	async_exchange_end(exch);
+	return rc;
+}
+
 /** Get window management event.
  *
  * @param wndmgt Window management

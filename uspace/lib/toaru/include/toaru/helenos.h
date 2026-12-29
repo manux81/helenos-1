@@ -28,6 +28,10 @@ extern bool toaru_window_pos(uint32_t wid, int * x, int * y);
  * it has to be in the window. The number of the selected entry comes in message
  * YUTANI_MSG_WINDOW_MENU. */
 extern bool toaru_window_set_menu(uint32_t wid, const char * text);
+/** Say how to start this program again when the workspace is restored: its
+ * directory and arguments with a null pointer at the end. Without arguments it
+ * is not started. Programs which do not call it are started as they were. */
+extern void toaru_set_restart(const char * cwd, const char * const * argv);
 extern bool toaru_set_appearance(uint32_t appearance);
 extern int toaru_drop(uint32_t wid, int x, int y, const char * text);
 

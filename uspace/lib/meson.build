@@ -91,6 +91,7 @@ libs = [
 	'pcut',
 	'pixconv',
 	'posix',
+	'restart',
 	'riff',
 	'scsi',
 	'sif',

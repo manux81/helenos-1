@@ -73,6 +73,8 @@ typedef struct {
 	void (*appearance_event)(void *, uint32_t);
 	/** Menu event: entry of the menu of the window was selected */
 	void (*menu_event)(void *, unsigned);
+	/** Maximize event: the window should become maximized */
+	void (*maximize_event)(void *);
 } display_wnd_cb_t;
 
 #endif

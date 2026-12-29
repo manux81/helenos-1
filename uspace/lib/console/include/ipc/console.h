@@ -53,7 +53,8 @@ typedef enum {
 	CONSOLE_MAP,
 	CONSOLE_UNMAP,
 	CONSOLE_UPDATE,
-	CONSOLE_SET_MENU
+	CONSOLE_SET_MENU,
+	CONSOLE_SET_RESTART
 } console_request_t;
 
 #endif

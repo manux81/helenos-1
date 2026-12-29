@@ -321,6 +321,81 @@ static void wndmgt_select_menu_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void wndmgt_get_window_restart_srv(wndmgt_srv_t *srv,
+    ipc_call_t *icall)
+{
+	gfx_rect_t rect;
+	ipc_call_t call;
+	char *text = NULL;
+	size_t size;
+	size_t len;
+	errno_t rc = ENOTSUP;
+
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+
+	if (srv->ops->get_window_restart != NULL) {
+		rc = srv->ops->get_window_restart(srv->arg,
+		    ipc_get_arg1(icall), &rect, &text);
+	}
+	if (rc != EOK) {
+		async_answer_0(&call, rc);
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	len = str_size(text);
+	rc = async_data_read_finalize(&call, text, len < size ? len : size);
+	free(text);
+	async_answer_4(icall, rc, rect.p0.x, rect.p0.y, rect.p1.x, rect.p1.y);
+}
+
+static void wndmgt_place_window_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	gfx_rect_t rect;
+	ipc_call_t call;
+	size_t size;
+	errno_t rc;
+
+	if (!async_data_write_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+
+	if (size != sizeof(rect)) {
+		async_answer_0(&call, EINVAL);
+		async_answer_0(icall, EINVAL);
+		return;
+	}
+
+	rc = async_data_write_finalize(&call, &rect, size);
+	if (rc != EOK) {
+		async_answer_0(&call, rc);
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	rc = ENOTSUP;
+	if (srv->ops->place_window != NULL) {
+		rc = srv->ops->place_window(srv->arg, ipc_get_arg1(icall),
+		    &rect);
+	}
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_maximize_window_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->maximize_window != NULL)
+		rc = srv->ops->maximize_window(srv->arg, ipc_get_arg1(icall));
+	async_answer_0(icall, rc);
+}
+
 static void wndmgt_get_event_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 {
 	wndmgt_ev_t event;
@@ -412,6 +487,15 @@ void wndmgt_conn(ipc_call_t *icall, wndmgt_srv_t *srv)
 			break;
 		case WNDMGT_ARRANGE_WINDOWS:
 			wndmgt_arrange_windows_srv(srv, &call);
+			break;
+		case WNDMGT_GET_WINDOW_RESTART:
+			wndmgt_get_window_restart_srv(srv, &call);
+			break;
+		case WNDMGT_PLACE_WINDOW:
+			wndmgt_place_window_srv(srv, &call);
+			break;
+		case WNDMGT_MAXIMIZE_WINDOW:
+			wndmgt_maximize_window_srv(srv, &call);
 			break;
 		case WNDMGT_GET_EVENT:
 			wndmgt_get_event_srv(srv, &call);

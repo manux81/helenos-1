@@ -85,6 +85,7 @@ void ds_client_destroy(ds_client_t *client)
 
 	assert(list_empty(&client->windows));
 	ds_display_remove_client(client);
+	free(client->restart);
 	free(client);
 }
 
@@ -391,6 +392,51 @@ errno_t ds_client_post_appearance_event(ds_client_t *client,
 	wevent->window = ewindow;
 	wevent->event.etype = wev_appearance;
 	wevent->event.ev.appearance.appearance = appearance;
+	list_append(&wevent->levents, &client->events);
+
+	/* Notify the client */
+	if (client->cb != NULL && client->cb->ev_pending != NULL)
+		client->cb->ev_pending(client->cb_arg);
+
+	return EOK;
+}
+
+/** Set description how to start the client again.
+ *
+ * @param client Client
+ * @param text Text, see display_set_restart()
+ * @return EOK on success, ENOMEM if out of memory
+ */
+errno_t ds_client_set_restart(ds_client_t *client, const char *text)
+{
+	char *copy = ds_text_dup(text);
+
+	if (copy == NULL)
+		return ENOMEM;
+
+	free(client->restart);
+	client->restart = copy;
+	return EOK;
+}
+
+/** Post maximize event to the client's message queue.
+ *
+ * @param client Client
+ * @param ewindow Window that the message is targetted to
+ *
+ * @return EOK on success or an error code
+ */
+errno_t ds_client_post_maximize_event(ds_client_t *client,
+    ds_window_t *ewindow)
+{
+	ds_window_ev_t *wevent;
+
+	wevent = calloc(1, sizeof(ds_window_ev_t));
+	if (wevent == NULL)
+		return ENOMEM;
+
+	wevent->window = ewindow;
+	wevent->event.etype = wev_maximize;
 	list_append(&wevent->levents, &client->events);
 
 	/* Notify the client */

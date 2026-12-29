@@ -56,6 +56,8 @@ struct display {
 	fibril_condvar_t cv;
 	/** Windows (of display_window_t) */
 	list_t windows;
+	/** The server knows how to start this program again */
+	bool restart_set;
 };
 
 /** Display window structure */
