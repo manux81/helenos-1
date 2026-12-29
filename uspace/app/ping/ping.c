@@ -202,7 +202,12 @@ static errno_t input_fibril(void *arg)
 		errno_t rc;
 		rc = console_get_event(con, &ev);
 		if (rc != EOK) {
-			ping_signal_received(RECEIVED_INTERRUPT);
+			/*
+			 * No more input. A limited number of requests ends
+			 * by itself, the others would never be stopped.
+			 */
+			if (repeat_forever)
+				ping_signal_received(RECEIVED_INTERRUPT);
 			break;
 		}
 
