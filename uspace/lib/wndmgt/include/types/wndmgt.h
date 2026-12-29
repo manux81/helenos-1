@@ -56,6 +56,8 @@ typedef struct {
 	void (*window_removed)(void *, sysarg_t);
 	/** Window changed */
 	void (*window_changed)(void *, sysarg_t);
+	/** The user has pressed the key for the prompt of the desktop */
+	void (*prompt)(void *);
 } wndmgt_cb_t;
 
 /** Window management event type */
@@ -65,7 +67,9 @@ typedef enum {
 	/** Window removed */
 	wmev_window_removed,
 	/** Window changed */
-	wmev_window_changed
+	wmev_window_changed,
+	/** Key for the prompt of the desktop */
+	wmev_prompt
 } wndmgt_ev_type_t;
 
 /** Window management event */

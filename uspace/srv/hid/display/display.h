@@ -101,6 +101,7 @@ extern ds_idevcfg_t *ds_display_next_idevcfg(ds_idevcfg_t *);
 extern void ds_display_add_cursor(ds_display_t *, ds_cursor_t *);
 extern void ds_display_remove_cursor(ds_cursor_t *);
 extern void ds_display_update_max_rect(ds_display_t *);
+extern errno_t ds_display_arrange_windows(ds_display_t *);
 extern void ds_display_crop_max_rect(gfx_rect_t *, gfx_rect_t *);
 extern void ds_display_crop_floating(gfx_rect_t *, gfx_rect_t *);
 extern gfx_context_t *ds_display_get_gc(ds_display_t *);

@@ -219,5 +219,30 @@ errno_t ds_wmclient_post_wnd_changed_event(ds_wmclient_t *wmclient,
 	return EOK;
 }
 
+/** Post event about the key for the prompt to the WM client's message queue.
+ *
+ * @param wmclient WM client
+ *
+ * @return EOK on success or an error code
+ */
+errno_t ds_wmclient_post_prompt_event(ds_wmclient_t *wmclient)
+{
+	ds_wmclient_ev_t *wevent;
+
+	wevent = calloc(1, sizeof(ds_wmclient_ev_t));
+	if (wevent == NULL)
+		return ENOMEM;
+
+	wevent->wmclient = wmclient;
+	wevent->event.etype = wmev_prompt;
+	list_append(&wevent->levents, &wmclient->events);
+
+	/* Notify the client */
+	if (wmclient->cb != NULL && wmclient->cb->ev_pending != NULL)
+		wmclient->cb->ev_pending(wmclient->cb_arg);
+
+	return EOK;
+}
+
 /** @}
  */

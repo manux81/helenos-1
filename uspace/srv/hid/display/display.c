@@ -1105,6 +1105,76 @@ void ds_display_remove_cursor(ds_cursor_t *cursor)
 	cursor->display = NULL;
 }
 
+enum {
+	/** Windows placed side by side at once */
+	max_arranged = 4,
+	/** Half of the space between them */
+	arrange_gap = 4
+};
+
+/** Place windows on the top side by side.
+ *
+ * The first one is on the left. Two windows share the display by halves, more
+ * of them, but at most four, by quarters.
+ *
+ * @param display Display
+ * @return EOK on success, ENOENT if there are no windows
+ */
+errno_t ds_display_arrange_windows(ds_display_t *display)
+{
+	const unsigned other = wndf_popup | wndf_nofocus | wndf_topmost |
+	    wndf_minimized | wndf_system | wndf_avoid | wndf_bottom;
+	ds_window_t *windows[max_arranged];
+	ds_window_t *wnd;
+	gfx_rect_t area = display->max_rect;
+	gfx_rect_t rect;
+	gfx_coord2_t mid;
+	unsigned count = 0;
+	bool left;
+	bool half;
+	errno_t rc = EOK;
+	errno_t rc2;
+
+	wnd = ds_display_first_window(display);
+	while (wnd != NULL && count < max_arranged) {
+		if ((wnd->flags & other) == 0)
+			windows[count++] = wnd;
+		wnd = ds_display_next_window(wnd);
+	}
+
+	if (count == 0)
+		return ENOENT;
+
+	mid.x = (area.p0.x + area.p1.x) / 2;
+	mid.y = (area.p0.y + area.p1.y) / 2;
+
+	for (unsigned i = 0; i < count; i++) {
+		rect = area;
+		left = i == 0 || i == 3;
+		/* The left column has two windows only if there are four */
+		half = left ? count == 4 : count >= 3;
+
+		if (count > 1) {
+			if (left)
+				rect.p1.x = mid.x - arrange_gap;
+			else
+				rect.p0.x = mid.x + arrange_gap;
+		}
+		if (half) {
+			if (i < 2)
+				rect.p1.y = mid.y - arrange_gap;
+			else
+				rect.p0.y = mid.y + arrange_gap;
+		}
+
+		rc2 = ds_window_place(windows[i], &rect);
+		if (rc2 != EOK)
+			rc = rc2;
+	}
+
+	return rc;
+}
+
 /** Update display maximize rectangle.
  *
  * Recalculate the maximize rectangle (the rectangle used for maximized

@@ -727,6 +727,96 @@ PCUT_TEST(display_update_max_rect)
 	ds_display_destroy(disp);
 }
 
+/** ds_display_arrange_windows() asks two windows to share the display */
+PCUT_TEST(display_arrange_windows)
+{
+	ds_display_t *disp;
+	ds_seat_t *seat;
+	ds_client_t *client;
+	ds_window_t *left;
+	ds_window_t *right;
+	ds_window_t *fixed;
+	ds_window_t *wnd;
+	display_wnd_params_t params;
+	display_wnd_ev_t event;
+	errno_t rc;
+
+	rc = ds_display_create(NULL, df_none, &disp);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	rc = ds_seat_create(disp, "Alice", &seat);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	rc = ds_client_create(disp, NULL, NULL, &client);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	disp->rect.p0.x = 0;
+	disp->rect.p0.y = 0;
+	disp->rect.p1.x = 1000;
+	disp->rect.p1.y = 500;
+	disp->max_rect = disp->rect;
+
+	/* There is nothing to arrange */
+	rc = ds_display_arrange_windows(disp);
+	PCUT_ASSERT_ERRNO_VAL(ENOENT, rc);
+
+	display_wnd_params_init(&params);
+	params.flags |= wndf_setpos;
+	params.pos.x = 100;
+	params.pos.y = 50;
+	params.rect.p0.x = 0;
+	params.rect.p0.y = 0;
+	params.rect.p1.x = 200;
+	params.rect.p1.y = 100;
+
+	/* The last window is on the top */
+	rc = ds_window_create(client, &params, &right);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	rc = ds_window_create(client, &params, &left);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	ds_client_purge_window_events(client, left);
+	ds_client_purge_window_events(client, right);
+
+	rc = ds_display_arrange_windows(disp);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	/* Rectangles are relative to the position of the window */
+	rc = ds_client_get_event(client, &wnd, &event);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	PCUT_ASSERT_EQUALS(left, wnd);
+	PCUT_ASSERT_EQUALS(wev_resize, event.etype);
+	PCUT_ASSERT_INT_EQUALS(-100, event.ev.resize.rect.p0.x);
+	PCUT_ASSERT_INT_EQUALS(-50, event.ev.resize.rect.p0.y);
+	PCUT_ASSERT_INT_EQUALS(396, event.ev.resize.rect.p1.x);
+	PCUT_ASSERT_INT_EQUALS(450, event.ev.resize.rect.p1.y);
+
+	rc = ds_client_get_event(client, &wnd, &event);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	PCUT_ASSERT_EQUALS(right, wnd);
+	PCUT_ASSERT_EQUALS(wev_resize, event.etype);
+	PCUT_ASSERT_INT_EQUALS(404, event.ev.resize.rect.p0.x);
+	PCUT_ASSERT_INT_EQUALS(900, event.ev.resize.rect.p1.x);
+
+	ds_window_destroy(left);
+	ds_window_destroy(right);
+
+	/* A window whose size cannot be changed is only moved */
+	params.flags |= wndf_fixed_size;
+	rc = ds_window_create(client, &params, &fixed);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+
+	rc = ds_display_arrange_windows(disp);
+	PCUT_ASSERT_ERRNO_VAL(EOK, rc);
+	PCUT_ASSERT_INT_EQUALS(400, fixed->dpos.x);
+	PCUT_ASSERT_INT_EQUALS(200, fixed->dpos.y);
+
+	ds_window_destroy(fixed);
+	ds_client_destroy(client);
+	ds_seat_destroy(seat);
+	ds_display_destroy(disp);
+}
+
 /** Cropping maximization rectangle from the top */
 PCUT_TEST(display_crop_max_rect_top)
 {

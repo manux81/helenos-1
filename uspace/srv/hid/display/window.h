@@ -74,6 +74,7 @@ extern errno_t ds_window_resize(ds_window_t *, gfx_coord2_t *, gfx_rect_t *);
 extern errno_t ds_window_minimize(ds_window_t *);
 extern errno_t ds_window_unminimize(ds_window_t *);
 extern errno_t ds_window_maximize(ds_window_t *);
+extern errno_t ds_window_place(ds_window_t *, gfx_rect_t *);
 extern errno_t ds_window_unmaximize(ds_window_t *);
 extern void ds_window_calc_resize(ds_window_t *, gfx_coord2_t *,
     gfx_rect_t *);

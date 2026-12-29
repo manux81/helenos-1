@@ -44,6 +44,10 @@ extern int toaru_wm_list(struct toaru_wm_window * list, int max);
 extern void toaru_wm_activate(unsigned long id);
 extern void toaru_wm_close(unsigned long id);
 extern void toaru_wm_minimize(unsigned long id);
+/** Place windows on the top side by side. */
+extern void toaru_wm_arrange(void);
+/** Has the key for the prompt been pressed since the last call? */
+extern bool toaru_wm_prompt(void);
 /** Tell programs started from now if this one shows their menus. */
 extern void toaru_wm_show_menus(bool show);
 /** Menu of a window (see display_window_set_menu()), new string or NULL */

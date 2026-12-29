@@ -390,6 +390,8 @@ errno_t ui_window_create(ui_t *ui, ui_wnd_params_t *params,
 		dparams.flags |= wndf_system;
 	if ((params->flags & ui_wndf_avoid) != 0)
 		dparams.flags |= wndf_avoid;
+	if ((params->style & ui_wds_resizable) == 0)
+		dparams.flags |= wndf_fixed_size;
 
 	/* Windows with a title bar get a frame with shadow */
 	themed = ui->display != NULL && toaru_frame_available() &&

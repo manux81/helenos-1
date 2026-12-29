@@ -47,6 +47,7 @@
 #include "idevcfg.h"
 #include "seat.h"
 #include "window.h"
+#include "wmclient.h"
 
 static void ds_seat_get_pointer_rect(ds_seat_t *, gfx_rect_t *);
 static errno_t ds_seat_repaint_pointer(ds_seat_t *, gfx_rect_t *);
@@ -318,14 +319,35 @@ void ds_seat_switch_focus(ds_seat_t *seat)
  */
 errno_t ds_seat_post_kbd_event(ds_seat_t *seat, kbd_event_t *event)
 {
+	ds_wmclient_t *wmclient;
 	ds_window_t *dwindow;
 	bool alt_or_shift;
+	bool alt;
+	bool ctrl;
 
 	alt_or_shift = event->mods & (KM_SHIFT | KM_ALT);
 	if (event->type == KEY_PRESS && alt_or_shift && event->key == KC_TAB) {
 		/* On Alt-Tab or Shift-Tab, switch focus to next window */
 		ds_seat_switch_focus(seat);
 		return EOK;
+	}
+
+	alt = (event->mods & KM_ALT) != 0;
+	ctrl = (event->mods & KM_CTRL) != 0;
+	if (event->key == KC_SPACE && alt != ctrl &&
+	    (event->mods & KM_SHIFT) == 0) {
+		/*
+		 * Alt-Space and Ctrl-Space belong to the desktop, if there
+		 * is one
+		 */
+		wmclient = ds_display_first_wmclient(seat->display);
+		if (wmclient != NULL) {
+			while (event->type == KEY_PRESS && wmclient != NULL) {
+				(void) ds_wmclient_post_prompt_event(wmclient);
+				wmclient = ds_display_next_wmclient(wmclient);
+			}
+			return EOK;
+		}
 	}
 
 	dwindow = seat->popup;

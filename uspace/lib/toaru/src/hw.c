@@ -695,11 +695,14 @@ extern int toaru_wm_list(struct toaru_wm_window *, int);
 extern void toaru_wm_activate(unsigned long);
 extern void toaru_wm_close(unsigned long);
 extern void toaru_wm_minimize(unsigned long);
+extern void toaru_wm_arrange(void);
+extern bool toaru_wm_prompt(void);
 extern void toaru_wm_show_menus(bool);
 extern char *toaru_wm_menu(unsigned long);
 extern void toaru_wm_select(unsigned long, unsigned);
 
 static bool wm_changed;
+static bool wm_prompt;
 
 static void wm_event(void *arg, sysarg_t id)
 {
@@ -709,10 +712,19 @@ static void wm_event(void *arg, sysarg_t id)
 	event_put(&ev);
 }
 
+static void wm_prompt_event(void *arg)
+{
+	hw_event_t ev = { .type = hwe_wm };
+
+	wm_prompt = true;
+	event_put(&ev);
+}
+
 static wndmgt_cb_t wm_cb = {
 	.window_added = wm_event,
 	.window_removed = wm_event,
-	.window_changed = wm_event
+	.window_changed = wm_event,
+	.prompt = wm_prompt_event
 };
 
 int toaru_wm_open(void)
@@ -726,6 +738,20 @@ int toaru_wm_changed(void)
 
 	wm_changed = false;
 	return r;
+}
+
+bool toaru_wm_prompt(void)
+{
+	bool r = wm_prompt;
+
+	wm_prompt = false;
+	return r;
+}
+
+void toaru_wm_arrange(void)
+{
+	if (wndmgt != NULL)
+		(void) wndmgt_arrange_windows(wndmgt);
 }
 
 int toaru_wm_list(struct toaru_wm_window *list, int max)

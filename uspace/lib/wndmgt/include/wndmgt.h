@@ -54,6 +54,7 @@ extern errno_t wndmgt_close_window(wndmgt_t *, sysarg_t);
 extern errno_t wndmgt_show_menus(wndmgt_t *, bool);
 extern errno_t wndmgt_get_window_menu(wndmgt_t *, sysarg_t, char **);
 extern errno_t wndmgt_select_menu(wndmgt_t *, sysarg_t, unsigned);
+extern errno_t wndmgt_arrange_windows(wndmgt_t *);
 
 #endif
 

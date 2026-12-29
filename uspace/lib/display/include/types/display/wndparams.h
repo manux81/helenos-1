@@ -70,7 +70,9 @@ typedef enum {
 	 * it if one picture consists of more than one drawing operation.
 	 * Without this flag each operation is visible immediately.
 	 */
-	wndf_explicit_update = 0x800
+	wndf_explicit_update = 0x800,
+	/** Size of the window cannot be changed */
+	wndf_fixed_size = 0x1000
 } display_wnd_flags_t;
 
 /** Parameters for a new window.

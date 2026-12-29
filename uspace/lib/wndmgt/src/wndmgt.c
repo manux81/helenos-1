@@ -438,6 +438,22 @@ errno_t wndmgt_close_window(wndmgt_t *wndmgt, sysarg_t wnd_id)
 	return rc;
 }
 
+/** Place windows on the top side by side, at most four of them.
+ *
+ * @param wndmgt Window management session
+ * @return EOK on success, ENOENT if there are no windows or an error code
+ */
+errno_t wndmgt_arrange_windows(wndmgt_t *wndmgt)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_0_0(exch, WNDMGT_ARRANGE_WINDOWS);
+	async_exchange_end(exch);
+	return rc;
+}
+
 /** Get window management event.
  *
  * @param wndmgt Window management
@@ -511,6 +527,10 @@ static void wndmgt_ev_pending(wndmgt_t *wndmgt, ipc_call_t *icall)
 				wndmgt->cb->window_changed(wndmgt->cb_arg,
 				    event.wnd_id);
 			}
+			break;
+		case wmev_prompt:
+			if (wndmgt->cb != NULL && wndmgt->cb->prompt != NULL)
+				wndmgt->cb->prompt(wndmgt->cb_arg);
 			break;
 		}
 	}

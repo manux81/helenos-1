@@ -271,6 +271,15 @@ static void wndmgt_show_menus_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void wndmgt_arrange_windows_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->arrange_windows != NULL)
+		rc = srv->ops->arrange_windows(srv->arg);
+	async_answer_0(icall, rc);
+}
+
 static void wndmgt_get_window_menu_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 {
 	ipc_call_t call;
@@ -400,6 +409,9 @@ void wndmgt_conn(ipc_call_t *icall, wndmgt_srv_t *srv)
 			break;
 		case WNDMGT_SELECT_MENU:
 			wndmgt_select_menu_srv(srv, &call);
+			break;
+		case WNDMGT_ARRANGE_WINDOWS:
+			wndmgt_arrange_windows_srv(srv, &call);
 			break;
 		case WNDMGT_GET_EVENT:
 			wndmgt_get_event_srv(srv, &call);

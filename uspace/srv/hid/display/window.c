@@ -1163,6 +1163,45 @@ errno_t ds_window_unminimize(ds_window_t *wnd)
 	return EOK;
 }
 
+/** Place window to a part of the display.
+ *
+ * Its client is asked to resize it. A window which cannot be so small or whose
+ * size cannot be changed is moved to the middle of the area.
+ *
+ * @param wnd Window
+ * @param area Part of the display
+ * @return EOK on success or an error code
+ */
+errno_t ds_window_place(ds_window_t *wnd, gfx_rect_t *area)
+{
+	gfx_coord2_t size;
+	gfx_coord2_t asize;
+	gfx_coord2_t off;
+	gfx_coord2_t pos;
+	gfx_rect_t nrect;
+
+	gfx_rect_dims(area, &asize);
+
+	if ((wnd->flags & wndf_fixed_size) != 0 ||
+	    asize.x < wnd->min_size.x || asize.y < wnd->min_size.y) {
+		gfx_rect_dims(&wnd->rect, &size);
+		pos.x = area->p0.x + max((asize.x - size.x) / 2, 0) -
+		    wnd->rect.p0.x;
+		pos.y = area->p0.y + max((asize.y - size.y) / 2, 0) -
+		    wnd->rect.p0.y;
+		ds_window_move(wnd, &pos);
+		return EOK;
+	}
+
+	wnd->flags &= ~wndf_maximized;
+
+	/* Rectangle relative to the current position of the window */
+	off.x = -wnd->dpos.x;
+	off.y = -wnd->dpos.y;
+	gfx_rect_translate(&off, area, &nrect);
+	return ds_client_post_resize_event(wnd->client, wnd, &nrect);
+}
+
 /** Maximize window.
  *
  * @param wnd Window

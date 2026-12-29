@@ -49,6 +49,7 @@ typedef enum {
 	WNDMGT_SHOW_MENUS,
 	WNDMGT_GET_WINDOW_MENU,
 	WNDMGT_SELECT_MENU,
+	WNDMGT_ARRANGE_WINDOWS,
 } wndmgt_request_t;
 
 typedef enum {

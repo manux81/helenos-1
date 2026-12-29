@@ -54,6 +54,7 @@ static errno_t dispwm_minimize_window(void *, sysarg_t);
 static errno_t dispwm_show_menus(void *, bool);
 static errno_t dispwm_get_window_menu(void *, sysarg_t, char **);
 static errno_t dispwm_select_menu(void *, sysarg_t, unsigned);
+static errno_t dispwm_arrange_windows(void *);
 
 wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_list = dispwm_get_window_list,
@@ -66,6 +67,7 @@ wndmgt_ops_t wndmgt_srv_ops = {
 	.show_menus = dispwm_show_menus,
 	.get_window_menu = dispwm_get_window_menu,
 	.select_menu = dispwm_select_menu,
+	.arrange_windows = dispwm_arrange_windows,
 };
 
 /** Get window list.
@@ -336,6 +338,24 @@ static errno_t dispwm_select_menu(void *arg, sysarg_t wnd_id, unsigned item)
 	wnd = ds_display_find_window(wmclient->display, wnd_id);
 	if (wnd != NULL)
 		rc = ds_client_post_menu_event(wnd->client, wnd, item);
+	ds_display_unlock(wmclient->display);
+	return rc;
+}
+
+/** Place windows side by side.
+ *
+ * @param arg Argument (WM client)
+ * @return EOK on success or an error code
+ */
+static errno_t dispwm_arrange_windows(void *arg)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	errno_t rc;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_arrange_windows()");
+
+	ds_display_lock(wmclient->display);
+	rc = ds_display_arrange_windows(wmclient->display);
 	ds_display_unlock(wmclient->display);
 	return rc;
 }
