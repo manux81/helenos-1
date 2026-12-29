@@ -410,7 +410,7 @@ static bool try_app(const char *path, const bool *cancel, strbuf_t *out)
 		    "leave them out, and call create_app again:\n");
 	} else {
 		strbuf_add(out, "It was installed, it is open now and it is in "
-		    "the menu Applications. Its output:\n");
+		    "App.ai. Its output:\n");
 	}
 	strbuf_add(out, strbuf_get(&output));
 	strbuf_free(&output);

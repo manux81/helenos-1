@@ -12,7 +12,7 @@ local show_versions = require "app-versions"
 
 local C = ui.colors
 local NAME = "App.ai"
-local CELL_W, CELL_H = 124, 126 -- the smallest place for an application
+local CELL_W, CELL_H = 124, 138 -- the smallest place for an application
 local TILE, GLYPH = 72, 40
 local MOVE = 6 -- pixels, less than that is a click
 local HOLD = 0.6 -- seconds of a long press
@@ -25,6 +25,7 @@ local win = ui.window { title = NAME, mode = "floating", icon = "widgets",
 local items, signature = {}, nil -- everything, in the order of the user
 local shown = {} -- what is visible now
 local category = "All"
+local group -- the open group, its name
 local selected -- index in shown, chosen by the keyboard
 local over -- index in shown, under the pointer
 local editing = false -- removing and moving of applications
@@ -41,7 +42,7 @@ local CATEGORIES = {
 	{ "Widgets", function(i) return i.widget and not i.removed end },
 	{ "Commands", function(i) return i.kind == "Commands" and not i.removed end },
 	{ "Made with AI", function(i) return i.ai and not i.removed end },
-	{ "System", library.is_system },
+	{ "System", function(i) return library.is_system(i) end },
 	{ "Removed", function(i) return i.removed end }
 }
 
@@ -49,17 +50,28 @@ local CATEGORIES = {
 
 local search -- the field, defined below
 
+local function in_category(item)
+	for _, c in ipairs(CATEGORIES) do
+		if c[1] == category then return c[2](item) end
+	end
+end
+
+local function is_shown(item, text)
+	if text ~= "" then
+		return not item.members and in_category(item) and
+			item.title:lower():find(text, 1, true)
+	elseif group then
+		return item.group == group and not item.removed
+	end
+	-- Groups are only among everything, categories are groups themselves
+	return in_category(item) and (category ~= "All" or not item.group)
+end
+
 local function filter()
 	local text = target and "" or search.text:lower()
 	shown = {}
-	for _, c in ipairs(CATEGORIES) do
-		if c[1] == category then
-			for _, item in ipairs(items) do
-				if c[2](item) and item.title:lower():find(text, 1, true) then
-					shown[#shown + 1] = item
-				end
-			end
-		end
+	for _, item in ipairs(items) do
+		if is_shown(item, text) then shown[#shown + 1] = item end
 	end
 	selected, over = nil, nil
 	win.dirty = true
@@ -79,9 +91,33 @@ local function used_categories()
 	return res
 end
 
+-- Put items with the same group together. One item is not worth a group.
+local function add_groups(list)
+	local groups, order = {}, {}
+	for _, item in ipairs(list) do
+		if item.group and not item.removed then
+			if not groups[item.group] then
+				groups[item.group] = {}
+				order[#order + 1] = item.group
+			end
+			table.insert(groups[item.group], item)
+		end
+	end
+	for _, name in ipairs(order) do
+		if #groups[name] > 1 then
+			list[#list + 1] = { key = "group:" .. name, title = name,
+				members = groups[name] }
+		else
+			groups[name][1].group = nil
+		end
+	end
+	if group and not (groups[group] and #groups[group] > 1) then group = nil end
+end
+
 local function load_items()
 	local list
 	list, signature = library.list()
+	add_groups(list)
 	local place = {}
 	for i, key in ipairs(ui.load("app-ai", {})) do place[key] = i end
 	for i, item in ipairs(list) do
@@ -102,11 +138,11 @@ end
 -- Remember the order after applications which are shown were moved. The others
 -- stay where they were.
 local function save_order()
-	local is_shown, count = {}, 0
-	for _, item in ipairs(shown) do is_shown[item] = true end
+	local moved, count = {}, 0
+	for _, item in ipairs(shown) do moved[item] = true end
 	local keys = {}
 	for i, item in ipairs(items) do
-		if is_shown[item] then
+		if moved[item] then
 			count = count + 1
 			items[i] = shown[count]
 		end
@@ -122,7 +158,14 @@ local function failed(text, message)
 	ui.message(NAME, text .. "\n" .. tostring(message))
 end
 
+local function open_group(name)
+	group = name
+	top = 0
+	filter()
+end
+
 local function launch(item)
+	if item.members then return open_group(item.title) end
 	if item.removed then return show_versions(item, load_items) end
 	if library.launch(item) then
 		win:close()
@@ -240,7 +283,9 @@ local function show_info(item)
 end
 
 -- All what can be done with an application. Each one says when it is possible.
-local function mine(i) return not library.is_system(i) and not i.removed end
+local function mine(i)
+	return not i.members and not library.is_system(i) and not i.removed
+end
 local function any(i) return not i.removed end
 local ACTIONS = {
 	{ "Open", "open", any, launch },
@@ -348,6 +393,14 @@ function tabs:each(func)
 end
 
 function tabs:draw(g, w, h)
+	if group and search.text == "" then
+		if self.pointed == true then
+			g:box(0, 1, ui.text_width(group, 15) + 44, h - 2, 14, C.raised)
+		end
+		g:icon("back", 8, 6, 18, C.accent)
+		g:text(32, 5, group, C.text, 15)
+		return
+	end
 	self:each(function(name, x, tw)
 		local on = name == category
 		if on or name == self.pointed then
@@ -359,6 +412,16 @@ end
 
 function tabs:mouse(e)
 	local _, _, w = self:place()
+	if group and search.text == "" then
+		local on = e.kind ~= "leave" and e.x < ui.text_width(group, 15) + 44
+		if on ~= self.pointed then win.dirty = true end
+		self.pointed = on
+		if on and e.kind == "down" and e.left then
+			self.pointed = nil
+			open_group(nil)
+		end
+		return
+	end
 	if e.scroll then
 		local width = self:each(function() end)
 		self.left = math.max(math.min((self.left or 0) + e.scroll * 40,
@@ -376,8 +439,7 @@ function tabs:mouse(e)
 	end
 	if e.kind == "down" and e.left and pointed then
 		category = pointed
-		top = 0
-		filter()
+		open_group(nil)
 	end
 end
 
@@ -406,24 +468,52 @@ function grid:tile(i)
 		(i - 1) // columns * CELL_H - top + 10, width
 end
 
+-- Divide a name to at most two lines, the second one can be cut
+local function label_lines(text, room)
+	if ui.text_width(text, 13) <= room then return { text } end
+	local first
+	for pos in text:gmatch("() ") do
+		if ui.text_width(text:sub(1, pos - 1), 13) > room then break end
+		first = pos
+	end
+	if not first then return { text } end
+	return { text:sub(1, first - 1), text:sub(first + 1) }
+end
+
+-- Icon of an item, some have only a picture which is not for this size
+local function draw_icon(g, name, x, y, size, color)
+	if not g:icon(name, x, y, size, color) then
+		g:icon("applications-generic", x, y, size, color)
+	end
+end
+
 function grid:draw_item(g, item, x, y, width, marked)
 	if marked then
-		g:box(x - 14, y - 7, TILE + 28, CELL_H - 8, 12, C.select)
+		g:box(x + (TILE - width) / 2 + 3, y - 8, width - 6, CELL_H - 6, 12,
+			C.select)
 	end
 	g:box(x, y, TILE, TILE, 17, C.raised, C.paper)
 	g:frame(x, y, TILE, TILE, 17, C.border)
 	local place = (TILE - GLYPH) / 2
 	local color = item.removed and C.off or nil
-	if not g:icon(item.icon, x + place, y + place, GLYPH, color) then
-		g:icon("applications-generic", x + place, y + place, GLYPH, color)
+	if item.members then
+		for i = 1, math.min(#item.members, 4) do
+			draw_icon(g, item.members[i].icon, x + 11 + (i - 1) % 2 * 27,
+				y + 11 + (i - 1) // 2 * 27, 23)
+		end
+	else
+		draw_icon(g, item.icon, x + place, y + place, GLYPH, color)
 	end
 	if item.ai then
 		g:icon("star", x + TILE - 19, y + 5, 14, C.accent)
 	end
-	local room = width - 10
-	local tw = math.min(ui.text_width(item.title, 13), room)
-	g:text(x + (TILE - tw) / 2, y + TILE + 9, item.title, item.removed and
-		C.dim or C.text, 13, nil, tw + 1)
+	-- It never goes out of the marked place
+	local room = math.floor(width) - 18
+	for i, line in ipairs(label_lines(item.title, room)) do
+		local tw = math.min(ui.text_width(line, 13), room)
+		g:text(x + (TILE - tw) / 2, y + TILE + 8 + (i - 1) * 17, line,
+			item.removed and C.dim or C.text, 13, nil, tw + 1)
+	end
 	if editing and mine(item) then
 		g:circle(x + 3, y + 3, 11, C.border)
 		g:circle(x + 3, y + 3, 10, C.raised)
@@ -545,7 +635,7 @@ function grid:mouse(e)
 	local right = e.right and not self.right
 	self.right = e.right
 	if right then
-		if item then
+		if item and not item.members then
 			local x, y = self:place()
 			selected = i
 			show_menu(item, x + e.x, y + e.y)
@@ -609,9 +699,7 @@ function cover:draw(g, w, h)
 		local tw = math.min(ui.text_width(text, size), CARD_W - 48)
 		g:text(x + (CARD_W - tw) / 2, y + top_y, text, color, size, nil, tw + 1)
 	end
-	if not g:icon(item.icon, x + CARD_W / 2 - 44, y + 26, 88) then
-		g:icon("applications-generic", x + CARD_W / 2 - 44, y + 26, 88)
-	end
+	draw_icon(g, item.icon, x + CARD_W / 2 - 44, y + 26, 88)
 	center(item.title, 130, C.text, 22)
 	local newest = item.versions and item.versions[1]
 	center(kind_name(item) .. (newest and ", version " .. newest.number ..
@@ -645,7 +733,12 @@ function search:key(e)
 		return true
 	end
 	if e.key == "space" and not target and (self.text == "" or selected) then
-		preview = shown[selected or over or 0]
+		local item = shown[selected or over or 0]
+		if item and item.members then
+			launch(item)
+		else
+			preview = item
+		end
 		return true
 	end
 	if ARROWS[e.key] and not target and (self.text == "" or e.key == "up" or
@@ -662,6 +755,8 @@ function win.on_key(e)
 		editing = false
 	elseif target then
 		set_target(nil)
+	elseif group and search.text == "" then
+		open_group(nil)
 	else
 		win:close()
 	end

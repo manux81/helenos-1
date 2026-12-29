@@ -188,7 +188,7 @@ local function show_output(text)
 	end
 end
 
--- Make an application of the program, it is then in the menu Applications
+-- Make an application of the program, it is then in App.ai
 local function install()
 	local dir = ui.apps_dir()
 	if not dir then
@@ -213,7 +213,7 @@ local function install()
 	path = dir .. "/" .. name .. ".lua"
 	local ok, message = write(path)
 	if ok then
-		ui.message("Install", name .. " is now in the menu Applications.")
+		ui.message("Install", name .. " is now in App.ai.")
 	else
 		ui.message("Install", message)
 	end

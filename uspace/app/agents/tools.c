@@ -142,7 +142,7 @@ static const struct {
 		"create_app",
 		"Create an application with a window for the user, or replace "
 		    "it by a new version. It is a program in Lua, it is "
-		    "installed in the menu Applications and started. The result "
+		    "installed in App.ai and started. The result "
 		    "says if it has failed or which controls overlap or do not "
 		    "fit. The user is asked to allow it. Read "
 		    "/usr/share/lua/ui.txt before the first use, and "

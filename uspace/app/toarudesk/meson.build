@@ -3,7 +3,7 @@
 
 deps = [ 'deskcfg', 'toaru', 'math' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
-src = files('apps.c', 'desktop.c')
+src = files('desktop.c')
 
 installed_data += [
 	{ 'name': 'panel.menu', 'dir': '/cfg/toaru' },

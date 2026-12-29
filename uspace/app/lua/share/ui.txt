@@ -208,8 +208,8 @@ real ones. Module json reads the usual format of web services:
 
 APPLICATIONS
 
-Programs in directory Apps of a disk (/vol/DATA/Apps/Name.lua) are in the menu
-Applications. The first line says the name and the icon:
+Programs in directory Apps of a disk (/vol/DATA/Apps/Name.lua) are in App.ai.
+The first line says the name and the icon:
 
     --[[ App: Shopping list, Icon: cart ]] local ui = require "ui"
 

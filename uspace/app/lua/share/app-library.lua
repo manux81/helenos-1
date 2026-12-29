@@ -35,19 +35,23 @@ local function write_file(path, text)
 	return true
 end
 
--- Applications of the system are those in its menu, and its widgets
+-- Applications of the system are those in a menu, and its widgets. Submenus are
+-- groups.
 local system_items
 local function find_system()
 	if system_items then return system_items end
 	system_items = {}
-	local seen = {}
+	local seen, names = {}, {}
+	local group
 	for line in (read_file(MENU) or ""):gmatch("[^\n]+") do
+		local id, name = line:match("^&([^,]*),[^,]*,(.+)$")
+		if id then names[id] = name end
+		if line:sub(1, 1) == ":" then group = names[line:sub(2)] end
 		local command, icon, title = line:match("^([^:&%-,][^,]*),([^,]*),(.+)$")
-		if command and not seen[command] and
-		    not command:find("app-ai.lua", 1, true) then
+		if command and not seen[command] then
 			seen[command] = true
 			system_items[#system_items + 1] = { key = command,
-				title = title, icon = icon, kind = "System",
+				title = title, icon = icon, kind = "System", group = group,
 				command = command:gsub("^terminal ", "/app/terminal -c ") }
 		end
 	end
@@ -61,7 +65,7 @@ local function find_system()
 				title = head:match("App: ([^,%]]-) *[,%]]") or
 					f.name:gsub("%.lua$", ""),
 				icon = head:match("Icon: ([%w%-]+)") or "widgets",
-				kind = "System", widget = true,
+				kind = "System", widget = true, group = "Widgets",
 				command = '/app/lua -g "' .. path .. '"' }
 		end
 	end
@@ -72,7 +76,7 @@ local function find_system()
 end
 
 -- What is installed and the system: { key, title, icon, kind = "Apps" |
--- "Commands" | "System", path, command, removed, widget, ai, versions }.
+-- "Commands" | "System", path, command, removed, widget, ai, versions, group }.
 -- The second result changes when something in the list has changed.
 function library.list()
 	local res, parts = {}, {}
@@ -84,6 +88,7 @@ function library.list()
 			versions = history.versions(item.path)
 		end
 		item.key = item.path
+		item.group = item.kind == "Commands" and "Commands" or nil
 		item.versions = versions
 		for _, v in ipairs(versions) do
 			if v.by == "agent" then item.ai = true end

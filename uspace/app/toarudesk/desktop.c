@@ -26,7 +26,6 @@
 #include <toaru/theme.h>
 #include <toaru/vector.h>
 #include <toaru/yutani.h>
-#include "apps.h"
 
 #define WALLPAPER     "/usr/share/wallpaper.jpg"
 #define MENU_DIR      "/cfg/toaru/"
@@ -38,7 +37,6 @@
 #define PANEL_HEIGHT  32
 #define CLOCK_WIDTH   70
 #define MAX_TASKS     16
-#define MAX_APPS      24
 
 #define DOCK_WIDTH    66
 #define DOCK_GAP      10
@@ -57,7 +55,6 @@ static struct TT_Font *bold;
 /* Menus of the panel, from the left. The last one shows the clock. */
 enum {
 	menu_helenos,
-	menu_apps,
 	menu_devel,
 	menu_clock,
 	menu_count
@@ -72,7 +69,6 @@ static struct {
 	int width;
 } menus[menu_count] = {
 	{ .label = "HelenOS", .icon = "logo", .file = "helenos.menu" },
-	{ .label = "Applications", .file = "panel.menu" },
 	{ .label = "Development", .icon = "code", .file = "development.menu" },
 	{ .width = CLOCK_WIDTH }
 };
@@ -89,6 +85,8 @@ static const struct {
 	const char *title; /* Part of the title of its windows */
 	const char *cmd;
 } pinned[] = {
+	{ "App.ai", "widgets", "App.ai",
+	    "/app/lua -g /usr/share/lua/app-ai.lua" },
 	{ "Files", "folder", "File Browser", "/app/toaru/file-browser /" },
 	{ "Terminal", "utilities-terminal", "Terminal", TERMINAL },
 	{ "Editor", "code", "Text Editor", TERMINAL " -c /app/edit" },
@@ -505,34 +503,6 @@ static struct MenuEntryVTable clock_vtable = {
  * Events
  */
 
-/** Show installed applications in the menu, they may have changed. */
-static void apps_update(void)
-{
-	struct MenuList *menu = menus[menu_apps].menu;
-	static app_t apps[MAX_APPS];
-	static size_t fixed;
-	int count;
-
-	if (menu == NULL)
-		return;
-	if (fixed == 0)
-		fixed = menu->entries->length;
-	while (menu->entries->length > fixed) {
-		node_t *node = list_pop(menu->entries);
-
-		menu_free_entry(node->value);
-		free(node);
-	}
-
-	count = apps_find(apps, MAX_APPS);
-	if (count > 0)
-		menu_insert(menu, menu_create_separator());
-	for (int i = 0; i < count; i++) {
-		menu_insert(menu, menu_create_normal(apps[i].icon, apps[i].cmd,
-		    apps[i].name, menu_launch));
-	}
-}
-
 /** Close all menus but one. */
 static void menus_close(int except)
 {
@@ -566,8 +536,6 @@ static void menu_toggle(int i)
 		return;
 	}
 
-	if (i == menu_apps)
-		apps_update();
 	menu_calculate_dimensions(menu, &h, &w);
 	x = center - w / 2;
 	if (x < 4)

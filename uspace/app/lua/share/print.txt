@@ -118,5 +118,5 @@ print.add_printer(uri, name)  print.remove_printer(id)
 print.set_default(id)  print.check(id)
 
 Functions return nil and a message when they fail. The user manages printers in
-the application Printers (menu Applications, System). A complete example is in
+the application Printers (App.ai, group System). A complete example is in
 /usr/share/lua/examples/report.lua.
