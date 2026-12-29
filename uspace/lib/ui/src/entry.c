@@ -128,6 +128,7 @@ void ui_entry_destroy(ui_entry_t *entry)
 		return;
 
 	ui_control_delete(entry->control);
+	free(entry->hint);
 	free(entry);
 }
 
@@ -171,6 +172,39 @@ void ui_entry_set_halign(ui_entry_t *entry, gfx_halign_t halign)
 void ui_entry_set_read_only(ui_entry_t *entry, bool read_only)
 {
 	entry->read_only = read_only;
+}
+
+/** Set whether the entry has a frame.
+ *
+ * Without a frame the entry can lie in a field painted by somebody else.
+ *
+ * @param entry Text entry
+ * @param frameless @c true to paint no frame
+ */
+void ui_entry_set_frameless(ui_entry_t *entry, bool frameless)
+{
+	entry->frameless = frameless;
+}
+
+/** Set text shown while the entry is empty and not active.
+ *
+ * @param entry Text entry
+ * @param hint Hint or @c NULL
+ * @return EOK on success, ENOMEM if out of memory
+ */
+errno_t ui_entry_set_hint(ui_entry_t *entry, const char *hint)
+{
+	char *copy = NULL;
+
+	if (hint != NULL) {
+		copy = str_dup(hint);
+		if (copy == NULL)
+			return ENOMEM;
+	}
+
+	free(entry->hint);
+	entry->hint = copy;
+	return EOK;
 }
 
 /** Set entry text.
@@ -293,7 +327,7 @@ errno_t ui_entry_paint(ui_entry_t *entry)
 
 	ui_entry_get_geom(entry, &geom);
 
-	if (res->textmode == false) {
+	if (res->textmode == false && !entry->frameless) {
 		/* Paint inset frame */
 		rc = ui_paint_inset_frame(res, &entry->rect, &inside);
 		if (rc != EOK)
@@ -323,6 +357,16 @@ errno_t ui_entry_paint(ui_entry_t *entry)
 	rc = gfx_set_clip_rect(res->gc, &inside);
 	if (rc != EOK)
 		goto error;
+
+	if (entry->hint != NULL && entry->text[0] == '\0' && !entry->active) {
+		fmt.color = res->tbar_inact_text_color;
+		rc = gfx_puttext(&pos, &fmt, entry->hint);
+		if (rc != EOK) {
+			(void) gfx_set_clip_rect(res->gc, NULL);
+			goto error;
+		}
+		fmt.color = res->entry_fg_color;
+	}
 
 	off1 = min(entry->pos, entry->sel_start);
 	off2 = max(entry->pos, entry->sel_start);
@@ -908,7 +952,7 @@ void ui_entry_get_geom(ui_entry_t *entry, ui_entry_geom_t *geom)
 		vpad = ui_entry_vpad;
 	}
 
-	if (res->textmode == false) {
+	if (res->textmode == false && !entry->frameless) {
 		ui_paint_get_inset_frame_inside(res, &entry->rect,
 		    &geom->interior_rect);
 	} else {

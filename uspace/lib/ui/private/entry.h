@@ -56,6 +56,10 @@ struct ui_entry {
 	gfx_halign_t halign;
 	/** Text entry is read-only */
 	bool read_only;
+	/** Paint no frame, the owner of the window does it */
+	bool frameless;
+	/** What to write to the entry, shown while it is empty */
+	char *hint;
 	/** Text */
 	char *text;
 	/** Current scroll position (in pixels) */

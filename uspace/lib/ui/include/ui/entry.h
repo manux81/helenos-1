@@ -50,6 +50,8 @@ extern ui_control_t *ui_entry_ctl(ui_entry_t *);
 extern void ui_entry_set_rect(ui_entry_t *, gfx_rect_t *);
 extern void ui_entry_set_halign(ui_entry_t *, gfx_halign_t);
 extern void ui_entry_set_read_only(ui_entry_t *, bool);
+extern void ui_entry_set_frameless(ui_entry_t *, bool);
+extern errno_t ui_entry_set_hint(ui_entry_t *, const char *);
 extern errno_t ui_entry_set_text(ui_entry_t *, const char *);
 extern const char *ui_entry_get_text(ui_entry_t *);
 extern errno_t ui_entry_paint(ui_entry_t *);
