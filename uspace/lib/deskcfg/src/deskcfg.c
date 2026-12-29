@@ -98,6 +98,12 @@ errno_t deskcfg_set_dir(const char *dir)
 	return EOK;
 }
 
+/** Get the directory found by deskcfg_open_dir(). */
+const char *deskcfg_get_dir(void)
+{
+	return config_dir;
+}
+
 /** Find or create the directory with configuration.
  *
  * @return EOK on success or ENOENT if there is no volume with free space.
