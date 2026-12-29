@@ -39,3 +39,8 @@ core.sleep(1) between them.
 PDF documents can be read, searched, divided and shown by the module
 helenos.preview, see /usr/share/lua/preview.txt. New ones are made by
 helenos.print, see /usr/share/lua/print.txt.
+
+The command ask gives a text to the agent of the user and prints the answer:
+    ask how much memory is free
+In Lua use core.start("/app/ask", text) and wait for finished(), then the text
+does not need any quotes.

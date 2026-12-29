@@ -30,6 +30,7 @@
 apps = [
 	'aboutos',
 	'agents',
+	'ask',
 	'barber',
 	'bdsh',
 	'bithenge',
