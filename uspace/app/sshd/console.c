@@ -487,10 +487,22 @@ static void set_attr(console_t *console, char_attrs_t attrs)
 
 static void new_line(console_t *console)
 {
-	buf_raw(&console->output, "\r\n", 2);
+	const char_attrs_t normal = {
+		.type = CHAR_ATTR_STYLE,
+		.val.style = STYLE_NORMAL
+	};
+	char_attrs_t attrs = console->sent;
+
 	console->col = 0;
-	if (console->row + 1 < console->vt->rows)
+	if (console->row + 1 < console->vt->rows) {
+		buf_raw(&console->output, "\r\n", 2);
 		console->row++;
+		return;
+	}
+	/* Terminals fill the new row by the current background */
+	set_attr(console, normal);
+	buf_raw(&console->output, "\r\n", 2);
+	set_attr(console, attrs);
 }
 
 static void put_char(console_t *console, char32_t ch)
