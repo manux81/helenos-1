@@ -161,6 +161,28 @@ static const usb_hid_report_field_t *get_mouse_axis_move_field(uint8_t rid, usb_
 	return field;
 }
 
+/** Get absolute position in the range of the device.
+ *
+ * Virtual machines report positions out of the range when the pointer leaves
+ * their window with a pressed button. Negative ones look like large numbers,
+ * so the pointer would jump to the opposite side.
+ *
+ * @param field Field with a position
+ * @return Position or the nearer end of the range
+ */
+static int get_absolute(const usb_hid_report_field_t *field)
+{
+	int64_t beyond = (int64_t) field->value - field->logical_maximum;
+	int64_t wrapped = ((int64_t) 1 << field->size) - field->value;
+
+	if (field->value < field->logical_minimum)
+		return field->logical_minimum;
+	if (beyond <= 0)
+		return field->value;
+	return beyond <= wrapped ? field->logical_maximum :
+	    field->logical_minimum;
+}
+
 static void usb_mouse_process_report(usb_hid_dev_t *hid_dev,
     usb_mouse_t *mouse_dev)
 {
@@ -193,6 +215,9 @@ static void usb_mouse_process_report(usb_hid_dev_t *hid_dev,
 	int shift_z =  wheel ?  wheel->value : 0;
 
 	if (absolute_x && absolute_y) {
+		shift_x = get_absolute(move_x);
+		shift_y = get_absolute(move_y);
+
 		async_exch_t *exch =
 		    async_exchange_begin(mouse_dev->mouse_sess);
 		if (exch != NULL) {
