@@ -149,6 +149,7 @@ errno_t ds_window_create(ds_client_t *client, display_wnd_params_t *params,
 	if ((params->flags & wndf_setpos) != 0) {
 		/* Specific window position */
 		wnd->dpos = params->pos;
+		ds_window_limit_pos(wnd, &wnd->dpos);
 	} else {
 		/* Automatic window placement */
 		wnd->dpos.x = ((wnd->id - 1) & 1) * 400;
@@ -589,6 +590,26 @@ static errno_t ds_window_repaint_preview(ds_window_t *wnd, gfx_rect_t *old_rect)
 	return EOK;
 }
 
+/** Keep a window below the panel at the top of the display.
+ *
+ * Otherwise its title bar could not be reached any more.
+ *
+ * @param wnd Window
+ * @param pos Position which the window should have, it is changed
+ */
+void ds_window_limit_pos(ds_window_t *wnd, gfx_coord2_t *pos)
+{
+	const unsigned special = wndf_popup | wndf_nofocus | wndf_topmost |
+	    wndf_system | wndf_avoid | wndf_bottom;
+	gfx_coord_t top = wnd->display->max_rect.p0.y;
+
+	/* Without a panel windows can be moved anywhere */
+	if ((wnd->flags & special) != 0 || top <= wnd->display->rect.p0.y)
+		return;
+	if (pos->y + wnd->rect.p0.y < top)
+		pos->y = top - wnd->rect.p0.y;
+}
+
 /** Start moving a window by mouse drag.
  *
  * @param wnd Window
@@ -630,6 +651,7 @@ static void ds_window_finish_move(ds_window_t *wnd, gfx_coord2_t *pos)
 
 	gfx_coord2_subtract(pos, &wnd->orig_pos, &dmove);
 	gfx_coord2_add(&wnd->dpos, &dmove, &nwpos);
+	ds_window_limit_pos(wnd, &nwpos);
 
 	ds_window_get_preview_rect(wnd, &old_rect);
 
@@ -659,11 +681,14 @@ static void ds_window_update_move(ds_window_t *wnd, gfx_coord2_t *pos)
 
 	gfx_coord2_subtract(pos, &wnd->orig_pos, &dmove);
 	gfx_coord2_add(&wnd->dpos, &dmove, &nwpos);
+	ds_window_limit_pos(wnd, &nwpos);
 
 	if (wnd->bitmap != NULL &&
 	    (wnd->display->flags & df_disp_double_buf) != 0) {
 		/* Painting is flicker-free, move the window itself */
-		wnd->orig_pos = *pos;
+		/* The same place of the window stays under the pointer */
+		gfx_coord2_subtract(&nwpos, &wnd->dpos, &dmove);
+		gfx_coord2_add(&wnd->orig_pos, &dmove, &wnd->orig_pos);
 		wnd->preview_pos = nwpos;
 		ds_window_move(wnd, &nwpos);
 		return;
@@ -1219,8 +1244,14 @@ errno_t ds_window_unmaximize(ds_window_t *wnd)
 void ds_window_calc_resize(ds_window_t *wnd, gfx_coord2_t *dresize,
     gfx_rect_t *nrect)
 {
+	gfx_coord2_t pos;
+
 	if ((wnd->rsztype & display_wr_top) != 0) {
-		nrect->p0.y = min(wnd->rect.p0.y + dresize->y,
+		/* Do not go under the panel */
+		pos.x = wnd->dpos.x;
+		pos.y = wnd->dpos.y + dresize->y;
+		ds_window_limit_pos(wnd, &pos);
+		nrect->p0.y = min(wnd->rect.p0.y + pos.y - wnd->dpos.y,
 		    wnd->rect.p1.y - wnd->min_size.y);
 	} else {
 		nrect->p0.y = wnd->rect.p0.y;

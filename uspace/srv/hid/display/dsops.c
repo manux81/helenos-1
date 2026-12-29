@@ -169,6 +169,7 @@ static errno_t disp_window_move(void *arg, sysarg_t wnd_id, gfx_coord2_t *pos)
 	}
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "disp_window_move()");
+	ds_window_limit_pos(wnd, pos);
 	ds_window_move(wnd, pos);
 	ds_display_unlock(client->display);
 	return EOK;

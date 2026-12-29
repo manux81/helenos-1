@@ -243,6 +243,7 @@ static errno_t dispwm_move_window(void *arg, sysarg_t wnd_id,
 	ds_display_lock(wmclient->display);
 	wnd = ds_display_find_window(wmclient->display, wnd_id);
 	if (wnd != NULL) {
+		ds_window_limit_pos(wnd, pos);
 		ds_window_move(wnd, pos);
 		rc = EOK;
 	}
