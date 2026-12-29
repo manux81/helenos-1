@@ -113,6 +113,8 @@ struct console {
 	sysarg_t col;
 	sysarg_t row;
 	char_attrs_t attrs;
+	/** Those which the client uses now */
+	char_attrs_t sent;
 	bool visible;
 	charfield_t *shared;
 	sysarg_t shared_cols;
@@ -407,6 +409,82 @@ static errno_t end_output(console_t *console)
 	return rc;
 }
 
+/** Get the nearest color from the cube of 6 x 6 x 6 colors. */
+static unsigned cube_color(pixel_t color)
+{
+	return 16 + (RED(color) * 5 + 127) / 255 * 36 +
+	    (GREEN(color) * 5 + 127) / 255 * 6 +
+	    (BLUE(color) * 5 + 127) / 255;
+}
+
+/** Get parameters of the sequence for a pair of colors. */
+static void index_colors(const char_attr_index_t *index, char *text,
+    size_t size)
+{
+	bool bright = (index->attr & CATTR_BRIGHT) != 0;
+	unsigned bg = color_map[index->bgcolor & 7];
+	unsigned fg = color_map[index->fgcolor & 7];
+
+	/* Bars of applications, a letter which opens a menu is red there */
+	if (bg == CI_WHITE && (fg == CI_BLACK || fg == CI_RED)) {
+		str_cpy(text, size, fg == CI_RED ? "0;7;4" : "0;7");
+		return;
+	}
+	str_cpy(text, size, "0");
+	if (bg != CI_BLACK)
+		(void) snprintf(text, size, "0;%u", 40 + bg);
+	/*
+	 * Bright colors cannot be read on a light background, those which
+	 * are too dark on a black one are exceptions.
+	 */
+	if (fg == CI_WHITE && bg == CI_BLACK) {
+		str_append(text, size, bright ? ";1" : "");
+	} else {
+		size_t length = str_size(text);
+
+		(void) snprintf(text + length, size - length, ";%u",
+		    (bright && (fg == CI_BLUE || fg == CI_BLACK || bg !=
+		    CI_BLACK) ? 90 : 30) + fg);
+	}
+}
+
+/** Set colors.
+ *
+ * Usual text and background are those which the user has in his terminal, not
+ * black and white.
+ */
+static void set_attr(console_t *console, char_attrs_t attrs)
+{
+	char text[64] = "0";
+
+	if (attrs_same(console->sent, attrs))
+		return;
+	console->sent = attrs;
+	switch (attrs.type) {
+	case CHAR_ATTR_STYLE:
+		if (attrs.val.style == STYLE_EMPHASIS)
+			str_cpy(text, sizeof(text), "0;1");
+		else if (attrs.val.style == STYLE_INVERTED)
+			str_cpy(text, sizeof(text), "0;7");
+		else if (attrs.val.style == STYLE_SELECTED)
+			str_cpy(text, sizeof(text), "0;44;97");
+		break;
+	case CHAR_ATTR_INDEX:
+		index_colors(&attrs.val.index, text, sizeof(text));
+		break;
+	case CHAR_ATTR_RGB:
+		/* Many terminals do not know more than 256 colors */
+		(void) snprintf(text, sizeof(text), "0;48;5;%u;38;5;%u",
+		    cube_color(attrs.val.rgb.bgcolor),
+		    cube_color(attrs.val.rgb.fgcolor));
+		break;
+	}
+	/* Functions for strings do not allow the escape */
+	vt_puts(console, "\033[");
+	vt_puts(console, text);
+	vt_puts(console, "m");
+}
+
 static void new_line(console_t *console)
 {
 	buf_raw(&console->output, "\r\n", 2);
@@ -542,7 +620,7 @@ static void set_attrs(con_srv_t *srv, char_attrs_t attrs)
 	if (!is_terminal(console))
 		return;
 	begin_output(console);
-	vt100_set_attr(console->vt, attrs);
+	set_attr(console, attrs);
 	console->attrs = attrs;
 	(void) end_output(console);
 }
@@ -657,11 +735,11 @@ static void op_update(con_srv_t *srv, sysarg_t c0, sysarg_t r0, sysarg_t c1,
 			charfield_t field = console->shared[row *
 			    console->shared_cols + col];
 
-			vt100_set_attr(console->vt, field.attrs);
+			set_attr(console, field.attrs);
 			vt_putuchar(console, field.ch < ' ' ? ' ' : field.ch);
 		}
 	}
-	vt100_set_attr(console->vt, console->attrs);
+	set_attr(console, console->attrs);
 	vt100_set_pos(console->vt, console->col, console->row);
 	if (console->visible)
 		vt100_cursor_visibility(console->vt, true);
@@ -772,6 +850,7 @@ errno_t console_create(const console_params_t *params, console_t **rconsole)
 	console->visible = true;
 	console->attrs.type = CHAR_ATTR_STYLE;
 	console->attrs.val.style = STYLE_NORMAL;
+	console->sent = console->attrs;
 	if (params->cols > 0 && params->rows > 0) {
 		console->vt = vt100_create(console, min(params->cols, max_size),
 		    min(params->rows, max_size), &vt_cb);
@@ -870,6 +949,16 @@ void console_resize(console_t *console, unsigned cols, unsigned rows)
 	add_event(console, &event);
 	fibril_condvar_broadcast(&console->cv);
 	fibril_mutex_unlock(&console->lock);
+}
+
+/** Return the terminal of the client to its usual state. */
+void console_reset(console_t *console)
+{
+	if (!is_terminal(console))
+		return;
+	begin_output(console);
+	vt_puts(console, "\033[0m\033[?25h");
+	(void) end_output(console);
 }
 
 /** Open files for a program.

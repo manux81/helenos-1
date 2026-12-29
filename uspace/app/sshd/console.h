@@ -68,6 +68,7 @@ extern void console_put_input(console_t *, const uint8_t *, size_t);
 extern void console_end_input(console_t *);
 extern void console_abort(console_t *);
 extern void console_resize(console_t *, unsigned, unsigned);
+extern void console_reset(console_t *);
 extern errno_t console_open(console_t *, int *, int *);
 
 #endif

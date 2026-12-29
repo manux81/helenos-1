@@ -165,6 +165,7 @@ static errno_t wait_fibril(void *arg)
 	open = session->open && !session->lost;
 	fibril_mutex_unlock(&session->lock);
 	if (open) {
+		console_reset(session->console);
 		begin_message(&message, session, msg_channel_request);
 		buf_text(&message, "exit-status");
 		buf_u8(&message, 0);
