@@ -44,3 +44,5 @@ The command ask gives a text to the agent of the user and prints the answer:
     ask how much memory is free
 In Lua use core.start("/app/ask", text) and wait for finished(), then the text
 does not need any quotes.
+
+TCP connections and MQTT are described in /usr/share/lua/network.txt.

@@ -227,6 +227,8 @@ real ones. Module json reads the usual format of web services:
     local json = require "json"
     local value, message = json.decode(text)
 
+Other connections, TCP and MQTT, are described in /usr/share/lua/network.txt.
+
 
 APPLICATIONS
 

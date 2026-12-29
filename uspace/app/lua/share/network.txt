@@ -1,0 +1,65 @@
+Network connections for programs in Lua
+=======================================
+
+Pages and files from the web are read by ui.fetch, see ui.txt. For everything
+else there are TCP connections, and a client of MQTT.
+
+There is no TLS in these two modules. Do not send passwords and other secrets
+through the Internet by them, only inside of the local network. When HelenOS runs
+in QEMU, the computer where QEMU runs has the address 10.0.2.2.
+
+
+TCP
+
+    local tcp = require "helenos.tcp"
+    local sock, message = tcp.connect("192.168.1.100:1883")
+
+tcp.connect(address) or tcp.connect(host, port) returns a connection at once, it
+is being connected in the background. None of these functions wait, so they can be
+called from ui.timer:
+
+sock:ready()       true if it is connected, false if not yet, or nil and a message
+sock:send(data)    true or nil and a message. Data are sent in the background,
+                   they can contain any bytes
+sock:receive()     data which have come, "" if there are none, or nil and
+                   a message after the connection has ended
+sock:close()       data sent before are still delivered
+
+One receive() can return a part of a message or more of them. Keep the rest for
+the next time. sock:ready(seconds) and sock:receive(seconds) wait at most that
+long, use them only in commands without a window.
+
+
+MQTT
+
+    local ui = require "ui"
+    local mqtt = require "mqtt"
+    local client = mqtt.connect { host = "192.168.1.100", port = 1883,
+        user = "name", password = "secret", reconnect = true,
+        on_connect = function(client) client:subscribe("home/#") end,
+        on_message = function(topic, message, retained) ... end,
+        on_close = function(reason) ... end }
+    client:publish("home/lamp", "on")
+
+Use it instead of writing the protocol again. Only host is needed. Others are id,
+keep_alive (seconds, usually 60) and will = { topic, message, retain }, which the
+broker publishes if the client is lost. With reconnect it connects again by itself
+and subscriptions stay. After a wrong password it does not try again.
+
+client.connected   true or false
+client.error       the last problem or nil
+client:publish(topic, message, { qos = 0 or 1, retain = true })
+client:subscribe(filter, qos)      a filter can contain + and #
+client:unsubscribe(filter)
+client:close()     do it in win.on_close
+mqtt.matches(filter, topic)
+
+Load module ui before mqtt.connect, then everything works by itself while ui.run()
+is running. A command without a window has to do it:
+
+    while client:step(1) do end
+
+step(seconds) processes what has come and waits at most that long. It returns nil
+and a message after the connection has ended.
+
+The version of the protocol is 3.1.1. QoS 2 is not supported.

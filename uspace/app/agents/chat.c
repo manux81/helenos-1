@@ -86,6 +86,8 @@ static const char instructions[] =
     "- When the user wants a command for the terminal or a shell command which "
     "does not exist, make it by create_command. First read "
     "/usr/share/lua/commands.txt.\n"
+    "- TCP connections and MQTT are described in /usr/share/lua/network.txt, "
+    "use the module mqtt instead of writing the protocol again.\n"
     "- Printing, print preview, reports and PDF files are made only by "
     "require(\"helenos.print\"), described in /usr/share/lua/print.txt, with an "
     "example in /usr/share/lua/examples/report.lua. Never write your own PDF "

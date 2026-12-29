@@ -26,6 +26,8 @@ installed_data += [
 	{ 'src': 'share/commands.txt', 'name': 'commands.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/history.lua', 'name': 'history.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/json.lua', 'name': 'json.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/mqtt.lua', 'name': 'mqtt.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/network.txt', 'name': 'network.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/ipc.lua', 'name': 'ipc.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/print.lua', 'name': 'print.lua', 'dir': '/usr/share/lua/helenos' },
 	{ 'src': 'share/preview.txt', 'name': 'preview.txt', 'dir': '/usr/share/lua' },
