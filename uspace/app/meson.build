@@ -97,6 +97,7 @@ apps = [
 	'shutdown',
 	'shutdown-dlg',
 	'sportdmp',
+	'ssh',
 	'stats',
 	'sysinfo',
 	'sysinst',
