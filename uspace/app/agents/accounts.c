@@ -545,9 +545,31 @@ errno_t account_refresh(acct_id_t id, char *error, size_t size)
 	busy = true;
 	rc = oauth_refresh(acct, error, size);
 	busy = false;
-	if (rc == EOK)
+	if (rc == EOK) {
 		(void) accounts_save();
+	} else if (time(NULL) < acct->expires) {
+		/* The old one can still be used for a moment */
+		error[0] = '\0';
+		rc = EOK;
+	} else if (rc == EPERM) {
+		size_t len = str_size(error);
+
+		(void) snprintf(error + len, size - len, "\nSign in again in "
+		    "Accounts.");
+	}
 	return rc;
+}
+
+/** The access token was refused, get a new one before the next request.
+ *
+ * @return @c true if it is possible
+ */
+bool account_expire(acct_id_t id)
+{
+	if (id != acct_chatgpt || accounts[id].refresh == NULL)
+		return false;
+	accounts[id].expires = 0;
+	return true;
 }
 
 /** @}

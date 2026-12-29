@@ -726,7 +726,7 @@ static errno_t read_all(https_t *https, strbuf_t *sb)
  *
  * @param status Status code
  * @param text Body of the response
- * @param size Size of the request or zero not to describe details
+ * @param size Size of the request or zero if it is not interesting
  * @param turn Place to store the message
  */
 static void describe_error(int status, const char *text, size_t size,
@@ -752,7 +752,7 @@ static void describe_error(int status, const char *text, size_t size,
 	turn_error(turn, what, message);
 
 	/* The message alone can be just the name of the status */
-	if (size > 0 && status != 401 && status >= 400 && status < 429) {
+	if (status != 401 && status >= 400 && status < 429) {
 		bool plain = error == NULL || error->type != json_object;
 		size_t len;
 
@@ -768,9 +768,12 @@ static void describe_error(int status, const char *text, size_t size,
 			}
 		}
 		len = str_size(turn->error);
-		(void) snprintf(turn->error + len, sizeof(turn->error) - len,
-		    "\nsize of the request: %zu KB%s%.300s", size / 1024,
-		    plain ? "\n" : "", plain ? text : "");
+		if (size > 0) {
+			(void) snprintf(turn->error + len,
+			    sizeof(turn->error) - len,
+			    "\nsize of the request: %zu KB%s%.300s",
+			    size / 1024, plain ? "\n" : "", plain ? text : "");
+		}
 	}
 	turn->temporary = status == 408 || status == 429 || status == 529 ||
 	    (status >= 500 && status < 600);
@@ -847,8 +850,11 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 	}
 
 	rc = account_refresh(id, turn->error, sizeof(turn->error));
-	if (rc != EOK)
+	if (rc != EOK) {
+		/* The network may need a while after the computer has slept */
+		turn->temporary = rc != EPERM && rc != EINVAL;
 		return rc;
+	}
 
 	strbuf_add(&body, "{\"model\":");
 	strbuf_json(&body, model->name);
@@ -920,6 +926,9 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 	if (status != 200) {
 		(void) read_all(https, &line);
 		describe_error(status, strbuf_get(&line), body.len, turn);
+		/* It can be valid only according to our clock */
+		if (status == 401 && account_expire(id))
+			turn->temporary = true;
 		rc = EIO;
 		goto finish;
 	}
@@ -1481,8 +1490,9 @@ static errno_t oauth_post(account_t *acct, strbuf_t *form, const char *nonce,
 	}
 	if (status != 200) {
 		describe_error(status, strbuf_get(&text), 0, &turn);
-		(void) snprintf(error, size, "%s", turn.error);
-		rc = EIO;
+		(void) snprintf(error, size, "%s%s", nonce == NULL ?
+		    "The access to ChatGPT was not renewed. " : "", turn.error);
+		rc = turn.temporary ? EAGAIN : EPERM;
 		goto finish;
 	}
 
