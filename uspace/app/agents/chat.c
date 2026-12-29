@@ -134,8 +134,14 @@ static item_t *add_item(chat_t *chat, role_t role, const char *text)
 
 static void set_status(chat_t *chat, chat_state_t state, const char *text)
 {
+	char *end;
+
 	chat->state = state;
 	str_cpy(chat->status, sizeof(chat->status), text);
+	/* It is shown in one line */
+	end = str_chr(chat->status, '\n');
+	if (end != NULL)
+		*end = '\0';
 	agent_changes++;
 }
 

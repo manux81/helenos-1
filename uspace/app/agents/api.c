@@ -722,9 +722,17 @@ static errno_t read_all(https_t *https, strbuf_t *sb)
 	return ELIMIT;
 }
 
-/** Get message from an error response. */
-static void describe_error(int status, const char *text, turn_t *turn)
+/** Get message from an error response.
+ *
+ * @param status Status code
+ * @param text Body of the response
+ * @param size Size of the request or zero not to describe details
+ * @param turn Place to store the message
+ */
+static void describe_error(int status, const char *text, size_t size,
+    turn_t *turn)
 {
+	static const char *const details[] = { "type", "code", "param" };
 	json_t *root = json_parse(text);
 	json_t *error = json_get(root, "error");
 	const char *message = json_str(error, "message");
@@ -742,6 +750,28 @@ static void describe_error(int status, const char *text, turn_t *turn)
 	    "The account was not accepted" : status == 429 ?
 	    "Limit of the account was reached" : "Error %d", status);
 	turn_error(turn, what, message);
+
+	/* The message alone can be just the name of the status */
+	if (size > 0 && status != 401 && status >= 400 && status < 429) {
+		bool plain = error == NULL || error->type != json_object;
+		size_t len;
+
+		for (size_t i = 0; i < sizeof(details) / sizeof(details[0]);
+		    i++) {
+			const char *value = json_str(error, details[i]);
+
+			len = str_size(turn->error);
+			if (value[0] != '\0') {
+				(void) snprintf(turn->error + len,
+				    sizeof(turn->error) - len, "\n%s: %s",
+				    details[i], value);
+			}
+		}
+		len = str_size(turn->error);
+		(void) snprintf(turn->error + len, sizeof(turn->error) - len,
+		    "\nsize of the request: %zu KB%s%.300s", size / 1024,
+		    plain ? "\n" : "", plain ? text : "");
+	}
 	turn->temporary = status == 408 || status == 429 || status == 529 ||
 	    (status >= 500 && status < 600);
 	json_free(root);
@@ -806,7 +836,7 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 	https_t *https = NULL;
 	stream_t *s = NULL;
 	char buf[2048];
-	int status;
+	int status = 0;
 	size_t n;
 	errno_t rc;
 
@@ -868,7 +898,8 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 		rc = https_request(https, "POST", target.str,
 		    headers.str, body.str, body.len, &status);
 	}
-	if (rc != EOK && !*cancel) {
+	/* An old connection could also be the reason of a refusal */
+	if ((rc != EOK || status == 400) && !*cancel) {
 		https_close(https);
 		https = NULL;
 		rc = connect_to(acct->host, acct->port, acct->plain,
@@ -888,7 +919,7 @@ errno_t api_turn(acct_id_t id, const model_t *model, const char *session,
 
 	if (status != 200) {
 		(void) read_all(https, &line);
-		describe_error(status, strbuf_get(&line), turn);
+		describe_error(status, strbuf_get(&line), body.len, turn);
 		rc = EIO;
 		goto finish;
 	}
@@ -1171,7 +1202,7 @@ static errno_t models_load(acct_id_t id)
 		goto finish;
 	}
 	if (status != 200) {
-		describe_error(status, strbuf_get(&text), &turn);
+		describe_error(status, strbuf_get(&text), 0, &turn);
 		rc = EIO;
 		goto finish;
 	}
@@ -1449,7 +1480,7 @@ static errno_t oauth_post(account_t *acct, strbuf_t *form, const char *nonce,
 		goto finish;
 	}
 	if (status != 200) {
-		describe_error(status, strbuf_get(&text), &turn);
+		describe_error(status, strbuf_get(&text), 0, &turn);
 		(void) snprintf(error, size, "%s", turn.error);
 		rc = EIO;
 		goto finish;
