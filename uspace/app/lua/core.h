@@ -40,6 +40,7 @@
 #include <lua.h>
 #include <stdint.h>
 #include <toaru/graphics.h>
+#include "settings.h"
 
 #define CORE_IMAGE "helenos.image"
 
@@ -54,8 +55,6 @@ extern uint32_t core_color(lua_State *, int, uint32_t);
 extern int print_module_open(lua_State *);
 /** Path of the script which is running or an empty string */
 extern const char *core_script;
-/** The script is a part of the system */
-extern bool core_is_system;
 
 extern int desktop_module_open(lua_State *);
 extern int preview_module_open(lua_State *);

@@ -43,6 +43,7 @@
 #include <string.h>
 #include <tinput.h>
 #include "core.h"
+#include "settings.h"
 
 #define NAME "lua"
 
@@ -126,6 +127,8 @@ static lua_State *create_state(void)
 	lua_setfield(L, -2, "helenos.desktop");
 	lua_pushcfunction(L, preview_module_open);
 	lua_setfield(L, -2, "helenos.preview");
+	lua_pushcfunction(L, settings_module_open);
+	lua_setfield(L, -2, "helenos.settings");
 	lua_settop(L, 0);
 	return L;
 }

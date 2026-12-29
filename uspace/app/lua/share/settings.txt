@@ -1,0 +1,46 @@
+Settings of the system for programs in Lua: require "helenos.settings"
+
+It is what System Settings, the command settings and agents use too. Functions
+which can fail return nil and a message.
+
+Every program can read:
+  settings.list()          all settings: { key, name, text, type, sensitive,
+                           min, max, unit, choices = { { value, name } } },
+                           type is "bool", "int", "choice", "color" or "text"
+  settings.describe(key)   one of them
+  settings.get(key)        true or false, a number or a text, by its type
+  settings.parse(key, text)  the text as a value of the right type
+  settings.about()         release, codename, arch, cpus, mhz, memory,
+                           memory_used, uptime, width, height,
+                           volumes = { { name, type, size, free } }
+  settings.network()       links = { { id, name, mac, mtu } },
+                           addresses = { { id, link, name, address } },
+                           routes = { { id, name, dest, router } }
+  settings.sound()         devices, levels = { { device, item, name, level,
+                           max } }
+  settings.accounts()      services with AI, without their keys
+  settings.windows()       { id, title, minimized }
+
+Your program cannot change a setting itself, it can ask the user:
+  settings.request("appearance.theme", "dark")
+opens a question and returns at once. See later by settings.get() if it was
+allowed.
+
+Only programs of the system in /usr/share/lua can call set(key, value),
+add_address(link, address, name), remove_address(id), add_route(dest, router,
+name), remove_route(id), set_level(device, item, level), sign_out(id) and
+window(id, action).
+
+In a terminal: settings list, settings get mouse.speed, settings set mouse.speed
+150
+
+Keys: appearance.theme, appearance.accent, desktop.background,
+desktop.dock_position, desktop.dock_size, desktop.dock_labels,
+desktop.clock_format, desktop.clock_date, desktop.clock_seconds,
+multitasking.panel_menus, keyboard.layout, mouse.speed, mouse.left_handed,
+mouse.natural_scroll, sound.volume, network.dns, agents.service,
+privacy.remote_terminal
+
+Example:
+  local settings = require "helenos.settings"
+  local dark = settings.get("appearance.theme") == "dark"

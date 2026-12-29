@@ -248,6 +248,13 @@ using it. Do not write PDF by yourself. Module helenos.preview shows and reads
 PDF files and pictures, see /usr/share/lua/preview.txt.
 
 
+SETTINGS
+
+Module helenos.settings reads settings of the system, the network, disks, sound
+cards and open windows, and asks the user to change a setting. See
+/usr/share/lua/settings.txt.
+
+
 HELENOS
 
 Files are used as usual (io.open). Disks are in /vol, for example /vol/DATA.

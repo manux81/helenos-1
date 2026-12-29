@@ -2,14 +2,16 @@
 
 deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
-    'deskcfg' ]
+    'deskcfg', 'inet', 'settings', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
+c_args += [ '-DHELENOS_RELEASE=' + HELENOS_RELEASE, '-DHELENOS_COPYRIGHT=' + HELENOS_COPYRIGHT, '-DHELENOS_CODENAME=' + HELENOS_CODENAME ]
 src = files(
 	'core.c',
 	'desktop.c',
 	'main.c',
 	'preview.c',
 	'print.c',
+	'settings.c',
 	'style.c',
 	'system.c',
 )
@@ -32,6 +34,23 @@ installed_data += [
 	{ 'src': 'share/system-report.lua', 'name': 'system-report.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/startup-ask.lua', 'name': 'startup-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings.lua', 'name': 'settings.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/settings-ask.lua', 'name': 'settings-ask.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/settings.txt', 'name': 'settings.txt', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/settings/network.lua', 'name': 'network.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/appearance.lua', 'name': 'appearance.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/desktop.lua', 'name': 'desktop.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/multitasking.lua', 'name': 'multitasking.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/display.lua', 'name': 'display.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/sound.lua', 'name': 'sound.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/keyboard.lua', 'name': 'keyboard.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/mouse.lua', 'name': 'mouse.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/apps.lua', 'name': 'apps.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/agents.lua', 'name': 'agents.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/accounts.lua', 'name': 'accounts.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/privacy.lua', 'name': 'privacy.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/system.lua', 'name': 'system.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/settings/view.lua', 'name': 'view.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/widgets/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/widgets' },
 	{ 'src': 'share/widgets/monitor.lua', 'name': 'monitor.lua', 'dir': '/usr/share/lua/widgets' },
