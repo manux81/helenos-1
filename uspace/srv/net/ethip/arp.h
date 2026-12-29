@@ -43,6 +43,7 @@
 #include "ethip.h"
 
 extern void arp_received(ethip_nic_t *, eth_frame_t *);
+extern errno_t arp_lookup(addr32_t, eth_addr_t *);
 extern errno_t arp_translate(ethip_nic_t *, addr32_t, addr32_t, eth_addr_t *);
 
 #endif

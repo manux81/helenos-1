@@ -94,8 +94,13 @@ void arp_received(ethip_nic_t *nic, eth_frame_t *frame)
 	}
 }
 
-errno_t arp_translate(ethip_nic_t *nic, addr32_t src_addr, addr32_t ip_addr,
-    eth_addr_t *mac_addr)
+/** Get link address without asking the network.
+ *
+ * @param ip_addr	IPv4 address
+ * @param mac_addr	Place to store the link address
+ * @return		EOK on success, ENOENT if it is not known
+ */
+errno_t arp_lookup(addr32_t ip_addr, eth_addr_t *mac_addr)
 {
 	/* Broadcast address */
 	if (ip_addr == addr32_broadcast_all_hosts) {
@@ -114,7 +119,21 @@ errno_t arp_translate(ethip_nic_t *nic, addr32_t src_addr, addr32_t ip_addr,
 		return EOK;
 	}
 
-	errno_t rc = atrans_lookup(ip_addr, mac_addr);
+	return atrans_lookup(ip_addr, mac_addr);
+}
+
+/** Get link address, ask the network and wait for the answer if needed.
+ *
+ * @param nic		Network interface
+ * @param src_addr	Our IPv4 address
+ * @param ip_addr	IPv4 address to translate
+ * @param mac_addr	Place to store the link address
+ * @return		EOK on success, ENOENT if nobody has answered
+ */
+errno_t arp_translate(ethip_nic_t *nic, addr32_t src_addr, addr32_t ip_addr,
+    eth_addr_t *mac_addr)
+{
+	errno_t rc = arp_lookup(ip_addr, mac_addr);
 	if (rc == EOK)
 		return EOK;
 

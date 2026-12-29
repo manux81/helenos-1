@@ -38,10 +38,13 @@
 
 #include <async.h>
 #include <errno.h>
+#include <fibril.h>
+#include <fibril_synch.h>
 #include <inet/eth_addr.h>
 #include <inet/iplink_srv.h>
 #include <io/log.h>
 #include <loc.h>
+#include <mem.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <task.h>
@@ -52,6 +55,18 @@
 #include "std.h"
 
 #define NAME "ethip"
+
+/** Maximum number of datagrams waiting for a link address */
+#define ETHIP_MAX_WAITING 64
+
+/** Datagram waiting for the link address of its destination */
+typedef struct {
+	ethip_nic_t *nic;
+	iplink_sdu_t sdu;
+} ethip_waiting_t;
+
+static FIBRIL_MUTEX_INITIALIZE(waiting_lock);
+static unsigned waiting_count = 0;
 /** Interface for dumping packets */
 
 static errno_t ethip_open(iplink_srv_t *srv);
@@ -174,20 +189,19 @@ static errno_t ethip_close(iplink_srv_t *srv)
 	return EOK;
 }
 
-static errno_t ethip_send(iplink_srv_t *srv, iplink_sdu_t *sdu)
+/** Send IPv4 datagram to a known link address.
+ *
+ * @param nic	Network interface
+ * @param dest	Link address of the destination
+ * @param sdu	Datagram
+ * @return	EOK on success or an error code
+ */
+static errno_t ethip_send_to(ethip_nic_t *nic, eth_addr_t *dest,
+    iplink_sdu_t *sdu)
 {
-	log_msg(LOG_DEFAULT, LVL_DEBUG, "ethip_send()");
-
-	ethip_nic_t *nic = (ethip_nic_t *) srv->arg;
 	eth_frame_t frame;
 
-	errno_t rc = arp_translate(nic, sdu->src, sdu->dest, &frame.dest);
-	if (rc != EOK) {
-		log_msg(LOG_DEFAULT, LVL_WARN, "Failed to look up IPv4 address 0x%"
-		    PRIx32, sdu->dest);
-		return rc;
-	}
-
+	frame.dest = *dest;
 	frame.src = nic->mac_addr;
 	frame.etype_len = ETYPE_IP;
 	frame.data = sdu->data;
@@ -195,13 +209,102 @@ static errno_t ethip_send(iplink_srv_t *srv, iplink_sdu_t *sdu)
 
 	void *data;
 	size_t size;
-	rc = eth_pdu_encode(&frame, &data, &size);
+	errno_t rc = eth_pdu_encode(&frame, &data, &size);
 	if (rc != EOK)
 		return rc;
 	rc = ethip_nic_send(nic, data, size);
 	free(data);
 
 	return rc;
+}
+
+/** Find the link address of a waiting datagram and send it.
+ *
+ * @param arg	Waiting datagram (ethip_waiting_t *)
+ * @return	EOK
+ */
+static errno_t ethip_waiting_fibril(void *arg)
+{
+	ethip_waiting_t *waiting = (ethip_waiting_t *) arg;
+	iplink_sdu_t *sdu = &waiting->sdu;
+	eth_addr_t dest;
+
+	errno_t rc = arp_translate(waiting->nic, sdu->src, sdu->dest, &dest);
+	if (rc == EOK) {
+		(void) ethip_send_to(waiting->nic, &dest, sdu);
+	} else {
+		log_msg(LOG_DEFAULT, LVL_WARN, "Failed to look up IPv4 address 0x%"
+		    PRIx32, sdu->dest);
+	}
+
+	free(sdu->data);
+	free(waiting);
+
+	fibril_mutex_lock(&waiting_lock);
+	--waiting_count;
+	fibril_mutex_unlock(&waiting_lock);
+	return EOK;
+}
+
+/** Send IPv4 datagram after its link address is found.
+ *
+ * All datagrams come through one connection. It must not wait for a host
+ * which does not answer, or nothing could be sent in the meantime.
+ *
+ * @param nic	Network interface
+ * @param sdu	Datagram, it is copied
+ * @return	EOK if the datagram is waiting or an error code
+ */
+static errno_t ethip_send_later(ethip_nic_t *nic, iplink_sdu_t *sdu)
+{
+	fibril_mutex_lock(&waiting_lock);
+	if (waiting_count >= ETHIP_MAX_WAITING) {
+		fibril_mutex_unlock(&waiting_lock);
+		return ELIMIT;
+	}
+	++waiting_count;
+	fibril_mutex_unlock(&waiting_lock);
+
+	ethip_waiting_t *waiting = calloc(1, sizeof(ethip_waiting_t));
+	if (waiting == NULL)
+		goto error;
+
+	waiting->nic = nic;
+	waiting->sdu = *sdu;
+	waiting->sdu.data = malloc(sdu->size);
+	if (waiting->sdu.data == NULL)
+		goto error;
+	memcpy(waiting->sdu.data, sdu->data, sdu->size);
+
+	fid_t fid = fibril_create(ethip_waiting_fibril, waiting);
+	if (fid == 0)
+		goto error;
+
+	fibril_add_ready(fid);
+	return EOK;
+
+error:
+	if (waiting != NULL)
+		free(waiting->sdu.data);
+	free(waiting);
+
+	fibril_mutex_lock(&waiting_lock);
+	--waiting_count;
+	fibril_mutex_unlock(&waiting_lock);
+	return ENOMEM;
+}
+
+static errno_t ethip_send(iplink_srv_t *srv, iplink_sdu_t *sdu)
+{
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "ethip_send()");
+
+	ethip_nic_t *nic = (ethip_nic_t *) srv->arg;
+	eth_addr_t dest;
+
+	if (arp_lookup(sdu->dest, &dest) != EOK)
+		return ethip_send_later(nic, sdu);
+
+	return ethip_send_to(nic, &dest, sdu);
 }
 
 static errno_t ethip_send6(iplink_srv_t *srv, iplink_sdu6_t *sdu)
