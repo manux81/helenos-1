@@ -1241,19 +1241,23 @@ local function widget_file(name, what)
 	return "/tmp/" .. name .. "." .. what
 end
 
--- A widget is on the desktop only once
-local function widget_register(w)
-	local path = widget_file(w.place_name, "run")
-	local file = io.open(path)
+-- Is there another program with this widget?
+local function widget_is_running(name)
+	local file = io.open(widget_file(name, "run"))
 	local id = file and file:read("n")
 	if file then file:close() end
-	if math.type(id) == "integer" and id ~= core.task_id() and
-	    core.is_running(id) then
+	return math.type(id) == "integer" and id ~= core.task_id() and
+		core.is_running(id)
+end
+
+-- A widget is on the desktop only once
+local function widget_register(w)
+	if widget_is_running(w.place_name) then
 		print("This widget is already on the desktop.")
 		os.exit(0)
 	end
 	os.remove(widget_file(w.place_name, "end"))
-	file = io.open(path, "w")
+	local file = io.open(widget_file(w.place_name, "run"), "w")
 	if file then
 		file:write(core.task_id())
 		file:close()
@@ -1283,15 +1287,32 @@ function widget_place(w)
 	w.top = clamp(w.top, 32, math.max(sh - w.height, 32))
 end
 
--- Save the place if it has changed. The user can still be moving it.
+-- Name of a widget which is another program
+local function script_widget(script)
+	local id = script:match("([^/]*)%.lua$") or ""
+	return "widget-" .. (id:gsub("[^%w_%-]", "_"))
+end
+
 -- Tell a running widget to end, its name is the name of its script
 function ui.end_widget(script)
-	local id = script:match("([^/]*)%.lua$") or ""
-	local file = io.open(widget_file("widget-" ..
-		(id:gsub("[^%w_%-]", "_")), "end"), "w")
+	local file = io.open(widget_file(script_widget(script), "end"), "w")
 	if file then file:close() end
 end
 
+function ui.widget_running(script)
+	return widget_is_running(script_widget(script))
+end
+
+-- Choose where a widget which is not running will be
+function ui.place_widget(script, x, y)
+	local name = script_widget(script)
+	local place = ui.load(name)
+	if type(place) ~= "table" then place = {} end
+	place.x, place.y = math.floor(x), math.floor(y)
+	pcall(ui.save, name, place)
+end
+
+-- Save the place if it has changed. The user can still be moving it.
 local function widget_watch(w)
 	-- Settings can remove it
 	local path = widget_file(w.place_name, "end")
@@ -1421,10 +1442,12 @@ function ui.window(options)
 		package.open_widget = nil
 	end
 	w.widget = w.mode == "widget"
+	-- Without a frame like a widget, but above other windows
+	w.floating = w.mode == "floating"
 	w.mode = nil
 	if w.widget then widget_place(w) end
 	w.handle = core.open(w.name, w.icon, w.width or 320, w.height or 200,
-		w.resizable, w.widget)
+		w.resizable, w.widget, w.floating)
 	if w.widget then w.handle:move(w.left, w.top) end
 	windows[#windows + 1] = w
 	-- Function on_refresh can be defined later
@@ -1480,7 +1503,7 @@ end
 
 function Window:redraw()
 	self.dirty = false
-	if self.widget then
+	if self.widget or self.floating then
 		-- It is always possible to read it, whatever is under it
 		local opacity = clamp(self.opacity or 0.88, 0, 1)
 		self.handle:clear((self.color or colors.face) & 0xffffff |
@@ -1489,7 +1512,9 @@ function Window:redraw()
 	local g = self.handle:draw()
 	local w, h = g:size()
 	if self.own_colors then g:own_colors() end
-	if not self.widget then g:rect(0, 0, w, h, self.color or colors.face) end
+	if not self.widget and not self.floating then
+		g:rect(0, 0, w, h, self.color or colors.face)
+	end
 	if self.on_draw then self.on_draw(g, w, h) end
 	for _, c in ipairs(self.controls) do
 		if not c.hidden then
@@ -1505,6 +1530,8 @@ function Window:redraw()
 		else
 			g:frame(0, 0, w, h, 10, colors.border)
 		end
+	elseif self.floating then
+		g:frame(0, 0, w, h, 10, colors.border)
 	end
 	self.handle:show()
 	if package.check_layout and not self.checked then

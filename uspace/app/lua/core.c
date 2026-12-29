@@ -85,7 +85,7 @@ typedef struct {
 	int min_w;
 	int min_h;
 	bool resizable;
-	/** It lies on the desktop and has no frame */
+	/** It has no frame and can be transparent */
 	bool widget;
 	/** Size must be confirmed after drawing */
 	bool resized;
@@ -251,7 +251,12 @@ static void content_size(window_t *w, struct decor_bounds *bounds, int *rw,
 	*rh = (int) w->window->height - bounds->height;
 }
 
-/** open(title, icon, width, height, resizable): create a window */
+/** open(title, icon, width, height, resizable, widget, floating): create
+ * a window
+ *
+ * A widget lies on the desktop, a floating window looks like it, but it is among
+ * other windows.
+ */
 static int core_window(lua_State *L)
 {
 	const char *title = luaL_checkstring(L, 1);
@@ -273,7 +278,7 @@ static int core_window(lua_State *L)
 	luaL_setmetatable(L, WINDOW);
 
 	/* Size of borders is not known without a window */
-	w->widget = lua_toboolean(L, 6);
+	w->widget = lua_toboolean(L, 6) || lua_toboolean(L, 7);
 	if (!w->widget) {
 		decor_get_bounds(NULL, &bounds);
 		width += bounds.width;
@@ -295,7 +300,7 @@ static int core_window(lua_State *L)
 	if (!w->resizable)
 		window->decorator_flags |= DECOR_FLAG_NO_MAXIMIZE;
 	/* Above the background and below all other windows */
-	if (w->widget)
+	if (lua_toboolean(L, 6))
 		yutani_set_stack(yctx, window, YUTANI_ZORDER_DESKTOP);
 
 	snprintf(w->title, sizeof(w->title), "%s", title);
