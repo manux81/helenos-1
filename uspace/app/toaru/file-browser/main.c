@@ -468,6 +468,12 @@ static void update_status(void) {
 /**
  * Read the contents of a directory into the icon view.
  */
+/* The window is opened in this directory when the workspace is restored */
+static void remember_directory(void) {
+	const char * args[] = { "/app/toaru/file-browser", current_directory, NULL };
+	if (!is_desktop_background && !is_picker_dialog) toaru_set_restart(NULL, args);
+}
+
 static void load_directory(const char * path, int modifies_history) {
 
 	/* Free the current icon view entries */
@@ -544,6 +550,7 @@ static void load_directory(const char * path, int modifies_history) {
 	}
 
 	strcpy(nav_bar, current_directory);
+	remember_directory();
 
 	/* TODO: Show relative time informaton... */
 #if 0

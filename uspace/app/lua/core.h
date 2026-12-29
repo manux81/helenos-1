@@ -55,6 +55,8 @@ extern uint32_t core_color(lua_State *, int, uint32_t);
 extern int print_module_open(lua_State *);
 /** Path of the script which is running or an empty string */
 extern const char *core_script;
+/** The script and its arguments or @c NULL */
+extern const char *const *core_args;
 
 extern int desktop_module_open(lua_State *);
 extern int preview_module_open(lua_State *);

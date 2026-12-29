@@ -33,6 +33,7 @@
  * @file Files and statistics of the system for Lua
  */
 
+#include <deskcfg.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fibril.h>
@@ -45,7 +46,9 @@
 #include <str_error.h>
 #include <task.h>
 #include <time.h>
+#include <toaru/helenos.h>
 #include <vfs/vfs.h>
+#include "core.h"
 #include "system.h"
 
 #define WORK "helenos.work"
@@ -331,9 +334,38 @@ static int system_task_id(lua_State *L)
 	return 1;
 }
 
+/** remember(text): save the state of this program and start it with it when the
+ * workspace is restored, returns whether it was possible
+ */
+static int system_remember(lua_State *L)
+{
+	const char *args[24] = { "/app/lua", "-g", "-r" };
+	size_t size;
+	const char *text = luaL_checklstring(L, 1, &size);
+	char *path = NULL;
+	char cwd[256];
+	int count = 4;
+
+	if (core_args == NULL || !session_enabled() ||
+	    session_write("lua", text, size, &path) != EOK) {
+		lua_pushboolean(L, false);
+		return 1;
+	}
+	args[3] = path;
+	for (int i = 0; core_args[i] != NULL && count < 23; i++)
+		args[count++] = core_args[i];
+	args[count] = NULL;
+	toaru_set_restart(vfs_cwd_get(cwd, sizeof(cwd)) == EOK ? cwd : NULL,
+	    args);
+	free(path);
+	lua_pushboolean(L, true);
+	return 1;
+}
+
 static const luaL_Reg functions[] = {
 	{ "start", system_start },
 	{ "is_running", system_is_running },
+	{ "remember", system_remember },
 	{ "list_dir", system_list_dir },
 	{ "make_dir", system_make_dir },
 	{ "sync", system_sync },

@@ -819,6 +819,10 @@ void document_loaded(document_t *document)
 		recent_add(app, document->path);
 		if (document->kind == preview_kind_picture)
 			document->mode = zoom_page;
+		if (document->reopened) {
+			document->mode = document->first_mode;
+			document->zoom = document->first_zoom;
+		}
 		if (document->first_page != SIZE_MAX)
 			document->page = min(document->first_page,
 			    document->model->npages - 1);

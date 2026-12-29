@@ -208,6 +208,10 @@ typedef struct document {
 	size_t page;
 	/** Page to which it should go after it is loaded */
 	size_t first_page;
+	/** It was open the last time, how it was shown then */
+	bool reopened;
+	zoom_mode_t first_mode;
+	double first_zoom;
 	/** Positions of pages, there is one more at the end */
 	int *tops;
 	/** Width of the widest page */
@@ -541,6 +545,10 @@ extern void window_search(app_t *, int);
 /* recent.c */
 extern void recent_load(app_t *);
 extern void recent_add(app_t *, const char *);
+
+/* restart.c */
+extern void restart_open(app_t *, const char *const *, size_t);
+extern void restart_start(app_t *);
 
 /* remote.c */
 extern errno_t remote_start(app_t *);

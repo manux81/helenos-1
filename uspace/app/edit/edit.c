@@ -37,6 +37,7 @@
 
 #include <align.h>
 #include <clipboard.h>
+#include <deskcfg.h>
 #include <doc/story.h>
 #include <errno.h>
 #include <fibril.h>
@@ -49,6 +50,7 @@
 #include <io/keycode.h>
 #include <io/pos_event.h>
 #include <io/style.h>
+#include <limits.h>
 #include <macros.h>
 #include <print/dialog.h>
 #include <print/file.h>
@@ -157,6 +159,10 @@ typedef struct {
 typedef struct {
 	char *file_name;
 	sheet_t *sh;
+	/** Number of changes since the start of the program */
+	unsigned long changes;
+	/** The number when the document was opened or saved */
+	unsigned long saved;
 } edit_doc_t;
 
 static edit_t edit;
@@ -336,9 +342,151 @@ static ui_prompt_dialog_cb_t search_dialog_cb = {
 	.close =  search_dialog_close
 };
 
+/** Tell how to open the document again with its changes and position. */
+static void send_restart(void)
+{
+	const char *args[7] = { "/app/edit" };
+	char *draft = NULL;
+	char *text = NULL;
+	char *name;
+	char position[48];
+	char cwd[MAX_PATH_LEN + 1];
+	size_t count = 1;
+	spt_t sp, ep;
+	coord_t coord;
+
+	ui_lock(edit.ui);
+	tag_get_pt(&pane.caret_pos, &sp);
+	spt_get_coord(&sp, &coord);
+	(void) snprintf(position, sizeof(position), "%d,%d,%d", coord.row,
+	    coord.column, pane.sh_row);
+	name = doc.file_name != NULL ? str_dup(doc.file_name) : NULL;
+	if (doc.changes != doc.saved && session_enabled()) {
+		pt_get_sof(&sp);
+		pt_get_eof(&ep);
+		text = range_get_str(&sp, &ep);
+	}
+	ui_unlock(edit.ui);
+
+	if (text != NULL)
+		(void) session_write("edit", text, str_size(text), &draft);
+	if (draft != NULL) {
+		args[count++] = "-r";
+		args[count++] = draft;
+	}
+	args[count++] = "-p";
+	args[count++] = position;
+	args[count++] = name;
+	if (vfs_cwd_get(cwd, sizeof(cwd)) != EOK)
+		cwd[0] = '\0';
+	(void) ui_set_restart(edit.ui, cwd, args);
+	free(name);
+	free(draft);
+	free(text);
+}
+
+/** Save the state when the user does not write for a moment. */
+static errno_t restart_fibril(void *arg)
+{
+	unsigned long changes = 0, sent_changes = ULONG_MAX;
+	unsigned long sent_saved = 0;
+	int row = 0, sent_row = 0;
+	spt_t pt;
+	coord_t coord;
+
+	while (true) {
+		bool still;
+
+		fibril_sleep(2);
+		ui_lock(edit.ui);
+		tag_get_pt(&pane.caret_pos, &pt);
+		spt_get_coord(&pt, &coord);
+		still = changes == doc.changes && row == coord.row;
+		changes = doc.changes;
+		row = coord.row;
+		ui_unlock(edit.ui);
+		if (!still || (changes == sent_changes && row == sent_row &&
+		    doc.saved == sent_saved))
+			continue;
+		sent_changes = changes;
+		sent_row = row;
+		sent_saved = doc.saved;
+		send_restart();
+	}
+	return EOK;
+}
+
+/** Put the caret where it was the last time.
+ *
+ * @param text Row, column and the first visible row
+ */
+static void go_to_position(const char *text)
+{
+	int position[3] = { 1, 1, 1 };
+	char *end;
+
+	for (int i = 0; i < 3; i++) {
+		position[i] = strtol(text, &end, 10);
+		if (*end != ',')
+			break;
+		text = end + 1;
+	}
+	if (position[2] > 0)
+		pane.sh_row = position[2];
+	caret_move_absolute(position[0], position[1], dir_before, false);
+}
+
+/** Open what is in arguments.
+ *
+ * @return @c false if they are not valid
+ */
+static bool open_arguments(int argc, char *argv[])
+{
+	const char *draft = NULL;
+	const char *position = NULL;
+	char *name = NULL;
+	int i = 1;
+
+	while (i + 1 < argc && argv[i][0] == '-') {
+		if (str_cmp(argv[i], "-r") == 0)
+			draft = argv[i + 1];
+		else if (str_cmp(argv[i], "-p") == 0)
+			position = argv[i + 1];
+		else
+			return false;
+		i += 2;
+	}
+	if (argc - i > 1)
+		return false;
+	if (i < argc) {
+		name = str_dup(argv[i]);
+		if (name == NULL)
+			return false;
+	}
+
+	if (draft != NULL && file_open_file(draft) == EOK) {
+		free(doc.file_name);
+		doc.file_name = name;
+		doc.changes++;
+		status_display("Changes which were not saved are back.");
+	} else if (name != NULL) {
+		if (file_open_file(name) != EOK) {
+			status_display("File not found. Starting empty file.");
+			(void) file_new();
+		}
+		free(name);
+	} else {
+		(void) file_new();
+	}
+	if (position != NULL)
+		go_to_position(position);
+	return true;
+}
+
 int main(int argc, char *argv[])
 {
 	errno_t rc;
+	fid_t fid;
 
 	pane.sh_row = 1;
 	pane.sh_column = 1;
@@ -348,18 +496,9 @@ int main(int argc, char *argv[])
 	if (rc != EOK)
 		return 1;
 
-	if (argc == 2) {
-		doc.file_name = str_dup(argv[1]);
-		rc = file_open_file(argv[1]);
-		if (rc != EOK) {
-			status_display("File not found. Starting empty file.");
-			rc = file_new();
-		}
-	} else if (argc > 1) {
+	if (!open_arguments(argc, argv)) {
 		printf("Invalid arguments.\n");
 		return -2;
-	} else {
-		rc = file_new();
 	}
 
 	/* Initial display */
@@ -368,6 +507,10 @@ int main(int argc, char *argv[])
 		printf("Error painting window.\n");
 		return rc;
 	}
+
+	fid = fibril_create(restart_fibril, NULL);
+	if (fid != 0)
+		fibril_add_ready(fid);
 
 	ui_run(edit.ui);
 
@@ -1000,6 +1143,7 @@ static errno_t file_new(void)
 	pane.ideal_column = 1;
 
 	doc.file_name = NULL;
+	doc.saved = doc.changes;
 
 	/* Place selection start tag. */
 	sheet_place_tag(doc.sh, &sof, &pane.sel_start);
@@ -1074,6 +1218,7 @@ static errno_t file_open_file(const char *fname)
 		return rc;
 
 	doc.file_name = fn;
+	doc.saved = doc.changes;
 
 	/* Place selection start tag. */
 	sheet_place_tag(doc.sh, &sof, &pane.sel_start);
@@ -1111,6 +1256,7 @@ static errno_t file_save(char const *fname)
 		status_display("Error writing data!");
 		break;
 	default:
+		doc.saved = doc.changes;
 		status_display("File saved.");
 		break;
 	}
@@ -1828,6 +1974,7 @@ static void insert_char(char32_t c)
 	cbuf[offs] = '\0';
 
 	(void) sheet_insert(doc.sh, &pt, dir_before, cbuf);
+	doc.changes++;
 
 	pane.rflags |= REDRAW_ROW;
 	if (c == '\n')
@@ -1847,6 +1994,7 @@ static void delete_char_before(void)
 	sheet_get_cell_pt(doc.sh, &coord, dir_before, &sp);
 
 	(void) sheet_delete(doc.sh, &sp, &ep);
+	doc.changes++;
 
 	pane.rflags |= REDRAW_ROW;
 	if (coord.column < 1)
@@ -1866,6 +2014,7 @@ static void delete_char_after(void)
 	spt_get_coord(&ep, &ec);
 
 	(void) sheet_delete(doc.sh, &sp, &ep);
+	doc.changes++;
 
 	pane.rflags |= REDRAW_ROW;
 	if (ec.row != sc.row)
@@ -2221,6 +2370,7 @@ static void selection_delete(void)
 		sheet_delete(doc.sh, &pa, &pb);
 	else
 		sheet_delete(doc.sh, &pb, &pa);
+	doc.changes++;
 
 	if (ca.row == cb.row)
 		pane.rflags |= REDRAW_ROW;

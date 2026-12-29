@@ -134,6 +134,9 @@ void termui_history_scroll(termui_t *termui, int delta);
 void termui_force_viewport_update(const termui_t *termui, int first_row, int rows);
 bool termui_scrollback_is_active(const termui_t *termui);
 
+errno_t termui_save(termui_t *termui, size_t max_lines, void **rdata, size_t *rsize);
+errno_t termui_restore(termui_t *termui, const void *data, size_t size);
+
 termui_color_t termui_color_from_rgb(uint8_t r, uint8_t g, uint8_t b);
 void termui_color_to_rgb(termui_color_t c, uint8_t *r, uint8_t *g, uint8_t *b);
 

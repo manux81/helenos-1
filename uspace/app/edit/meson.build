@@ -28,7 +28,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'ui', 'doc', 'print' ]
+deps = [ 'ui', 'doc', 'print', 'deskcfg' ]
 src = files(
 	'edit.c',
 	'search.c',

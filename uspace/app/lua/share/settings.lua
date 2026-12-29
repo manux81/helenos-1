@@ -220,6 +220,34 @@ if inner then
 	end
 end
 
+-- Open the same page after the workspace is restored
+local state = ui.last_state()
+local ids = {}
+for id, page in pairs(by_id) do ids[page] = id end
+if state and by_id[state.page] then
+	open_page(by_id[state.page])
+	for _, name in ipairs(state.inner or {}) do
+		for _, group in ipairs(view.stack[#view.stack].groups) do
+			for _, row in ipairs(group.rows) do
+				if row.page and row.page.name == name then
+					view:open(row.page)
+				end
+			end
+		end
+	end
+end
+ui.keep_state(function()
+	local res = { inner = {} }
+	for i, page in ipairs(view.stack) do
+		if i == 1 then
+			res.page = ids[page.def]
+		else
+			res.inner[i - 1] = page.def.name
+		end
+	end
+	return res
+end)
+
 -- Agents, other programs and the system itself can change something
 ui.timer(3, function()
 	local page = view.stack[#view.stack]

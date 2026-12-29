@@ -37,6 +37,7 @@
 #include <adt/list.h>
 #include <adt/list.h>
 #include <as.h>
+#include <deskcfg.h>
 #include <errno.h>
 #include <fbfont/font-8x16.h>
 #include <toaru/frame.h>
@@ -50,6 +51,7 @@
 #include <io/pixelmap.h>
 #include <macros.h>
 #include <mem.h>
+#include <restart.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +89,11 @@
 	CONSOLE_CAP_RGB)
 
 #define SCROLLBACK_MAX_LINES 1000
+/** Lines of the history which are there after the workspace is restored */
+#define SAVED_LINES 300
+/** Seconds between saving of the state */
+#define SAVE_PERIOD 2
+#define APP_SHELL "/app/bdsh"
 #define MIN_WINDOW_COLS 8
 #define MIN_WINDOW_ROWS 4
 
@@ -163,6 +170,7 @@ static void term_set_rgb_color(con_srv_t *, pixel_t, pixel_t);
 static void term_set_cursor_visibility(con_srv_t *, bool);
 static errno_t term_set_caption(con_srv_t *, const char *);
 static errno_t term_set_menu(con_srv_t *, const char *);
+static errno_t term_set_restart(con_srv_t *, const char *);
 static errno_t term_get_event(con_srv_t *, cons_event_t *);
 static errno_t term_map(con_srv_t *, sysarg_t, sysarg_t, charfield_t **);
 static void term_unmap(con_srv_t *);
@@ -186,6 +194,7 @@ static con_ops_t con_ops = {
 	.set_cursor_visibility = term_set_cursor_visibility,
 	.set_caption = term_set_caption,
 	.set_menu = term_set_menu,
+	.set_restart = term_set_restart,
 	.get_event = term_get_event,
 	.map = term_map,
 	.unmap = term_unmap,
@@ -223,11 +232,37 @@ static terminal_t *srv_to_terminal(con_srv_t *srv)
 	return srv->srvs->sarg;
 }
 
-static errno_t getterm(task_wait_t *wait, const char *svc, const char *app,
-    const char *arg)
+/** Start a program in the terminal.
+ *
+ * @param wait Place to store information for task_wait()
+ * @param svc Service of the terminal
+ * @param command Program and its arguments, the last one is @c NULL
+ * @param restored There is text from the last time, do not write any other
+ * @return EOK on success or an error code
+ */
+static errno_t getterm(task_wait_t *wait, const char *svc,
+    const char *const *command, bool restored)
 {
-	return task_spawnl(NULL, wait, APP_GETTERM, APP_GETTERM, svc,
-	    LOCFS_MOUNT_POINT, "--msg", "--wait", "--", app, arg, NULL);
+	const char **args;
+	size_t count = 0;
+	size_t pos = 0;
+	errno_t rc;
+
+	while (command[count] != NULL)
+		count++;
+	args = calloc(count + 7, sizeof(char *));
+	if (args == NULL)
+		return ENOMEM;
+	args[pos++] = APP_GETTERM;
+	args[pos++] = svc;
+	args[pos++] = LOCFS_MOUNT_POINT;
+	args[pos++] = restored ? "--quiet" : "--msg";
+	args[pos++] = "--wait";
+	args[pos++] = "--";
+	memcpy(args + pos, command, count * sizeof(char *));
+	rc = task_spawnv(NULL, wait, APP_GETTERM, args);
+	free(args);
+	return rc;
 }
 
 static termui_color_t termui_color_from_pixel(pixel_t pixel)
@@ -937,6 +972,111 @@ static errno_t term_set_menu(con_srv_t *srv, const char *text)
 	return rc;
 }
 
+/** Remember how to start the program which runs in the terminal.
+ *
+ * The shell does it before every prompt, then the text above the prompt is
+ * remembered too. Other programs draw their text again.
+ */
+static errno_t term_set_restart(con_srv_t *srv, const char *text)
+{
+	terminal_t *term = srv_to_terminal(srv);
+	size_t size = str_size(text);
+	char *copy;
+	restart_t *restart;
+	bool is_shell;
+
+	if (restart_parse(text, &restart) != EOK)
+		return EINVAL;
+	is_shell = str_cmp(restart->argv[0], APP_SHELL) == 0;
+	restart_free(restart);
+	copy = malloc(size + 1);
+	if (copy == NULL)
+		return ENOMEM;
+	memcpy(copy, text, size + 1);
+
+	fibril_mutex_lock(&term->mtx);
+	free(term->restart);
+	term->restart = copy;
+	free(term->saved_text);
+	term->saved_text = NULL;
+	if (is_shell && termui_save(term->termui, SAVED_LINES,
+	    &term->saved_text, &term->saved_size) != EOK)
+		term->saved_text = NULL;
+	term->restart_changed = true;
+	fibril_mutex_unlock(&term->mtx);
+	return EOK;
+}
+
+/** Tell the server how to start this terminal again. */
+static void term_send_restart(terminal_t *term)
+{
+	restart_t *restart;
+	const char **args;
+	void *text;
+	char *file = NULL;
+	size_t size;
+	size_t pos = 0;
+	errno_t rc;
+
+	fibril_mutex_lock(&term->mtx);
+	term->restart_changed = false;
+	text = term->saved_text;
+	size = term->saved_size;
+	term->saved_text = NULL;
+	rc = restart_parse(term->restart, &restart);
+	fibril_mutex_unlock(&term->mtx);
+	if (rc != EOK) {
+		free(text);
+		return;
+	}
+
+	if (text != NULL && session_enabled())
+		(void) session_write("terminal", text, size, &file);
+	free(text);
+	args = calloc(restart->argc + 5, sizeof(char *));
+	if (args != NULL) {
+		args[pos++] = "/app/terminal";
+		if (file != NULL) {
+			args[pos++] = "-r";
+			args[pos++] = file;
+		}
+		args[pos++] = "-x";
+		memcpy(args + pos, restart->argv,
+		    restart->argc * sizeof(char *));
+		(void) ui_set_restart(term->ui, restart->cwd, args);
+	}
+	free(args);
+	free(file);
+	restart_free(restart);
+}
+
+/** Save the state of the terminal, but not after every command in a script. */
+static errno_t term_restart_fibril(void *arg)
+{
+	terminal_t *term = (terminal_t *) arg;
+
+	while (true) {
+		fibril_sleep(SAVE_PERIOD);
+		if (term->restart_changed)
+			term_send_restart(term);
+	}
+	return EOK;
+}
+
+/** Show text from the last time. */
+static bool term_restore(terminal_t *term, const char *path)
+{
+	void *data;
+	size_t size;
+	errno_t rc;
+
+	if (session_read(path, &data, &size) != EOK)
+		return false;
+	rc = termui_restore(term->termui, data, size);
+	free(data);
+	return rc == EOK;
+}
+
 static errno_t term_get_event(con_srv_t *srv, cons_event_t *event)
 {
 	terminal_t *term = srv_to_terminal(srv);
@@ -1172,6 +1312,13 @@ static void terminal_resize_handler(ui_window_t *window, void *arg)
 	terminal_t *term = (terminal_t *) arg;
 
 	fibril_mutex_lock(&term->mtx);
+
+	/* The text is created in the size which the window has then */
+	if (term->termui == NULL) {
+		(void) terminal_window_resize(term);
+		fibril_mutex_unlock(&term->mtx);
+		return;
+	}
 
 	int old_cols = termui_get_cols(term->termui);
 	int old_rows = termui_get_rows(term->termui);
@@ -1512,10 +1659,11 @@ static errno_t term_init_window(terminal_t *term, const char *display_spec,
 }
 
 errno_t terminal_create(const char *display_spec, sysarg_t width,
-    sysarg_t height, terminal_flags_t flags, const char *command,
-    const char *arg,
-    terminal_t **rterm)
+    sysarg_t height, terminal_flags_t flags, const char *const *command,
+    const char *text, terminal_t **rterm)
 {
+	bool restored = false;
+	fid_t fid;
 	errno_t rc;
 
 	terminal_t *term = calloc(1, sizeof(terminal_t));
@@ -1575,6 +1723,9 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	termui_set_scroll_cb(term->termui, termui_scroll_cb, term);
 	termui_set_update_cb(term->termui, termui_update_cb, term);
 
+	if (text != NULL)
+		restored = term_restore(term, text);
+
 	async_set_fallback_port_handler(term_connection, NULL);
 	con_srvs_init(&term->srvs);
 	term->srvs.ops = &con_ops;
@@ -1599,7 +1750,7 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	}
 
 	list_append(&term->link, &terms);
-	rc = getterm(&term->wait, vc, command, arg);
+	rc = getterm(&term->wait, vc, command, restored);
 	if (rc != EOK)
 		goto error;
 
@@ -1608,6 +1759,11 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 		goto error;
 
 	fibril_add_ready(term->wfid);
+
+	/* The window can be opened again even without it */
+	fid = fibril_create(term_restart_fibril, term);
+	if (fid != 0)
+		fibril_add_ready(fid);
 
 	term->is_focused = true;
 

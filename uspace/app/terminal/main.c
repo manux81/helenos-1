@@ -44,6 +44,9 @@ static void print_syntax(void)
 	printf("Syntax: %s [<options>]\n", NAME);
 	printf("\t-d <display-spec> Use the specified display\n");
 	printf("\t-c <command> [<arg>] Run command instead of shell\n");
+	printf("\t-r <file> Show saved text first\n");
+	printf("\t-x <command> [<args>...] Run command, it is the last "
+	    "option\n");
 	printf("\t-topleft]         Place window to the top-left corner of "
 	    "the screen\n");
 }
@@ -51,11 +54,12 @@ static void print_syntax(void)
 int main(int argc, char *argv[])
 {
 	const char *display_spec = UI_DISPLAY_DEFAULT;
-	const char *command = "/app/bdsh";
+	const char *command[] = { "/app/bdsh", NULL, NULL };
+	const char *const *args = command;
+	const char *text = NULL;
 	terminal_t *terminal = NULL;
 	terminal_flags_t flags = 0;
 	errno_t rc;
-	const char *arg = NULL;
 	int i;
 
 	i = 1;
@@ -77,9 +81,15 @@ int main(int argc, char *argv[])
 				return 1;
 			}
 
-			command = argv[i++];
+			command[0] = argv[i++];
 			if (i < argc && argv[i][0] != '-')
-				arg = argv[i++];
+				command[1] = argv[i++];
+		} else if (str_cmp(argv[i], "-r") == 0 && i + 1 < argc) {
+			text = argv[i + 1];
+			i += 2;
+		} else if (str_cmp(argv[i], "-x") == 0 && i + 1 < argc) {
+			args = (const char *const *) argv + i + 1;
+			i = argc;
 		} else if (str_cmp(argv[i], "-topleft") == 0) {
 			++i;
 			flags |= tf_topleft;
@@ -95,7 +105,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
-	rc = terminal_create(display_spec, 640, 480, flags, command, arg,
+	rc = terminal_create(display_spec, 640, 480, flags, args, text,
 	    &terminal);
 	if (rc != EOK)
 		return 1;

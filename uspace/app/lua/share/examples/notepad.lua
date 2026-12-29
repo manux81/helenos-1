@@ -82,5 +82,12 @@ win:set_menus {
 			on_click = save } }
 }
 
+-- After the workspace is restored continue where the user was
+local state = ui.last_state()
+if state then path = state.path end
 if path then open(path) else update() end
+if state then editor:set_state(state.editor) end
+ui.keep_state(function()
+	return { path = path, editor = editor:get_state() }
+end)
 ui.run()
