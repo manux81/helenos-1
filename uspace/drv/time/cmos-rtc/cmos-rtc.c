@@ -74,7 +74,16 @@ typedef struct rtc {
 	int clients_connected;
 	/** time at which the system booted */
 	struct timespec boot_time;
+	/** uptime when the time was last read from the device */
+	struct timespec last_read;
 } rtc_t;
+
+enum {
+	/** Seconds after which the time is read from the device again */
+	rtc_check_period = 10,
+	/** Smaller differences in seconds are caused by its resolution */
+	rtc_tolerance = 2
+};
 
 static rtc_t *dev_rtc(ddf_dev_t *dev);
 static rtc_t *fun_rtc(ddf_fun_t *fun);
@@ -307,42 +316,24 @@ rtc_update_in_progress(rtc_t *rtc)
 	return rtc_register_read(rtc, RTC_STATUS_A) & RTC_A_UPDATE;
 }
 
-/** Read the current time from the CMOS
+/** Read the current time from the registers.
  *
- * @param fun  The RTC function
+ * The mutex of the RTC must be held.
+ *
+ * @param rtc  The RTC
  * @param t    Pointer to the time variable
  *
  * @return  EOK on success or an error code
  */
 static errno_t
-rtc_time_get(ddf_fun_t *fun, struct tm *t)
+rtc_read_time(rtc_t *rtc, struct tm *t)
 {
 	bool bcd_mode;
 	bool pm_mode = false;
-	rtc_t *rtc = fun_rtc(fun);
-
-	fibril_mutex_lock(&rtc->mutex);
-
-	if (rtc->boot_time.tv_sec) {
-		/*
-		 * There is no need to read the current time from the
-		 * device because it has already been cached.
-		 */
-
-		struct timespec curtime;
-
-		getuptime(&curtime);
-		ts_add(&curtime, &rtc->boot_time);
-		fibril_mutex_unlock(&rtc->mutex);
-
-		return time_ts2tm(&curtime, t);
-	}
 
 	/* Check if the RTC battery is OK */
-	if (!is_battery_ok(rtc)) {
-		fibril_mutex_unlock(&rtc->mutex);
+	if (!is_battery_ok(rtc))
 		return EIO;
-	}
 
 	/* Nanoseconds are below RTC's resolution, assume 0. */
 	t->tm_nsec = 0;
@@ -411,24 +402,64 @@ rtc_time_get(ddf_fun_t *fun, struct tm *t)
 	}
 
 	/* Try to normalize the content of the tm structure */
-	time_t r = mktime(t);
-	errno_t result;
+	return mktime(t) < 0 ? EINVAL : EOK;
+}
 
-	if (r < 0)
-		result = EINVAL;
-	else {
-		struct timespec uptime;
+/** Get the current time.
+ *
+ * The time is computed from the uptime. The uptime does not include the time
+ * when the computer, or the one where this virtual machine runs, was asleep.
+ * Therefore the result is compared with the RTC from time to time.
+ *
+ * @param fun  The RTC function
+ * @param t    Pointer to the time variable
+ *
+ * @return  EOK on success or an error code
+ */
+static errno_t
+rtc_time_get(ddf_fun_t *fun, struct tm *t)
+{
+	rtc_t *rtc = fun_rtc(fun);
+	struct timespec uptime;
+	struct timespec curtime;
+	bool cached;
+	errno_t rc;
+
+	fibril_mutex_lock(&rtc->mutex);
+
+	getuptime(&uptime);
+	cached = rtc->boot_time.tv_sec != 0;
+
+	if (!cached ||
+	    uptime.tv_sec - rtc->last_read.tv_sec >= rtc_check_period) {
+		rc = rtc_read_time(rtc, t);
+		if (rc != EOK && !cached) {
+			fibril_mutex_unlock(&rtc->mutex);
+			return rc;
+		}
 
 		getuptime(&uptime);
-		rtc->boot_time.tv_sec = r;
-		rtc->boot_time.tv_nsec = t->tm_nsec;	/* normalized */
-		ts_sub(&rtc->boot_time, &uptime);
-		result = EOK;
+		rtc->last_read = uptime;
+
+		if (rc == EOK) {
+			time_t now = mktime(t);
+			time_t diff = now - rtc->boot_time.tv_sec -
+			    uptime.tv_sec;
+
+			if (!cached || diff > rtc_tolerance ||
+			    diff < -rtc_tolerance) {
+				rtc->boot_time.tv_sec = now;
+				rtc->boot_time.tv_nsec = t->tm_nsec;
+				ts_sub(&rtc->boot_time, &uptime);
+			}
+		}
 	}
 
+	curtime = uptime;
+	ts_add(&curtime, &rtc->boot_time);
 	fibril_mutex_unlock(&rtc->mutex);
 
-	return result;
+	return time_ts2tm(&curtime, t);
 }
 
 /** Set the time in the RTC
