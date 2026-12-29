@@ -270,7 +270,7 @@ static void close_document(app_t *app, document_t *document)
 	clear_status(app);
 	window_caption(app);
 	command_update(app);
-	/* The row with tabs can disappear */
+	/* The list of documents is smaller */
 	window_update(app);
 	if (app->current != NULL)
 		document_wake(app->current);
@@ -717,6 +717,7 @@ bool command_enabled(const app_t *app, command_t cmd)
 	switch (cmd) {
 	case cmd_open:
 	case cmd_quit:
+	case cmd_sidebar:
 		return true;
 	case cmd_recent:
 		return app->nrecent > 0;
@@ -1024,7 +1025,7 @@ static void set_side(app_t *app, bool side, side_mode_t mode)
 	app->side_mode = mode;
 	if (app->current != NULL)
 		app->current->layout_valid = false;
-	window_paint(app);
+	window_update(app);
 	side_show_page(app);
 }
 
@@ -1111,7 +1112,10 @@ void command(app_t *app, command_t cmd)
 	case cmd_find:
 		if (app->search == NULL)
 			break;
+		if (!app->side)
+			set_side(app, true, app->side_mode);
 		app->search_active = true;
+		side_paint(app);
 		ui_entry_activate(app->search);
 		ui_entry_seek_start(app->search, false);
 		ui_entry_seek_end(app->search, true);

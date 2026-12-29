@@ -80,12 +80,11 @@ void view_rect(app_t *app, gfx_rect_t *rect)
 	rect->p1.y = app->canvas.height;
 	if (app->full)
 		return;
-	rect->p0.y = tabs_height(app) + tools_h;
-	rect->p1.y -= status_h;
-	if (document == NULL || document->state != doc_ready)
-		return;
+	rect->p0.y = head_h;
 	if (app->side)
 		rect->p0.x = side_w;
+	if (document == NULL || document->state != doc_ready)
+		return;
 	rect->p1.x -= bar_w;
 	if (document->mode == zoom_fixed)
 		rect->p1.y -= bar_w;
@@ -585,7 +584,7 @@ static void paint_bars(app_t *app, document_t *document,
 	int start, size;
 
 	canvas_fill(canvas, view->p1.x, view->p0.y, view->p1.x + bar_w,
-	    canvas->height - status_h, THEME_PAPER);
+	    canvas->height, VIEW_COLOR);
 	if (total > h) {
 		bar_thumb(h, total, h, document->scroll_y, &start, &size);
 		canvas_round(canvas, view->p1.x + 3, view->p0.y + start + 2,
@@ -596,7 +595,7 @@ static void paint_bars(app_t *app, document_t *document,
 	if (document->mode != zoom_fixed)
 		return;
 	canvas_fill(canvas, view->p0.x, view->p1.y, view->p1.x, view->p1.y +
-	    bar_w, THEME_PAPER);
+	    bar_w, VIEW_COLOR);
 	total = document->width + 2 * margin;
 	if (total > w) {
 		bar_thumb(w, total, w, document->scroll_x, &start, &size);
@@ -607,53 +606,140 @@ static void paint_bars(app_t *app, document_t *document,
 	}
 }
 
+/** Places of parts shown when nothing is open */
+typedef struct {
+	int middle;
+	int top;
+	gfx_rect_t button;
+	/** Recent files */
+	gfx_rect_t list;
+	int count;
+} start_t;
+
+enum {
+	start_w = 460,
+	start_row = 38
+};
+
+static void start_places(app_t *app, const gfx_rect_t *view, start_t *start)
+{
+	int height = view->p1.y - view->p0.y;
+	int width = min(start_w, view->p1.x - view->p0.x - 40);
+	int space = height - 270;
+
+	start->middle = (view->p0.x + view->p1.x) / 2;
+	start->count = space > 0 ? min((int) app->nrecent, space / start_row) :
+	    0;
+	height -= 190 + (start->count > 0 ? 50 + start->count * start_row : 0);
+	start->top = view->p0.y + max(height / 2, 12);
+	start->button.p0.x = start->middle - 60;
+	start->button.p0.y = start->top + 146;
+	start->button.p1.x = start->middle + 60;
+	start->button.p1.y = start->button.p0.y + 32;
+	start->list.p0.x = start->middle - width / 2;
+	start->list.p0.y = start->button.p1.y + 50;
+	start->list.p1.x = start->list.p0.x + width;
+	start->list.p1.y = start->list.p0.y + start->count * start_row;
+}
+
+static void paint_middle(canvas_t *canvas, int middle, int y, int size,
+    bool bold, uint32_t color, const char *text)
+{
+	(void) canvas_text(canvas, middle - text_width(size, bold, text) / 2,
+	    y, 0, size, bold, color, text);
+}
+
 /** Show what can be done if there is not any document. */
 static void paint_start(app_t *app, const gfx_rect_t *view)
 {
 	canvas_t *canvas = &app->canvas;
-	int x = (view->p0.x + view->p1.x) / 2 - 210;
-	int y = view->p0.y + 60;
+	bool hover = app->hover == hover_open;
+	const gfx_rect_t *list;
+	start_t start;
 
-	canvas_icon(canvas, "image", x, y, 48, THEME_ACCENT);
-	(void) canvas_text(canvas, x + 66, y + 14, 0, 20, true, THEME_TEXT,
+	start_places(app, view, &start);
+	canvas_round(canvas, start.middle - 32, start.top, 64, 64, 14,
+	    THEME_RAISED, THEME_BORDER_DIM);
+	canvas_icon(canvas, "image", start.middle - 18, start.top + 14, 36,
+	    THEME_ACCENT);
+	paint_middle(canvas, start.middle, start.top + 90, 20, true, THEME_TEXT,
 	    "Preview");
-	(void) canvas_text(canvas, x + 66, y + 38, 0, 13, false,
-	    THEME_TEXT_DIM, "Open a document or a picture with Ctrl-O, or "
-	    "drop files here.");
-	y += 84;
-	if (app->nrecent == 0)
+	paint_middle(canvas, start.middle, start.top + 118, 13, false,
+	    THEME_TEXT_DIM, "Open a document or a picture, or drop files here.");
+	canvas_round(canvas, start.button.p0.x, start.button.p0.y, 120, 32, 6,
+	    hover ? THEME_ACCENT_TOP : THEME_ACCENT_BOTTOM, THEME_ACCENT);
+	paint_middle(canvas, start.middle, start.button.p0.y + 16, 13, false,
+	    THEME_ACCENT_TEXT, "Open...");
+	if (start.count == 0)
 		return;
-	(void) canvas_text(canvas, x, y, 0, 12, true, THEME_TEXT_DIM,
-	    "RECENT FILES");
-	for (size_t i = 0; i < app->nrecent; i++) {
-		int top = y + 18 + i * 30;
 
-		if (top + 30 > view->p1.y)
-			break;
-		if (app->hover == 1000 + (int) i)
-			canvas_round(canvas, x - 8, top, 436, 28, 6,
-			    THEME_RAISED, THEME_RAISED);
-		canvas_icon(canvas, preview_format_by_name(app->recent[i]) ==
-		    preview_format_pdf ? "file" : "image", x, top + 5, 18,
-		    THEME_TEXT_DIM);
-		(void) canvas_text(canvas, x + 28, top + 14, 392, 13, false,
-		    THEME_TEXT, app->recent[i]);
+	list = &start.list;
+	(void) canvas_text(canvas, list->p0.x + 2, list->p0.y - 14, 0, 13,
+	    false, THEME_TEXT, "Recent");
+	canvas_round(canvas, list->p0.x, list->p0.y, list->p1.x - list->p0.x,
+	    list->p1.y - list->p0.y, 8, THEME_RAISED, THEME_BORDER_DIM);
+	for (int i = 0; i < start.count; i++) {
+		const char *path = app->recent[i];
+		const char *name = str_rchr(path, '/');
+		int y = list->p0.y + i * start_row;
+		char dir[128];
+		int w;
+
+		if (app->hover == hover_recent + i)
+			canvas_round(canvas, list->p0.x + 3, y + 3, list->p1.x -
+			    list->p0.x - 6, start_row - 6, 6, THEME_BUTTON_TOP,
+			    THEME_BUTTON_TOP);
+		if (i > 0)
+			canvas_fill(canvas, list->p0.x + 12, y, list->p1.x - 12,
+			    y + 1, THEME_LINE);
+		name = name != NULL ? name + 1 : path;
+		str_ncpy(dir, sizeof(dir), path, max((int) (name - path) - 1,
+		    1));
+		canvas_icon(canvas, preview_format_by_name(path) ==
+		    preview_format_pdf ? "file" : "image", list->p0.x + 14,
+		    y + 10, 18, THEME_TEXT_DIM);
+		w = min(text_width(12, false, dir) + 2, 150);
+		(void) canvas_text(canvas, list->p1.x - 14 - w, y + start_row /
+		    2, w, 12, false, THEME_TEXT_DIM, dir);
+		(void) canvas_text(canvas, list->p0.x + 44, y + start_row / 2,
+		    list->p1.x - list->p0.x - 70 - w, 13, false, THEME_TEXT,
+		    name);
 	}
 }
 
-/** Get recent file at a position or -1. */
+/** Get what is at a position when nothing is open. */
 static int start_item(app_t *app, int x, int y)
 {
+	const gfx_coord2_t pos = { x, y };
 	gfx_rect_t view;
-	int left, i;
+	start_t start;
 
+	if (app->current != NULL)
+		return hover_none;
 	view_rect(app, &view);
-	left = (view.p0.x + view.p1.x) / 2 - 218;
-	y -= view.p0.y + 60 + 84 + 18;
-	if (app->current != NULL || x < left || x >= left + 436 || y < 0)
-		return -1;
-	i = y / 30;
-	return i < (int) app->nrecent ? i : -1;
+	start_places(app, &view, &start);
+	if (gfx_pix_inside_rect((gfx_coord2_t *) &pos, &start.button))
+		return hover_open;
+	if (gfx_pix_inside_rect((gfx_coord2_t *) &pos, &start.list))
+		return hover_recent + (y - start.list.p0.y) / start_row;
+	return hover_none;
+}
+
+/** Show a message for the user above the document. */
+static void paint_status(app_t *app, const gfx_rect_t *view)
+{
+	canvas_t *canvas = &app->canvas;
+	int space = view->p1.x - view->p0.x - 60;
+	int w = min(text_width(13, false, app->status), space);
+	int x = (view->p0.x + view->p1.x - w) / 2;
+	int y = view->p1.y - 52;
+
+	if (space < 40)
+		return;
+	canvas_round(canvas, x - 16, y, w + 32, 34, 8, THEME_RAISED,
+	    THEME_BORDER);
+	(void) canvas_text(canvas, x, y + 17, w + 2, 13, false, THEME_TEXT,
+	    app->status);
 }
 
 static void paint_message(app_t *app, const gfx_rect_t *view,
@@ -704,7 +790,7 @@ void view_paint(app_t *app)
 	view_rect(app, &view);
 	canvas_clip(canvas, view.p0.x, view.p0.y, view.p1.x, view.p1.y);
 	canvas_fill(canvas, view.p0.x, view.p0.y, view.p1.x, view.p1.y,
-	    app->full ? 0 : VIEW_COLOR);
+	    app->full ? 0 : document == NULL ? THEME_FACE : VIEW_COLOR);
 	if (document == NULL) {
 		paint_start(app, &view);
 	} else if (document->state == doc_loading) {
@@ -720,9 +806,11 @@ void view_paint(app_t *app)
 		if (!app->full) {
 			paint_bars(app, document, &view);
 			view.p1.x = canvas->width;
-			view.p1.y = canvas->height - status_h;
+			view.p1.y = canvas->height;
 		}
 	}
+	if (app->status[0] != '\0')
+		paint_status(app, &view);
 	canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
 	window_paint_part(app, view.p0.x, view.p0.y, view.p1.x, view.p1.y);
 }
@@ -1141,15 +1229,16 @@ bool view_pos_event(app_t *app, pos_event_t *event)
 		int item = start_item(app, x, y);
 
 		if (event->type == POS_UPDATE && inside) {
-			int hover = item >= 0 ? 1000 + item : -1;
-
-			if (hover != app->hover) {
-				app->hover = hover;
+			if (item != app->hover) {
+				app->hover = item;
 				view_paint(app);
 			}
 		}
-		if (event->type == POS_PRESS && item >= 0)
-			command_open(app, app->recent[item], SIZE_MAX);
+		if (event->type == POS_PRESS && item == hover_open)
+			command(app, cmd_open);
+		else if (event->type == POS_PRESS && item >= hover_recent)
+			command_open(app, app->recent[item - hover_recent],
+			    SIZE_MAX);
 		return inside;
 	}
 	if (document->state == doc_failed && document->error == EPERM &&

@@ -34,6 +34,7 @@
  */
 
 #include <errno.h>
+#include <fibril.h>
 #include <gfx/context.h>
 #include <gfx/render.h>
 #include <io/keycode.h>
@@ -53,9 +54,7 @@
 enum {
 	window_w = 1000,
 	window_h = 720,
-	tab_w = 190,
 	button_size = 28,
-	search_w = 170,
 	/** Lines for one step of the wheel are three */
 	line_step = 28
 };
@@ -73,8 +72,6 @@ typedef struct {
 	/** Text or shape of an icon that is not in the system */
 	const char *text;
 	command_t command;
-	/** Space before the button */
-	int space;
 	const char *help;
 } button_t;
 
@@ -156,33 +153,63 @@ static const item_t tools_items[] = {
 };
 
 static const button_t buttons[] = {
-	{ "list", NULL, cmd_sidebar, 0, "Side panel" },
-	{ "up", NULL, cmd_page_prev, 10, "Previous page" },
-	{ "down", NULL, cmd_page_next, 86, "Next page" },
-	{ NULL, "-", cmd_zoom_out, 10, "Zoom out" },
-	{ NULL, "+", cmd_zoom_in, 50, "Zoom in" },
-	{ NULL, "P", cmd_fit_page, 0, "Fit page" },
-	{ NULL, "W", cmd_fit_width, 0, "Fit width" },
-	{ NULL, "L", cmd_rotate_left, 10, "Rotate left" },
-	{ NULL, "R", cmd_rotate_right, 0, "Rotate right" },
-	{ NULL, "I", cmd_tool_select, 10, "Select text" },
-	{ NULL, "A", cmd_tool_area, 0, "Select area" },
-	{ NULL, "H", cmd_tool_highlight, 0, "Highlight text" },
-	{ NULL, "U", cmd_tool_underline, 0, "Underline text" },
-	{ NULL, "T", cmd_tool_text, 0, "Add text" },
-	{ NULL, "B", cmd_tool_box, 0, "Add a box" },
-	{ NULL, "D", cmd_tool_ink, 0, "Draw" },
-	{ "print", NULL, cmd_print, 10, "Print" }
+	{ "list", NULL, cmd_sidebar, "Side panel" },
+	{ "up", NULL, cmd_page_prev, "Previous page" },
+	{ "down", NULL, cmd_page_next, "Next page" },
+	{ NULL, "-", cmd_zoom_out, "Zoom out" },
+	{ NULL, "+", cmd_zoom_in, "Zoom in" },
+	{ NULL, "P", cmd_fit_page, "Fit page" },
+	{ NULL, "W", cmd_fit_width, "Fit width" },
+	{ NULL, "L", cmd_rotate_left, "Rotate left" },
+	{ NULL, "R", cmd_rotate_right, "Rotate right" },
+	{ NULL, "I", cmd_tool_select, "Select text" },
+	{ NULL, "A", cmd_tool_area, "Select area" },
+	{ NULL, "H", cmd_tool_highlight, "Highlight text" },
+	{ NULL, "U", cmd_tool_underline, "Underline text" },
+	{ NULL, "T", cmd_tool_text, "Add text" },
+	{ NULL, "B", cmd_tool_box, "Add a box" },
+	{ NULL, "D", cmd_tool_ink, "Draw" },
+	{ "print", NULL, cmd_print, "Print" }
+};
+
+/** Buttons which belong together */
+typedef struct {
+	int first;
+	int count;
+	/** Space for a text between the first two buttons */
+	int text;
+	/** Groups with small numbers disappear first */
+	int priority;
+} group_t;
+
+static const group_t groups[] = {
+	{ 1, 2, 0, 5 },
+	{ 3, 2, 48, 4 },
+	{ 5, 2, 0, 2 },
+	{ 7, 2, 0, 0 },
+	{ 9, 7, 0, 3 },
+	{ 16, 1, 0, 1 }
 };
 
 enum {
 	button_count = sizeof(buttons) / sizeof(buttons[0]),
-	/** Numbers of places in @c hover */
-	hover_find_prev = 100,
-	hover_find_next,
-	hover_tab = 200,
-	hover_tab_close = 400
+	group_count = sizeof(groups) / sizeof(groups[0]),
+	group_h = button_size + 2,
+	group_gap = 8,
+	title_min = 130,
+	/** How long messages are shown */
+	status_time = 5000000
 };
+
+/** Places of parts above the document */
+typedef struct {
+	/** Left side of buttons or -1 if there is not enough space */
+	int buttons[button_count];
+	/** Left side of groups or -1 */
+	int groups[group_count];
+	int title;
+	int title_end;
+} head_t;
 
 static errno_t content_paint(void *);
 static ui_evclaim_t content_pos(void *, pos_event_t *);
@@ -208,12 +235,6 @@ static ui_window_cb_t window_cb = {
 
 static app_t *menu_app;
 
-/** Get height of the row with tabs, it is hidden for one document. */
-int tabs_height(app_t *app)
-{
-	return list_count(&app->documents) > 1 ? tabs_h : 0;
-}
-
 /** Show a part of the canvas in the window. */
 void window_paint_part(app_t *app, int x0, int y0, int x1, int y1)
 {
@@ -229,9 +250,13 @@ void window_paint_part(app_t *app, int x0, int y0, int x1, int y1)
 	(void) gfx_bitmap_render(app->bitmap, (gfx_rect_t *) &rect,
 	    &app->rect.p0);
 	/* The search field is above the bitmap */
-	if (!app->full && app->search != NULL && y0 < tabs_height(app) +
-	    tools_h && y1 > tabs_height(app))
-		(void) ui_entry_paint(app->search);
+	if (!app->full && app->side && app->search != NULL) {
+		gfx_rect_t field;
+
+		side_search_rect(app, &field);
+		if (gfx_rect_is_incident(&field, (gfx_rect_t *) &rect))
+			(void) ui_entry_paint(app->search);
+	}
 	(void) gfx_update(ui_window_get_gc(app->window));
 	ui_window_end_paint(app->window);
 }
@@ -365,175 +390,197 @@ static void paint_shape(canvas_t *canvas, char shape, int x, int y,
 	}
 }
 
-static int search_left(app_t *app)
+/** Find places of buttons, those which are less important can be hidden. */
+static void head_places(app_t *app, head_t *head)
 {
-	return app->canvas.width - search_w - 8 - 2 * button_size;
-}
+	int left = app->side ? side_w : 0;
+	int widths[group_count];
+	int sum = 0, space, x;
 
-/** Get position of a button.
- *
- * @return @c false if there is not enough space
- */
-static bool button_place(app_t *app, size_t index, int *x)
-{
-	*x = 6;
-	for (size_t i = 0; i <= index; i++) {
-		*x += buttons[i].space;
-		if (i < index)
-			*x += button_size + 2;
+	head->buttons[0] = left + 10;
+	head->title = left + 10 + button_size + 12;
+	space = app->canvas.width - 14 - head->title - title_min;
+	for (int i = 0; i < group_count; i++) {
+		widths[i] = groups[i].count * button_size + groups[i].text + 2;
+		sum += widths[i] + group_gap;
 	}
-	return *x + button_size < search_left(app) - 80;
-}
-
-static void paint_tabs(app_t *app)
-{
-	canvas_t *canvas = &app->canvas;
-	int count = list_count(&app->documents);
-	int w = min(tab_w, canvas->width / max(count, 1));
-	int i = 0;
-
-	if (count < 2)
-		return;
-	canvas_fill(canvas, 0, 0, canvas->width, tabs_h, THEME_PAPER);
-	canvas_fill(canvas, 0, tabs_h - 1, canvas->width, tabs_h, THEME_LINE);
-	list_foreach(app->documents, link, document_t, document) {
-		bool on = document == app->current;
-		int x = i * w;
-		char text[200];
-
-		if (on) {
-			canvas_fill(canvas, x, 0, x + w, tabs_h, THEME_FACE);
-			canvas_fill(canvas, x, 0, x + w, 2, THEME_ACCENT);
-		} else if (app->hover == hover_tab + i) {
-			canvas_fill(canvas, x, 0, x + w, tabs_h - 1,
-			    THEME_STRIPE);
-		}
-		canvas_fill(canvas, x + w - 1, 6, x + w, tabs_h - 6,
-		    THEME_LINE);
-		snprintf(text, sizeof(text), "%s%s",
-		    document_modified(document) ? "* " : "",
-		    document_name(document));
-		(void) canvas_text(canvas, x + 12, tabs_h / 2 + 1, w - 44, 13,
-		    false, on ? THEME_TEXT : THEME_TEXT_DIM, text);
-		if (app->hover == hover_tab_close + i)
-			canvas_round(canvas, x + w - 27, 6, 18, 18, 4,
-			    THEME_BUTTON_TOP, THEME_BUTTON_TOP);
-		canvas_icon(canvas, "close", x + w - 24, 9, 12, on ?
-		    THEME_TEXT : THEME_TEXT_DIM);
-		i++;
-	}
-}
-
-/** Draw tabs and buttons. */
-void tools_paint(app_t *app)
-{
-	canvas_t *canvas = &app->canvas;
-	document_t *document = app->current;
-	bool ready = document != NULL && document->state == doc_ready;
-	int top = tabs_height(app);
-	int x, right;
-	char text[64];
-
-	if (canvas->pixels == NULL || app->full)
-		return;
-	canvas_clip(canvas, 0, 0, canvas->width, top + tools_h);
-	paint_tabs(app);
-	canvas_fill(canvas, 0, top, canvas->width, top + tools_h, THEME_FACE);
-	canvas_fill(canvas, 0, top + tools_h - 1, canvas->width, top + tools_h,
-	    THEME_LINE);
-	for (size_t i = 0; i < button_count; i++) {
-		const button_t *button = &buttons[i];
-		uint32_t color = ready ? THEME_TEXT : THEME_TEXT_OFF;
-		int y = top + (tools_h - button_size) / 2;
-
-		if (!button_place(app, i, &x))
-			break;
-		if (command_active(app, button->command))
-			canvas_round(canvas, x, y, button_size, button_size, 6,
-			    THEME_SELECT, THEME_SELECT);
-		else if (app->hover == (int) i && ready)
-			canvas_round(canvas, x, y, button_size, button_size, 6,
-			    THEME_RAISED, THEME_BORDER_DIM);
-		if (button->icon != NULL)
-			canvas_icon(canvas, button->icon, x + 5, y + 5, 18,
-			    color);
-		else
-			paint_shape(canvas, button->text[0], x, y, color);
-		if (!ready)
-			continue;
-		if (button->command == cmd_page_next) {
-			snprintf(text, sizeof(text), "%zu / %zu",
-			    document->page + 1, view_count(document));
-			(void) canvas_text(canvas, x - 84 + (82 - text_width(13,
-			    false, text)) / 2, top + tools_h / 2, 82, 13,
-			    false, THEME_TEXT, text);
-		} else if (button->command == cmd_zoom_in) {
-			snprintf(text, sizeof(text), "%d%%",
-			    (int) (document->zoom + 0.5));
-			(void) canvas_text(canvas, x - 49 + (48 - text_width(13,
-			    false, text)) / 2, top + tools_h / 2, 48, 13,
-			    false, THEME_TEXT, text);
+	for (int next = 0; next < group_count && sum > space; next++) {
+		for (int i = 0; i < group_count; i++) {
+			if (groups[i].priority != next)
+				continue;
+			sum -= widths[i] + group_gap;
+			widths[i] = 0;
 		}
 	}
 
-	right = search_left(app);
-	if (ready && document->find != NULL) {
-		search_status(document, text, sizeof(text));
-		(void) canvas_text(canvas, right - 8 - text_width(12, false,
-		    text), top + tools_h / 2, 0, 12, false, THEME_TEXT_DIM,
-		    text);
-	}
-	for (int i = 0; i < 2; i++) {
-		int y = top + (tools_h - button_size) / 2;
+	x = app->canvas.width - 14 - sum + group_gap;
+	head->title_end = x - 14;
+	for (int i = 0; i < group_count; i++) {
+		const group_t *group = &groups[i];
 
-		x = right + search_w + 4 + i * button_size;
-		if (app->hover == hover_find_prev + i && ready)
-			canvas_round(canvas, x, y, button_size, button_size, 6,
-			    THEME_RAISED, THEME_BORDER_DIM);
-		canvas_icon(canvas, i == 0 ? "up" : "down", x + 6, y + 6, 16,
-		    ready && document->find != NULL ? THEME_TEXT :
-		    THEME_TEXT_OFF);
+		head->groups[i] = widths[i] > 0 ? x : -1;
+		for (int j = 0; j < group->count; j++) {
+			head->buttons[group->first + j] = widths[i] == 0 ? -1 :
+			    x + 1 + j * button_size + (j > 0 ? group->text : 0);
+		}
+		if (widths[i] > 0)
+			x += widths[i] + group_gap;
 	}
-	canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
-	window_paint_part(app, 0, 0, canvas->width, top + tools_h);
 }
 
-/** Draw the line at the bottom. */
-void status_paint(app_t *app)
+static void paint_button(app_t *app, int index, int x)
+{
+	canvas_t *canvas = &app->canvas;
+	const button_t *button = &buttons[index];
+	bool enabled = command_enabled(app, button->command);
+	uint32_t color = enabled ? THEME_TEXT : THEME_TEXT_OFF;
+	int y = (head_h - button_size) / 2;
+
+	if (enabled && index > 0 && command_active(app, button->command)) {
+		canvas_round(canvas, x + 1, y + 1, button_size - 2,
+		    button_size - 2, 5, THEME_SELECT, THEME_SELECT);
+		color = THEME_SELECT_TEXT;
+	} else if (enabled && app->hover == index) {
+		canvas_round(canvas, x + 1, y + 1, button_size - 2,
+		    button_size - 2, 5, THEME_BUTTON_TOP, THEME_BUTTON_TOP);
+	}
+	if (button->icon != NULL)
+		canvas_icon(canvas, button->icon, x + 5, y + 5, 18, color);
+	else
+		paint_shape(canvas, button->text[0], x, y, color);
+}
+
+/** Draw name of the document and what is known about it. */
+static void paint_title(app_t *app, const head_t *head)
 {
 	canvas_t *canvas = &app->canvas;
 	const document_t *document = app->current;
-	int top = canvas->height - status_h;
-	const char *text = app->status;
+	int width = head->title_end - head->title;
+	char title[200], text[64];
+	const char *second = text;
+
+	if (width < 20)
+		return;
+	if (document == NULL) {
+		(void) canvas_text(canvas, head->title, head_h / 2, width, 14,
+		    true, THEME_TEXT, NAME);
+		return;
+	}
+	snprintf(title, sizeof(title), "%s%s", document_modified(document) ?
+	    "* " : "", document_name(document));
+	if (app->hover >= 0 && app->hover < button_count) {
+		second = buttons[app->hover].help;
+	} else if (document->state == doc_loading) {
+		second = "Opening...";
+	} else if (document->state == doc_failed) {
+		second = "Cannot be shown";
+	} else if (view_count(document) > 1) {
+		snprintf(text, sizeof(text), "Page %zu of %zu",
+		    document->page + 1, view_count(document));
+	} else if (document->kind == preview_kind_pdf) {
+		second = "1 page";
+	} else {
+		double w, h;
+
+		document_page_size(document, 0, &w, &h);
+		snprintf(text, sizeof(text), "%d x %d pixels", (int) w,
+		    (int) h);
+	}
+	(void) canvas_text(canvas, head->title, 18, width, 14, true, THEME_TEXT,
+	    title);
+	(void) canvas_text(canvas, head->title, 36, width, 12, false,
+	    THEME_TEXT_DIM, second);
+}
+
+/** Draw the title and buttons. */
+static void head_paint(app_t *app)
+{
+	canvas_t *canvas = &app->canvas;
+	const document_t *document = app->current;
+	int left = app->side ? side_w : 0;
+	head_t head;
+	char text[16];
 
 	if (canvas->pixels == NULL || app->full)
 		return;
-	canvas_fill(canvas, 0, top, canvas->width, canvas->height, THEME_FACE);
-	canvas_fill(canvas, 0, top, canvas->width, top + 1, THEME_LINE);
-	if (app->hover >= 0 && app->hover < button_count)
-		text = buttons[app->hover].help;
-	else if (text[0] == '\0' && document != NULL)
-		text = document->path;
-	(void) canvas_text(canvas, 10, top + status_h / 2 + 1, canvas->width -
-	    20, 12, false, THEME_TEXT_DIM, text);
-	window_paint_part(app, 0, top, canvas->width, canvas->height);
+	head_places(app, &head);
+	canvas_clip(canvas, left, 0, canvas->width, head_h);
+	canvas_fill(canvas, left, 0, canvas->width, head_h, THEME_FACE);
+	canvas_fill(canvas, left, head_h - 1, canvas->width, head_h,
+	    THEME_LINE);
+	paint_button(app, 0, head.buttons[0]);
+	paint_title(app, &head);
+	for (int i = 0; i < group_count && document != NULL; i++) {
+		const group_t *group = &groups[i];
+		int x = head.groups[i];
+
+		if (x < 0)
+			continue;
+		canvas_round(canvas, x, (head_h - group_h) / 2, group->count *
+		    button_size + group->text + 2, group_h, 6, THEME_RAISED,
+		    THEME_BORDER_DIM);
+		for (int j = group->first; j < group->first + group->count; j++)
+			paint_button(app, j, head.buttons[j]);
+		if (group->text > 0 && document->state == doc_ready) {
+			snprintf(text, sizeof(text), "%d%%",
+			    (int) (document->zoom + 0.5));
+			(void) canvas_text(canvas, x + 1 + button_size +
+			    (group->text - text_width(12, false, text)) / 2,
+			    head_h / 2, group->text, 12, false, THEME_TEXT,
+			    text);
+		}
+	}
+	canvas_clip(canvas, 0, 0, canvas->width, canvas->height);
+	window_paint_part(app, left, 0, canvas->width, head_h);
+}
+
+/** Draw everything around the document. */
+void tools_paint(app_t *app)
+{
+	head_paint(app);
+	side_paint(app);
+}
+
+/** Remove the message after some time. */
+static errno_t status_fibril(void *arg)
+{
+	app_t *app = menu_app;
+	unsigned id = (unsigned) (uintptr_t) arg;
+
+	fibril_usleep(status_time);
+	ui_lock(app->ui);
+	if (app->status_id == id)
+		clear_status(app);
+	ui_unlock(app->ui);
+	return EOK;
 }
 
 /** Set message for the user. */
 void set_status(app_t *app, const char *fmt, ...)
 {
 	va_list args;
+	fid_t fibril;
 
 	va_start(args, fmt);
 	(void) vsnprintf(app->status, sizeof(app->status), fmt, args);
 	va_end(args);
-	status_paint(app);
+	app->status_id++;
+	if (app->status[0] != '\0') {
+		fibril = fibril_create(status_fibril,
+		    (void *) (uintptr_t) app->status_id);
+		if (fibril != 0)
+			fibril_add_ready(fibril);
+	}
+	view_paint(app);
 }
 
 void clear_status(app_t *app)
 {
+	if (app->status[0] == '\0')
+		return;
 	app->status[0] = '\0';
-	status_paint(app);
+	app->status_id++;
+	view_paint(app);
 }
 
 /** Draw everything below the menu. */
@@ -545,8 +592,6 @@ void window_paint(app_t *app)
 	if (app->current != NULL)
 		view_layout(app, app->current);
 	tools_paint(app);
-	status_paint(app);
-	side_paint(app);
 	view_paint(app);
 	ui_window_end_paint(app->window);
 }
@@ -573,7 +618,6 @@ static errno_t set_rects(app_t *app)
 	gfx_bitmap_params_t params;
 	gfx_rect_t rect;
 	gfx_coord2_t dims;
-	int top;
 	errno_t rc;
 
 	ui_window_get_app_rect(app->window, &rect);
@@ -610,12 +654,18 @@ static errno_t set_rects(app_t *app)
 		canvas_clip(&app->canvas, 0, 0, dims.x, dims.y);
 	}
 	if (app->search != NULL) {
-		top = tabs_height(app);
-		rect.p0.x += search_left(app);
-		rect.p1.x = rect.p0.x + search_w;
-		rect.p0.y += top + 8;
-		rect.p1.y = rect.p0.y + 24;
-		ui_entry_set_rect(app->search, &rect);
+		gfx_rect_t field, text;
+
+		side_search_rect(app, &field);
+		/* Its frame is drawn with the panel */
+		field.p0.x += 30;
+		field.p0.y += 6;
+		field.p1.x -= 8;
+		field.p1.y -= 3;
+		if (!app->side)
+			field.p1 = field.p0;
+		gfx_rect_translate(&rect.p0, &field, &text);
+		ui_entry_set_rect(app->search, &text);
 	}
 	list_foreach(app->documents, link, document_t, document)
 		document->layout_valid = false;
@@ -669,7 +719,7 @@ static void wnd_drop(ui_window_t *window, void *arg, gfx_coord2_t *pos,
 }
 
 /** Look for the text in the field. */
-static void run_search(app_t *app, int dir)
+void window_search(app_t *app, int dir)
 {
 	if (app->current == NULL)
 		return;
@@ -778,7 +828,7 @@ static void scroll_keys(app_t *app, int dx, int dy)
 			command(app, cmd_page_prev);
 		return;
 	}
-	if (app->side && app->last_pos.x < side_w && app->hover == -2) {
+	if (app->side && app->over_side) {
 		document->side_scroll += dy * 2;
 		side_paint(app);
 		document_wake(document);
@@ -839,7 +889,7 @@ static bool plain_key(app_t *app, const kbd_event_t *event)
 	if (app->search_active) {
 		if (event->key != KC_ENTER && event->key != KC_NENTER)
 			return false;
-		run_search(app, (event->mods & KM_SHIFT) != 0 ? -1 : 1);
+		window_search(app, (event->mods & KM_SHIFT) != 0 ? -1 : 1);
 		return true;
 	}
 	switch (event->key) {
@@ -888,62 +938,42 @@ static void wnd_kbd(ui_window_t *window, void *arg, kbd_event_t *event)
 	(void) ui_window_def_kbd(window, event);
 }
 
-/** Find tab or button. */
-static int find_place(app_t *app, int x, int y)
+/** Find button. */
+static int find_button(app_t *app, int x, int y)
 {
-	int top = tabs_height(app);
-	int left;
+	head_t head;
 
-	if (y < top) {
-		int count = list_count(&app->documents);
-		int w = min(tab_w, app->canvas.width / max(count, 1));
-		int i = x / w;
-
-		if (i >= count)
-			return -1;
-		return (x - i * w >= w - 28 ? hover_tab_close : hover_tab) + i;
-	}
-	if (y >= top + tools_h)
-		return -1;
-	for (size_t i = 0; i < button_count; i++) {
-		if (!button_place(app, i, &left))
-			break;
-		if (x >= left && x < left + button_size)
+	if (y < (head_h - button_size) / 2 || y >= (head_h + button_size) / 2)
+		return hover_none;
+	head_places(app, &head);
+	for (int i = 0; i < button_count; i++) {
+		if (head.buttons[i] >= 0 && x >= head.buttons[i] &&
+		    x < head.buttons[i] + button_size && (i == 0 ||
+		    app->current != NULL))
 			return i;
 	}
-	left = search_left(app) + search_w + 4;
-	if (x >= left && x < left + 2 * button_size)
-		return hover_find_prev + (x - left) / button_size;
-	return -1;
+	return hover_none;
 }
 
-static void press_place(app_t *app, int place)
+/** Show or close a document from the list. */
+void window_select(app_t *app, int index, bool close)
 {
 	document_t *found = NULL;
 	int i = 0;
 
-	if (place >= hover_tab) {
-		int index = place >= hover_tab_close ? place -
-		    hover_tab_close : place - hover_tab;
-
-		list_foreach(app->documents, link, document_t, document) {
-			if (i++ == index)
-				found = document;
-		}
-		if (found == NULL)
-			return;
-		app->current = found;
-		window_caption(app);
-		command_update(app);
-		document_wake(found);
-		if (place >= hover_tab_close)
-			command(app, cmd_close);
-		window_paint(app);
-	} else if (place >= hover_find_prev) {
-		run_search(app, place == hover_find_prev ? -1 : 1);
-	} else if (place >= 0) {
-		command(app, buttons[place].command);
+	list_foreach(app->documents, link, document_t, document) {
+		if (i++ == index)
+			found = document;
 	}
+	if (found == NULL)
+		return;
+	app->current = found;
+	window_caption(app);
+	command_update(app);
+	document_wake(found);
+	if (close)
+		command(app, cmd_close);
+	window_paint(app);
 }
 
 static ui_evclaim_t content_pos(void *arg, pos_event_t *event)
@@ -953,7 +983,7 @@ static ui_evclaim_t content_pos(void *arg, pos_event_t *event)
 	gfx_coord2_t pos = { event->hpos, event->vpos };
 	bool inside = gfx_pix_inside_rect(&pos, &app->rect);
 	gfx_rect_t field;
-	int top, place;
+	int place;
 
 	if (app->canvas.pixels == NULL)
 		return ui_unclaimed;
@@ -974,47 +1004,44 @@ static ui_evclaim_t content_pos(void *arg, pos_event_t *event)
 		return ui_claimed;
 	}
 
-	top = tabs_height(app);
-	field.p0.x = search_left(app);
-	field.p0.y = top + 8;
-	field.p1.x = field.p0.x + search_w;
-	field.p1.y = field.p0.y + 24;
-	if (gfx_pix_inside_rect(&pos, &field)) {
+	app->over_side = app->side && pos.x < side_w;
+	side_search_rect(app, &field);
+	if (app->side && gfx_pix_inside_rect(&pos, &field)) {
 		/* The field gets the event after this */
-		if (event->type == POS_PRESS)
+		if (event->type == POS_PRESS && !app->search_active) {
 			app->search_active = true;
+			side_paint(app);
+		}
 		return ui_unclaimed;
 	}
 	if (event->type == POS_PRESS && app->search_active) {
 		ui_entry_deactivate(app->search);
 		app->search_active = false;
+		side_paint(app);
 	}
-	place = find_place(app, pos.x, pos.y);
 	if (event->type == POS_UPDATE)
 		ui_window_set_ctl_cursor(app->window, ui_curs_arrow);
-	if (pos.y < top + tools_h) {
-		if (event->type == POS_PRESS)
-			press_place(app, place);
-		else if (event->type == POS_UPDATE && place != app->hover) {
-			app->hover = place;
-			tools_paint(app);
-			status_paint(app);
-		}
+
+	place = !app->over_side && pos.y < head_h ? find_button(app, pos.x,
+	    pos.y) : hover_none;
+	if (event->type == POS_UPDATE && place != app->hover &&
+	    (place >= 0 || (app->hover >= 0 && app->hover < button_count))) {
+		app->hover = place;
+		head_paint(app);
+	}
+	if (app->over_side) {
+		(void) side_pos_event(app, &local);
 		return ui_claimed;
 	}
-	if (app->hover >= 0 && app->hover < 1000) {
-		app->hover = -1;
-		tools_paint(app);
-		status_paint(app);
+	if (app->hover >= hover_find_prev && app->hover < hover_open) {
+		app->hover = hover_none;
+		side_paint(app);
 	}
-	if (side_pos_event(app, &local)) {
-		if (app->drag == drag_none)
-			app->last_pos = pos;
-		app->hover = -2;
+	if (pos.y < head_h) {
+		if (event->type == POS_PRESS && place >= 0)
+			command(app, buttons[place].command);
 		return ui_claimed;
 	}
-	if (app->hover == -2)
-		app->hover = -1;
 	(void) view_pos_event(app, &local);
 	return ui_claimed;
 }
@@ -1115,6 +1142,10 @@ errno_t window_create(app_t *app)
 			rc = add_menu(app, "~T~ools", tools_items);
 		if (rc == EOK)
 			rc = ui_entry_create(app->window, "", &app->search);
+		if (rc == EOK) {
+			ui_entry_set_frameless(app->search, true);
+			rc = ui_entry_set_hint(app->search, "Search");
+		}
 		if (rc == EOK)
 			rc = ui_fixed_add(app->fixed, ui_menu_bar_ctl(
 			    app->menu));

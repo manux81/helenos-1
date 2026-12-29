@@ -68,16 +68,26 @@ enum {
 	max_recent = 10,
 	/** Height of parts of the window */
 	menu_h = 22,
-	tabs_h = 30,
-	tools_h = 40,
-	status_h = 24,
-	side_w = 172,
+	/** Title and buttons */
+	head_h = 52,
+	side_w = 220,
 	bar_w = 14,
 	/** Space between pages */
 	page_gap = 14,
 	thumb_w = 112,
-	thumb_h = 150,
-	thumb_row = 184
+	thumb_h = 150
+};
+
+/** What is under the pointer, buttons have numbers from zero */
+enum {
+	hover_none = -1,
+	hover_find_prev = 100,
+	hover_find_next,
+	hover_document = 200,
+	hover_document_close = 400,
+	/** Start of the application */
+	hover_open = 999,
+	hover_recent = 1000
 };
 
 /** Page of the document as it is going to be saved */
@@ -379,9 +389,13 @@ typedef struct app {
 	tool_t tool;
 	uint32_t note_color;
 	char status[160];
+	/** Number of the message, old ones disappear */
+	unsigned status_id;
 
 	/* Pointer */
 	int hover;
+	/** The pointer is above the side panel */
+	bool over_side;
 	int pressed;
 	enum {
 		drag_none,
@@ -499,6 +513,7 @@ extern void side_paint(app_t *);
 extern bool side_pos_event(app_t *, pos_event_t *);
 extern bool side_next_tile(document_t *, tile_t *);
 extern void side_show_page(app_t *);
+extern void side_search_rect(app_t *, gfx_rect_t *);
 
 /* command.c */
 extern void command(app_t *, command_t);
@@ -517,11 +532,11 @@ extern void window_paint(app_t *);
 extern void window_paint_part(app_t *, int, int, int, int);
 extern void window_caption(app_t *);
 extern void tools_paint(app_t *);
-extern void status_paint(app_t *);
 extern void clear_status(app_t *);
 extern void set_status(app_t *, const char *, ...)
     __attribute__((format(printf, 2, 3)));
-extern int tabs_height(app_t *);
+extern void window_select(app_t *, int, bool);
+extern void window_search(app_t *, int);
 
 /* recent.c */
 extern void recent_load(app_t *);
