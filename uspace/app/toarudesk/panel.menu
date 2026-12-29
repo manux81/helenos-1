@@ -7,7 +7,7 @@
 /app/toaru/file-browser /,folder,File Browser
 /app/preview,image,Preview
 terminal /app/bdsh,utilities-terminal,Terminal
-terminal /app/edit,code,Text Editor
+/app/lite,code,Text Editor
 :accessories
 /app/calculator,calculator,Calculator
 terminal /app/nav,folder,Navigator

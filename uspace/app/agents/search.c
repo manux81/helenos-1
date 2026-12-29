@@ -468,8 +468,8 @@ static void file_command(const char *path, char *command, size_t size)
 	}
 	for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
 		if (ends_with(path, texts[i])) {
-			(void) snprintf(command, size, "/app/terminal -c "
-			    "/app/edit \"%s\"", path);
+			(void) snprintf(command, size, "/app/lite \"%s\"",
+			    path);
 			return;
 		}
 	}

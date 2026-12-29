@@ -103,7 +103,7 @@ static const struct {
 	    "/app/lua -g /usr/share/lua/app-ai.lua" },
 	{ "Files", "folder", "File Browser", "/app/toaru/file-browser /" },
 	{ "Terminal", "utilities-terminal", "Terminal", TERMINAL },
-	{ "Editor", "code", "Text Editor", TERMINAL " -c /app/edit" },
+	{ "Editor", "code", "Text Editor", "/app/lite" },
 	{ "Agents", "star", "Agents", AGENTS " -w" },
 	{ "Settings", "config", "Settings", SETTINGS },
 	/* It opens a menu */

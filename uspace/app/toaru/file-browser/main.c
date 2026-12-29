@@ -632,7 +632,7 @@ static void load_directory(const char * path, int modifies_history) {
 				/* Regular file */
 
 				/* Default regular files to open in bim */
-				sprintf(f->launcher, "/app/terminal -c /app/edit");
+				sprintf(f->launcher, "/app/lite");
 
 				if (is_desktop_background && has_extension(f, ".launcher")) {
 					/* In desktop mode, read launchers specially */
@@ -1602,7 +1602,7 @@ static void _menu_action_edit(struct MenuEntry * self) {
 	for (int i = 0; i < file_pointers_len; ++i) {
 		if (file_pointers[i]->selected) {
 			char tmp[1024];
-			sprintf(tmp, "/app/terminal -c /app/edit \"%s\"", file_pointers[i]->type == 2 ? file_pointers[i]->filename : file_pointers[i]->name);
+			sprintf(tmp, "/app/lite \"%s\"", file_pointers[i]->type == 2 ? file_pointers[i]->filename : file_pointers[i]->name);
 			launch_application(tmp);
 		}
 	}

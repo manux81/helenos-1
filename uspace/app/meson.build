@@ -64,6 +64,7 @@ apps = [
 	'kill',
 	'killall',
 	'kio',
+	'lite',
 	'loc',
 	'lua',
 	'logset',

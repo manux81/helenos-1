@@ -4,7 +4,7 @@
 terminal /app/lua,utilities-terminal,Lua Console
 -
 terminal /app/bdsh,utilities-terminal,Terminal
-terminal /app/edit,code,Text Editor
+/app/lite,code,Text Editor
 terminal /app/nav,folder,Navigator
 -
 /app/taskmgr,system-monitor,Task Manager

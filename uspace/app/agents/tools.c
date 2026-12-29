@@ -85,7 +85,7 @@ static const struct {
 	{ "calculator", "/app/calculator", false, false },
 	{ "files", "/app/toaru/file-browser", true, false },
 	{ "preview", "/app/preview", true, false },
-	{ "text_editor", "/app/edit", true, true },
+	{ "text_editor", "/app/lite", true, false },
 	{ "terminal", "/app/bdsh", false, true },
 	{ "settings", "/app/lua", false, false, "/usr/share/lua/settings.lua" },
 	{ "display_settings", "/app/display-cfg", false, false },
