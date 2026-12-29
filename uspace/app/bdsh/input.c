@@ -295,6 +295,12 @@ tinput_t *input_editor(void)
 	return tinput;
 }
 
+/** Get the console or @c NULL if the shell runs only one command. */
+console_ctrl_t *input_console(void)
+{
+	return console;
+}
+
 bool input_redirected(void)
 {
 	return stdin != console_in;

@@ -132,9 +132,15 @@ static bool history_save(tinput_t *ti, FILE *file)
 int cmd_history(char **argv, cliuser_t *usr)
 {
 	tinput_t *ti = input_editor();
-	size_t n = tinput_history_size(ti);
-	size_t count = n;
+	size_t n;
+	size_t count;
 	unsigned argc = cli_count_args(argv);
+
+	/* There is none if the shell runs only one command */
+	if (ti == NULL)
+		return CMD_SUCCESS;
+	n = tinput_history_size(ti);
+	count = n;
 
 	if (argc == 2 && !str_cmp(argv[1], "-c")) {
 		tinput_history_clear(ti);

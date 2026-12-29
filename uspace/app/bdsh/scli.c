@@ -113,6 +113,26 @@ void set_iostate(iostate_t *ios)
 	stderr = ios->stderr;
 }
 
+/** Run a command from an argument without asking for others. */
+static int run_one(int argc, char *argv[])
+{
+	errno_t rc;
+
+	if (argc != 3) {
+		fprintf(stderr, "Syntax: %s -c <command>\n", argv[0]);
+		return EXIT_FAILURE;
+	}
+	odict_initialize(&alias_dict, alias_key, alias_cmp);
+	usr.line = str_dup(argv[2]);
+	if (usr.line == NULL)
+		return EXIT_FAILURE;
+	usr.name = "root";
+	(void) cli_set_prompt(&usr);
+	rc = process_input(&usr);
+	(void) fflush(stdout);
+	return rc == EOK ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
 int main(int argc, char *argv[])
 {
 	errno_t ret = 0;
@@ -121,6 +141,9 @@ int main(int argc, char *argv[])
 	stdiostate.stdout = stdout;
 	stdiostate.stderr = stderr;
 	iostate = &stdiostate;
+
+	if (argc > 1 && str_cmp(argv[1], "-c") == 0)
+		return run_one(argc, argv);
 
 	odict_initialize(&alias_dict, alias_key, alias_cmp);
 

@@ -318,7 +318,7 @@ int cmd_cat(char **argv)
 	console_rows = 0;
 	should_quit = false;
 	dash_represents_stdin = input_redirected();
-	console = tinput_console(input_editor());
+	console = input_console();
 	number = false;
 	lineno = 0;
 	/* This enables printing of the first number. */
@@ -387,7 +387,8 @@ int cmd_cat(char **argv)
 		buffer = CAT_DEFAULT_BUFLEN;
 
 	if (more && !output_redirected()) {
-		rc = console_get_size(console, &cols, &rows);
+		rc = console == NULL ? ENOTSUP :
+		    console_get_size(console, &cols, &rows);
 		if (rc != EOK) {
 			printf("%s - cannot get console size\n", cmdname);
 			return CMD_FAILURE;

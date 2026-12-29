@@ -39,6 +39,7 @@ extern errno_t process_input(cliuser_t *);
 extern int input_init(void);
 extern void input_fini(void);
 extern tinput_t *input_editor(void);
+extern console_ctrl_t *input_console(void);
 extern void input_clear(void);
 extern void input_color(console_color_t);
 extern void input_set_color(bool, console_color_t);
