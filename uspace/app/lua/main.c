@@ -193,7 +193,7 @@ static int interactive(lua_State *L)
 		printf(NAME ": cannot use the console\n");
 		return 1;
 	}
-	printf(LUA_COPYRIGHT "\nCtrl+D or os.exit() ends it.\n");
+	printf(LUA_COPYRIGHT "\nCtrl+Q or os.exit() ends it.\n");
 
 	while (true) {
 		int rc;
