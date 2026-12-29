@@ -937,19 +937,18 @@ static void show(view_t next)
 		login_stop();
 }
 
-static void send_prompt(void)
+/** Start a conversation.
+ *
+ * @return @c false if it is not possible, there may be no account
+ */
+static bool ask(const char *text)
 {
 	chat_t *chat;
 
 	if (!account_any()) {
 		panel_open();
 		show(view_accounts);
-		return;
-	}
-	if (prompt.field.len == 0) {
-		panel_open();
-		show(view_list);
-		return;
+		return false;
 	}
 	if (!account_ready(account_current)) {
 		for (int i = 0; i < acct_count; i++) {
@@ -958,15 +957,38 @@ static void send_prompt(void)
 		}
 	}
 
-	chat = chat_start(account_current, prompt.field.text);
+	chat = chat_start(account_current, text);
 	if (chat == NULL)
-		return;
-	field_clear(&prompt.field);
+		return false;
 	field_clear(&panel.field);
 	shown = chat;
 	panel_open();
 	show(view_chat);
 	scroll = 0;
+	return true;
+}
+
+static void send_prompt(void)
+{
+	if (prompt.field.len == 0 && account_any()) {
+		panel_open();
+		show(view_list);
+	} else if (ask(prompt.field.text)) {
+		field_clear(&prompt.field);
+	}
+}
+
+/** Ask what another program wants. */
+static void send_service_prompt(void)
+{
+	char *text = service_prompt;
+
+	service_prompt = NULL;
+	if (!ask(text) && prompt.field.len == 0) {
+		/* It waits there until there is an account */
+		field_insert(&prompt.field, text);
+	}
+	free(text);
 }
 
 /** Previous view for the arrow and the Escape key. */
@@ -1307,9 +1329,11 @@ static bool on_message(yutani_msg_t *m)
 int main(int argc, char *argv[])
 {
 	unsigned seen = 0;
+	const char *text = argc > 2 && strcmp(argv[1], "-p") == 0 ? argv[2] :
+	    NULL;
 
 	/* The dock and the menu just want to see the window */
-	if (service_call())
+	if (service_call(text))
 		return 0;
 
 	yctx = yutani_init();
@@ -1343,6 +1367,8 @@ int main(int argc, char *argv[])
 
 	/* Started from the dock when the prompt was not running */
 	service_show = argc > 1 && strcmp(argv[1], "-w") == 0;
+	if (text != NULL)
+		service_prompt = strdup(text);
 
 	while (true) {
 		bool redraw = false;
@@ -1362,6 +1388,11 @@ int main(int argc, char *argv[])
 			if (panel.window == NULL)
 				show(account_any() ? view_list : view_accounts);
 			panel_open();
+			redraw = true;
+		}
+
+		if (service_prompt != NULL) {
+			send_service_prompt();
 			redraw = true;
 		}
 

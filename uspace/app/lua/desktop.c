@@ -253,7 +253,18 @@ static int desktop_request_startup(lua_State *L)
 	return 1;
 }
 
+/** ask_agent(text): start a conversation in the window of agents */
+static int desktop_ask_agent(lua_State *L)
+{
+	const char *text = luaL_checkstring(L, 1);
+
+	check_system(L);
+	return push_result(L, task_spawnl(NULL, NULL, "/app/agents",
+	    "/app/agents", "-p", text, NULL));
+}
+
 static const luaL_Reg desktop_functions[] = {
+	{ "ask_agent", desktop_ask_agent },
 	{ "startup_list", desktop_startup_list },
 	{ "startup_set", desktop_startup_set },
 	{ "startup_remove", desktop_startup_remove },

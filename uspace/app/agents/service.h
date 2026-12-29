@@ -40,8 +40,9 @@
 
 /** Set when another instance wants to show the window */
 extern bool service_show;
+extern char *service_prompt;
 
-extern bool service_call(void);
+extern bool service_call(const char *);
 extern void service_start(void);
 
 #endif
