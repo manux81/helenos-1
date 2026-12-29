@@ -413,6 +413,31 @@ void *tcp_listener_userptr(tcp_listener_t *lst)
 	return lst->lcb_arg;
 }
 
+/** Wait for connection to be established or for some time.
+ *
+ * @param conn    Connection
+ * @param timeout Longest time in microseconds
+ * @return EOK if connected, EIO if connection failed or was reset, ETIMEOUT
+ *         if it is still being established
+ */
+errno_t tcp_conn_wait_connected_timeout(tcp_conn_t *conn, usec_t timeout)
+{
+	errno_t rc = EOK;
+
+	fibril_mutex_lock(&conn->lock);
+	while (!conn->connected && !conn->conn_failed && !conn->conn_reset &&
+	    rc == EOK) {
+		rc = fibril_condvar_wait_timeout(&conn->cv, &conn->lock,
+		    timeout);
+	}
+	if (conn->connected)
+		rc = EOK;
+	else if (conn->conn_failed || conn->conn_reset)
+		rc = EIO;
+	fibril_mutex_unlock(&conn->lock);
+	return rc;
+}
+
 /** Wait until connection is either established or connection fails.
  *
  * Can be called after calling tcp_conn_create() to block until connection
@@ -545,8 +570,10 @@ errno_t tcp_conn_recv(tcp_conn_t *conn, void *buf, size_t bsize, size_t *nrecv)
 
 	fibril_mutex_lock(&conn->lock);
 	if (!conn->data_avail) {
+		errno_t failed = conn->conn_reset ? EIO : EAGAIN;
+
 		fibril_mutex_unlock(&conn->lock);
-		return EAGAIN;
+		return failed;
 	}
 
 	exch = async_exchange_begin(conn->tcp->sess);
@@ -599,8 +626,12 @@ errno_t tcp_conn_recv_wait(tcp_conn_t *conn, void *buf, size_t bsize,
 
 again:
 	fibril_mutex_lock(&conn->lock);
-	while (!conn->data_avail) {
+	while (!conn->data_avail && !conn->conn_reset)
 		fibril_condvar_wait(&conn->cv, &conn->lock);
+	if (!conn->data_avail) {
+		/* Nothing can arrive any more */
+		fibril_mutex_unlock(&conn->lock);
+		return EIO;
 	}
 
 	exch = async_exchange_begin(conn->tcp->sess);

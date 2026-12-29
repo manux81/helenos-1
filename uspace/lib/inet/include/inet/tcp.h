@@ -109,6 +109,7 @@ extern void tcp_listener_destroy(tcp_listener_t *);
 extern void *tcp_listener_userptr(tcp_listener_t *);
 
 extern errno_t tcp_conn_wait_connected(tcp_conn_t *);
+extern errno_t tcp_conn_wait_connected_timeout(tcp_conn_t *, usec_t);
 extern errno_t tcp_conn_send(tcp_conn_t *, const void *, size_t);
 extern errno_t tcp_conn_send_fin(tcp_conn_t *);
 extern errno_t tcp_conn_push(tcp_conn_t *);
