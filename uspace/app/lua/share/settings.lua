@@ -164,7 +164,6 @@ function menu.on_draw(g, w, h)
 		g:text(54, y + 8, page.name, page == current and C.select_text or
 			C.text, 14, "sans", w - 66)
 	end
-	if menu:focused() then g:frame(6, 0, w - 12, h - 6, 8, C.accent) end
 end
 
 function menu.on_mouse(e)
