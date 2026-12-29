@@ -190,7 +190,7 @@ static const struct {
 		    "versions of one of them with paths of their files, restore "
 		    "an older version, remove. What was removed can be restored "
 		    "too. The user is asked to allow restore and remove. Only "
-		    "the user can delete something forever, in My Apps.",
+		    "the user can delete something forever, in App.ai.",
 		"\"action\":{\"type\":\"string\",\"enum\":[\"list\","
 		    "\"versions\",\"restore\",\"remove\"]},\"name\":"
 		    "{\"type\":\"string\",\"description\":\"Empty for "
@@ -622,7 +622,7 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 			(void) snprintf(plan->summary, sizeof(plan->summary),
 			    "Remove %s", program);
 			strbuf_add(&plan->detail, "Its versions stay, it can be "
-			    "restored in My Apps.\n");
+			    "restored in App.ai.\n");
 		} else if (str_cmp(action, "restore") == 0) {
 			plan->ask = true;
 			(void) snprintf(plan->summary, sizeof(plan->summary),

@@ -543,7 +543,7 @@ static void print_usage(void)
 	    "       " NAME " enable <path>\n"
 	    "       " NAME " disable <path>\n"
 	    "       " NAME " remove <path>\n\n"
-	    "They are added in Settings or My Apps. The desktop runs "
+	    "They are added in Settings or App.ai. The desktop runs "
 	    "'" NAME " session'.\n");
 }
 

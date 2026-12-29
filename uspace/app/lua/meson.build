@@ -17,7 +17,9 @@ src = files(
 installed_data += [
 	{ 'src': 'share/ui.lua', 'name': 'ui.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/ui.txt', 'name': 'ui.txt', 'dir': '/usr/share/lua' },
-	{ 'src': 'share/apps.lua', 'name': 'apps.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/app-ai.lua', 'name': 'app-ai.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/app-library.lua', 'name': 'app-library.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/app-versions.lua', 'name': 'app-versions.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/commands.txt', 'name': 'commands.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/history.lua', 'name': 'history.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/json.lua', 'name': 'json.lua', 'dir': '/usr/share/lua' },

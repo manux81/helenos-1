@@ -154,7 +154,7 @@ function history.delete(path)
 	return true
 end
 
--- All programs: { name, title, icon, kind, path, removed }
+-- All programs: { name, title, icon, kind, path, removed, widget }
 function history.list(disk)
 	local res = {}
 	for _, kind in ipairs(KINDS) do
@@ -178,6 +178,8 @@ function history.list(disk)
 				item.title = first:match("App: ([^,%]]+)") or name
 				item.icon = first:match("Icon: ([%w%-]+)") or item.icon
 			end
+			item.widget = kind == "Apps" and text ~= nil and
+				text:find("mode%s*=%s*[\"']widget[\"']") ~= nil
 			seen[name] = true
 			res[#res + 1] = item
 		end
@@ -336,7 +338,7 @@ if arg and arg[0] and arg[0]:find("history%.lua$") then
 		local item = find()
 		check(not item.removed, "it was already removed")
 		check(history.remove(item.path))
-		print("Removed. It can be restored, in My Apps too.")
+		print("Removed. It can be restored, in App.ai too.")
 	elseif action == "restore" then
 		local item = find()
 		local number = tonumber(last) or 0

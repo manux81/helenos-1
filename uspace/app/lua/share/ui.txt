@@ -213,7 +213,7 @@ Applications. The first line says the name and the icon:
 
     --[[ App: Shopping list, Icon: cart ]] local ui = require "ui"
 
-Install in the Lua Editor does it. My Apps opens, edits and removes them and
+Install in the Lua Editor does it. App.ai opens, edits and removes them and
 goes back to older versions, which are in directory History of the disk. See
 /usr/share/lua/examples/shopping.lua for a complete application.
 

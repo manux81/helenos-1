@@ -9,7 +9,7 @@
 terminal /app/bdsh,utilities-terminal,Terminal
 terminal /app/edit,code,Text Editor
 -
-/app/lua -g /usr/share/lua/apps.lua,package,My Apps
+/app/lua -g /usr/share/lua/app-ai.lua,widgets,App.ai
 :accessories
 /app/calculator,calculator,Calculator
 terminal /app/nav,folder,Navigator
