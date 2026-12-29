@@ -48,14 +48,12 @@
 #include <toaru/text.h>
 #include <toaru/yutani.h>
 #include "agent.h"
+#include "search.h"
 #include "service.h"
+#include "sheet.h"
 #include "ui.h"
 
 enum {
-	prompt_w = 600,
-	prompt_h = 48,
-	prompt_gap = 22,
-
 	window_w = 430,
 	window_h = 600,
 	header_h = 42,
@@ -195,12 +193,12 @@ static void icon_button(surface_t *s, const char *icon, int x, int y,
 static void prompt_draw(void)
 {
 	gfx_context_t *ctx = prompt.ctx;
-	const char *hint = account_any() ? "What would you like to do?" :
-	    "Connect an AI account to start";
+	const char *hint = "Search, or ask an agent";
 	const char *label = accounts[account_current].label;
 	bool ready = account_ready(account_current);
 	bool focused = prompt.window->focused;
-	int right = prompt_w - 48;
+	const char *shortcut = "Alt-Space";
+	int right;
 	int w;
 
 	prompt.nhits = 0;
@@ -213,8 +211,12 @@ static void prompt_draw(void)
 	(void) toaru_vec_icon(ctx, "star", 16, 13, 22, COLOR(ACCENT));
 	draw_rectangle(ctx, 52, 12, 1, prompt_h - 24, COLOR(BORDER));
 
-	icon_button(&prompt, "send", right + 8, 14, prompt.field.len > 0 ?
-	    COLOR(ACCENT) : COLOR(TEXT_DIM), act_send, NULL);
+	/* The key which opens the sheet from anywhere */
+	w = toaru_text_width(toaru_font_sans, 11, shortcut, -1);
+	right = prompt_w - 16 - w;
+	(void) toaru_text_draw(ctx, toaru_font_sans, 11, right, 28, shortcut, -1,
+	    COLOR(TEXT_DIM));
+	right -= 12;
 
 	/* Account in use, opens the list of accounts */
 	if (ready) {
@@ -228,7 +230,7 @@ static void prompt_draw(void)
 		add_hit(&prompt, right, 12, w, 24, act_accounts, NULL);
 	}
 
-	field_draw(ctx, &prompt.field, 66, 29, right - 80, hint, focused);
+	field_draw(ctx, &prompt.field, 66, 29, right - 80, hint, false);
 
 	flip(ctx);
 	yutani_flip(yctx, prompt.window);
@@ -941,7 +943,7 @@ static void show(view_t next)
  *
  * @return @c false if it is not possible, there may be no account
  */
-static bool ask(const char *text)
+bool ask(const char *text)
 {
 	chat_t *chat;
 
@@ -962,25 +964,15 @@ static bool ask(const char *text)
 	return true;
 }
 
-static void send_prompt(void)
-{
-	if (prompt.field.len == 0 && account_any()) {
-		panel_open();
-		show(view_list);
-	} else if (ask(prompt.field.text)) {
-		field_clear(&prompt.field);
-	}
-}
-
 /** Ask what another program wants. */
 static void send_service_prompt(void)
 {
 	char *text = service_prompt;
 
 	service_prompt = NULL;
-	if (!ask(text) && prompt.field.len == 0) {
+	if (!ask(text)) {
 		/* It waits there until there is an account */
-		field_insert(&prompt.field, text);
+		sheet_open(yctx, text);
 	}
 	free(text);
 }
@@ -1058,6 +1050,13 @@ static void select_model(long index)
 	}
 }
 
+void show_accounts(void)
+{
+	panel_open();
+	login.message[0] = '\0';
+	show(view_accounts);
+}
+
 static void do_action(surface_t *s, const hit_t *hit)
 {
 	acct_id_t id = (acct_id_t) (long) hit->arg;
@@ -1067,19 +1066,14 @@ static void do_action(surface_t *s, const hit_t *hit)
 		show(view_back());
 		break;
 	case act_accounts:
-		panel_open();
-		login.message[0] = '\0';
-		show(view_accounts);
+		show_accounts();
 		break;
 	case act_open:
 		shown = hit->arg;
 		show(view_chat);
 		break;
 	case act_send:
-		if (s == &prompt)
-			send_prompt();
-		else
-			send_reply();
+		send_reply();
 		break;
 	case act_stop:
 		chat_stop(shown);
@@ -1167,9 +1161,8 @@ static bool on_mouse(surface_t *s, struct yutani_msg_window_mouse_event *me)
 		do_action(s, &hit);
 		s->hover = -1;
 		changed = true;
-	} else if (me->command == YUTANI_MOUSE_EVENT_DOWN && s == &prompt &&
-	    !account_any()) {
-		send_prompt();
+	} else if (me->command == YUTANI_MOUSE_EVENT_DOWN && s == &prompt) {
+		sheet_open(yctx, NULL);
 		changed = true;
 	}
 	return changed;
@@ -1192,10 +1185,13 @@ static bool on_key(surface_t *s, key_event_t *ke)
 	if (ke->action != KEY_ACTION_DOWN)
 		return false;
 
+	if (s == &prompt) {
+		/* Whatever is written goes to the sheet */
+		sheet_open(yctx, NULL);
+		return sheet_key(ke);
+	}
 	if (ke->keycode == '\n') {
-		if (s == &prompt)
-			send_prompt();
-		else if (view == view_key)
+		if (view == view_key)
 			save_key();
 		else
 			send_reply();
@@ -1344,6 +1340,8 @@ int main(int argc, char *argv[])
 
 	service_start();
 	accounts_load();
+	(void) toaru_wm_open();
+	search_start();
 
 	prompt.hover = -1;
 	prompt.window = yutani_window_create(yctx, prompt_w, prompt_h);
@@ -1371,10 +1369,16 @@ int main(int argc, char *argv[])
 			yutani_msg_t *m = yutani_poll(yctx);
 
 			while (m != NULL) {
-				redraw |= on_message(m);
+				if (!sheet_message(m))
+					redraw |= on_message(m);
 				free(m);
 				m = yutani_poll_async(yctx);
 			}
+		}
+
+		if (toaru_wm_prompt()) {
+			sheet_toggle(yctx);
+			redraw = true;
 		}
 
 		if (service_show) {
@@ -1401,6 +1405,7 @@ int main(int argc, char *argv[])
 			seen = agent_changes;
 			prompt_draw();
 			panel_draw();
+			sheet_draw();
 		}
 	}
 }
