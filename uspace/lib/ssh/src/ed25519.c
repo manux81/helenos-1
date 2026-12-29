@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -41,7 +41,7 @@
 #include <mbedtls/bignum.h>
 #include <mbedtls/sha512.h>
 #include <mem.h>
-#include "ed25519.h"
+#include "../private/ed25519.h"
 
 /** Point in extended coordinates: x = X/Z, y = Y/Z, x * y = T/Z */
 typedef struct {

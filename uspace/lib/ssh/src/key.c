@@ -26,11 +26,11 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
- * @file Key of the user, it is used instead of a password
+ * @file Private keys of users and of the server
  */
 
 #include <https/https.h>
@@ -40,14 +40,11 @@
 #include <mbedtls/platform_util.h>
 #include <mbedtls/sha256.h>
 #include <mem.h>
+#include <ssh/files.h>
+#include <ssh/key.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
-#include "files.h"
-#include "key.h"
-
-#define KEY_FILE "id_ecdsa"
-#define COMMENT "helenos"
 
 enum {
 	max_file = 8192,
@@ -60,11 +57,6 @@ static int random_bytes(void *arg, unsigned char *data, size_t size)
 {
 	(void) arg;
 	return https_random(data, size) == EOK ? 0 : -1;
-}
-
-errno_t key_default_path(char *path, size_t size)
-{
-	return files_path(KEY_FILE, path, size);
 }
 
 /** Load a private key.
@@ -211,8 +203,15 @@ errno_t key_create(const char *path)
 	return rc;
 }
 
-/** Get the public key as a line for the file authorized_keys. */
-errno_t key_line(const user_key_t *key, char *text, size_t size)
+/** Get the public key as a line for the file authorized_keys.
+ *
+ * @param key Key
+ * @param comment Whose key it is
+ * @param text Place for the line
+ * @param size Size of the place
+ */
+errno_t key_line(const user_key_t *key, const char *comment, char *text,
+    size_t size)
 {
 	unsigned char base64[200];
 	size_t length;
@@ -220,8 +219,8 @@ errno_t key_line(const user_key_t *key, char *text, size_t size)
 	if (mbedtls_base64_encode(base64, sizeof(base64), &length,
 	    key->public.data, key->public.size) != 0)
 		return ELIMIT;
-	(void) snprintf(text, size, KEY_ALGORITHM " %s " COMMENT,
-	    (const char *) base64);
+	(void) snprintf(text, size, KEY_ALGORITHM " %s %s",
+	    (const char *) base64, comment);
 	return EOK;
 }
 

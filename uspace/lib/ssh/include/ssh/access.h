@@ -26,53 +26,42 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
- * @file Data in messages
+ * @file Who can use this computer from outside
  */
 
-#ifndef SSH_BUF_H
-#define SSH_BUF_H
+#ifndef SSH_ACCESS_H
+#define SSH_ACCESS_H
 
+#include <errno.h>
+#include <ssh/buf.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-/** Message which is being written */
+enum {
+	access_min_password = 8,
+	access_max_password = 200
+};
+
+/** Accepted key without its data */
 typedef struct {
-	uint8_t *data;
-	size_t size;
-	size_t capacity;
-	/** There was not enough memory, checked before sending */
-	bool failed;
-} buf_t;
+	char type[32];
+	/** Usually whose key it is */
+	char comment[64];
+	char fingerprint[64];
+} access_key_t;
 
-/** Message which is being read */
-typedef struct {
-	const uint8_t *data;
-	size_t left;
-	/** It was shorter than expected, all values are then zero */
-	bool failed;
-} reader_t;
-
-extern void buf_init(buf_t *);
-extern void buf_fini(buf_t *);
-extern void buf_raw(buf_t *, const void *, size_t);
-extern void buf_u8(buf_t *, uint8_t);
-extern void buf_u32(buf_t *, uint32_t);
-extern void buf_string(buf_t *, const void *, size_t);
-extern void buf_text(buf_t *, const char *);
-extern void buf_mpint(buf_t *, const uint8_t *, size_t);
-
-extern void reader_init(reader_t *, const void *, size_t);
-extern uint8_t read_u8(reader_t *);
-extern uint32_t read_u32(reader_t *);
-extern const uint8_t *read_raw(reader_t *, size_t);
-extern const uint8_t *read_string(reader_t *, size_t *);
-extern bool read_is_text(reader_t *, const char *);
-extern void copy_text(char *, size_t, const uint8_t *, size_t);
+extern bool access_has_password(void);
+extern errno_t access_set_password(const char *);
+extern bool access_check_password(const char *);
+extern errno_t access_keys(access_key_t **, size_t *);
+extern errno_t access_add_key(const char *);
+extern errno_t access_remove_key(const char *);
+extern bool access_check_key(const uint8_t *, size_t);
 
 #endif
 

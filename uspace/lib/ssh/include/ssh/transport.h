@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -36,16 +36,18 @@
 #ifndef SSH_TRANSPORT_H
 #define SSH_TRANSPORT_H
 
+#include <io/verify.h>
 #include <errno.h>
 #include <fibril_synch.h>
 #include <inet/tcp.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/gcm.h>
+#include <ssh/buf.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "buf.h"
+#include <time.h>
 
 /** Numbers of messages */
 enum {
@@ -106,8 +108,31 @@ typedef struct {
 	uint32_t seq;
 } cipher_t;
 
-/** Connection to a server */
+typedef struct ssh ssh_t;
+
+/** What the client and the server do in their own way */
 typedef struct {
+	/**
+	 * Get algorithms for the host key, there is a place for 8 names and
+	 * NULL is after the last one. Only for a client.
+	 */
+	void (*host_algorithms)(ssh_t *, const char **);
+	/** Decide if the host key is the right one. Only for a client. */
+	errno_t (*check_host)(ssh_t *, const uint8_t *, size_t);
+	/** Sign data by the host key. Only for a server. */
+	errno_t (*sign)(ssh_t *, const buf_t *, buf_t *);
+	/** Find out if the user does not want to wait any more or NULL */
+	bool (*canceled)(ssh_t *);
+} ssh_ops_t;
+
+/** Connection */
+struct ssh {
+	const ssh_ops_t *ops;
+	/** For the owner of the connection */
+	void *arg;
+	/** We are the server */
+	bool server;
+	/** Name of the other side for messages */
 	const char *host;
 	uint16_t port;
 
@@ -126,12 +151,19 @@ typedef struct {
 	/** Last received message, valid until the next one */
 	uint8_t *message;
 
-	/** Text which the server has introduced itself with */
-	char server_version[256];
+	/** Text which the other side has introduced itself with */
+	char peer_version[256];
 	uint8_t session_id[hash_size];
 	bool have_session_id;
 	/** Numbers of messages start again with new keys */
 	bool strict;
+	/** The other side reads information about extensions */
+	bool extensions;
+	/** Only a limited time is left for beginning of the connection */
+	bool limited;
+	struct timespec limit;
+	/** Host key in the form for messages, only for a server */
+	const buf_t *host_key;
 
 	/** Only one fibril can send at a time */
 	fibril_mutex_t lock;
@@ -142,12 +174,14 @@ typedef struct {
 	bool broken;
 
 	char error[256];
-} ssh_t;
+};
 
 extern errno_t ssh_error(ssh_t *, errno_t, const char *, ...)
     _HELENOS_PRINTF_ATTRIBUTE(3, 4);
-extern errno_t ssh_random(void *, size_t);
-extern errno_t ssh_connect(ssh_t *, const char *, uint16_t);
+extern errno_t ssh_connect(ssh_t *, const ssh_ops_t *, const char *, uint16_t);
+extern errno_t ssh_accept(ssh_t *, const ssh_ops_t *, const buf_t *,
+    tcp_conn_t *);
+extern void ssh_set_limit(ssh_t *, unsigned);
 extern void ssh_disconnect(ssh_t *);
 extern errno_t ssh_send(ssh_t *, buf_t *);
 extern errno_t ssh_send_kex(ssh_t *, buf_t *);

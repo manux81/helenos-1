@@ -37,8 +37,8 @@
 #define SSH_SESSION_H
 
 #include <errno.h>
+#include <ssh/transport.h>
 #include <stdbool.h>
-#include "transport.h"
 
 /** What to run */
 typedef struct {

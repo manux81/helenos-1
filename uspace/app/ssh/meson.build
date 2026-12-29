@@ -26,18 +26,5 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'console', 'https', 'inet', 'mbedtls' ]
-src = files(
-	'auth.c',
-	'buf.c',
-	'ed25519.c',
-	'files.c',
-	'hostkey.c',
-	'input.c',
-	'kex.c',
-	'key.c',
-	'main.c',
-	'session.c',
-	'term.c',
-	'transport.c',
-)
+deps = [ 'console', 'inet', 'mbedtls', 'ssh' ]
+src = files('auth.c', 'hostkey.c', 'main.c', 'session.c', 'term.c')

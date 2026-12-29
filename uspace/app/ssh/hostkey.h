@@ -37,14 +37,12 @@
 #define SSH_HOSTKEY_H
 
 #include <errno.h>
+#include <ssh/transport.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "transport.h"
 
 extern void hostkey_algorithms(ssh_t *, const char **);
-extern bool hostkey_verify(const char *, const uint8_t *, size_t,
-    const uint8_t *, size_t, const uint8_t *);
 extern errno_t hostkey_check(ssh_t *, const uint8_t *, size_t);
 
 #endif

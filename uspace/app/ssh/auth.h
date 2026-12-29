@@ -37,8 +37,8 @@
 #define SSH_AUTH_H
 
 #include <errno.h>
-#include "key.h"
-#include "transport.h"
+#include <ssh/key.h>
+#include <ssh/transport.h>
 
 extern errno_t auth_run(ssh_t *, const char *, user_key_t *);
 

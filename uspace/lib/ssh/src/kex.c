@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -37,13 +37,15 @@
 #include <mbedtls/platform_util.h>
 #include <mbedtls/sha256.h>
 #include <mem.h>
+#include <ssh/key.h>
+#include <ssh/pubkey.h>
 #include <stdlib.h>
 #include <str.h>
-#include "hostkey.h"
-#include "kex.h"
+#include "../private/kex.h"
 
 #define STRICT_CLIENT "kex-strict-c-v00@openssh.com"
 #define STRICT_SERVER "kex-strict-s-v00@openssh.com"
+#define EXTENSIONS "ext-info-c"
 
 /** Names in the message, from those we like most */
 static const char *const kex_names[] = {
@@ -64,8 +66,8 @@ static const char *const compression_names[] = { "none", NULL };
 
 /** State of one agreement */
 typedef struct {
-	buf_t client_init;
-	buf_t server_init;
+	buf_t own_init;
+	buf_t peer_init;
 	int kex;
 	const char *host_alg;
 	int cipher_out;
@@ -73,8 +75,8 @@ typedef struct {
 	mbedtls_ecp_group group;
 	mbedtls_mpi secret;
 	mbedtls_ecp_point public;
-	uint8_t client_public[65];
-	size_t client_public_size;
+	uint8_t own_public[65];
+	size_t own_public_size;
 	/** Common secret in the form which is hashed */
 	buf_t shared;
 	uint8_t hash[hash_size];
@@ -117,18 +119,44 @@ static bool has_name(const uint8_t *list, size_t size, const char *name)
 	return false;
 }
 
-/** Choose the first of our names which the server knows too.
+/** Choose the first name of the server which we know too. */
+static int choose_first(const uint8_t *list, size_t size,
+    const char *const *names, bool *first)
+{
+	size_t start = 0;
+
+	for (size_t i = 0; i <= size; i++) {
+		if (i < size && list[i] != ',')
+			continue;
+		for (int n = 0; names[n] != NULL; n++) {
+			if (str_size(names[n]) == i - start &&
+			    memcmp(list + start, names[n], i - start) == 0) {
+				if (first != NULL)
+					*first = start == 0 && n == 0;
+				return n;
+			}
+		}
+		start = i + 1;
+	}
+	return -1;
+}
+
+/** Choose a name which both sides know, the order of the client matters.
  *
- * @param reader Message from the server
+ * @param ssh Connection
+ * @param reader Message from the other side
  * @param names Our names
- * @param first Place to store if it is the first one of the server, or NULL
+ * @param first Place to store if it is the first one for both sides, or NULL
  * @return Index of the name or -1
  */
-static int choose(reader_t *reader, const char *const *names, bool *first)
+static int choose(ssh_t *ssh, reader_t *reader, const char *const *names,
+    bool *first)
 {
 	size_t size;
 	const uint8_t *list = read_string(reader, &size);
 
+	if (ssh->server)
+		return choose_first(list, size, names, first);
 	for (int i = 0; names[i] != NULL; i++) {
 		size_t length = str_size(names[i]);
 
@@ -151,30 +179,31 @@ static errno_t send_init(ssh_t *ssh, kex_t *kex, const char *const *host_algs)
 
 	if (mbedtls_ctr_drbg_random(&ssh->drbg, cookie, sizeof(cookie)) != 0)
 		return EIO;
-	buf_u8(&kex->client_init, msg_kexinit);
-	buf_raw(&kex->client_init, cookie, sizeof(cookie));
-	add_names(&kex->client_init, kex_names, STRICT_CLIENT);
-	add_names(&kex->client_init, host_algs, NULL);
+	buf_u8(&kex->own_init, msg_kexinit);
+	buf_raw(&kex->own_init, cookie, sizeof(cookie));
+	add_names(&kex->own_init, kex_names, ssh->server ? STRICT_SERVER :
+	    STRICT_CLIENT);
+	add_names(&kex->own_init, host_algs, NULL);
 	for (int i = 0; i < 2; i++)
-		add_names(&kex->client_init, cipher_names, NULL);
+		add_names(&kex->own_init, cipher_names, NULL);
 	for (int i = 0; i < 2; i++)
-		add_names(&kex->client_init, mac_names, NULL);
+		add_names(&kex->own_init, mac_names, NULL);
 	for (int i = 0; i < 2; i++)
-		add_names(&kex->client_init, compression_names, NULL);
+		add_names(&kex->own_init, compression_names, NULL);
 	/* Languages, no guess, reserved */
-	buf_u32(&kex->client_init, 0);
-	buf_u32(&kex->client_init, 0);
-	buf_u8(&kex->client_init, 0);
-	buf_u32(&kex->client_init, 0);
-	if (kex->client_init.failed)
+	buf_u32(&kex->own_init, 0);
+	buf_u32(&kex->own_init, 0);
+	buf_u8(&kex->own_init, 0);
+	buf_u32(&kex->own_init, 0);
+	if (kex->own_init.failed)
 		return ENOMEM;
 
 	buf_init(&copy);
-	buf_raw(&copy, kex->client_init.data, kex->client_init.size);
+	buf_raw(&copy, kex->own_init.data, kex->own_init.size);
 	return ssh_send_kex(ssh, &copy);
 }
 
-/** Read what the server knows and choose from it.
+/** Read what the other side knows and choose from it.
  *
  * @param skip Place to store if the next message is a wrong guess
  */
@@ -187,24 +216,33 @@ static errno_t process_init(ssh_t *ssh, kex_t *kex,
 	reader_t reader;
 	reader_t copy;
 	size_t size;
+	int to_server;
+	int to_client;
 	int alg;
 
-	reader_init(&reader, kex->server_init.data, kex->server_init.size);
+	reader_init(&reader, kex->peer_init.data, kex->peer_init.size);
 	(void) read_raw(&reader, 17);
 	copy = reader;
 	names = read_string(&copy, &size);
-	if (!ssh->have_session_id)
-		ssh->strict = has_name(names, size, STRICT_SERVER);
+	if (!ssh->have_session_id) {
+		ssh->strict = has_name(names, size, ssh->server ?
+		    STRICT_CLIENT : STRICT_SERVER);
+		ssh->extensions = ssh->server && has_name(names, size,
+		    EXTENSIONS);
+	}
 
-	kex->kex = choose(&reader, kex_names, &guessed_kex);
-	alg = choose(&reader, host_algs, &guessed_alg);
-	kex->cipher_out = choose(&reader, cipher_names, NULL);
-	kex->cipher_in = choose(&reader, cipher_names, NULL);
+	kex->kex = choose(ssh, &reader, kex_names, &guessed_kex);
+	alg = choose(ssh, &reader, host_algs, &guessed_alg);
+	/* The first one is for data from the client */
+	to_server = choose(ssh, &reader, cipher_names, NULL);
+	to_client = choose(ssh, &reader, cipher_names, NULL);
+	kex->cipher_out = ssh->server ? to_client : to_server;
+	kex->cipher_in = ssh->server ? to_server : to_client;
 	for (int i = 0; i < 2; i++)
 		(void) read_string(&reader, &size);
 	if (kex->kex < 0 || alg < 0 || kex->cipher_out < 0 ||
-	    kex->cipher_in < 0 || choose(&reader, compression_names, NULL) < 0 ||
-	    choose(&reader, compression_names, NULL) < 0) {
+	    kex->cipher_in < 0 || choose(ssh, &reader, compression_names, NULL) < 0 ||
+	    choose(ssh, &reader, compression_names, NULL) < 0) {
 		return ssh_error(ssh, ENOTSUP, "%s has no common %s with this "
 		    "program.", ssh->host, kex->kex < 0 ? "way to agree on keys" :
 		    alg < 0 ? "type of the host key" : "cipher");
@@ -214,32 +252,37 @@ static errno_t process_init(ssh_t *ssh, kex_t *kex,
 		(void) read_string(&reader, &size);
 	*skip = read_u8(&reader) != 0 && !(guessed_kex && guessed_alg);
 	if (reader.failed)
-		return ssh_error(ssh, EIO, "The server sent a bad message.");
+		return ssh_error(ssh, EIO, "The other side sent a bad message.");
 	return EOK;
 }
 
-/** Create a pair of keys for this connection only and send the public one. */
-static errno_t send_public(ssh_t *ssh, kex_t *kex)
+/** Create a pair of keys for this connection only. */
+static errno_t create_keys(ssh_t *ssh, kex_t *kex)
 {
 	bool nist = str_cmp(kex_names[kex->kex], "ecdh-sha2-nistp256") == 0;
-	buf_t message;
 
 	if (mbedtls_ecp_group_load(&kex->group, nist ?
 	    MBEDTLS_ECP_DP_SECP256R1 : MBEDTLS_ECP_DP_CURVE25519) != 0 ||
 	    mbedtls_ecdh_gen_public(&kex->group, &kex->secret, &kex->public,
 	    mbedtls_ctr_drbg_random, &ssh->drbg) != 0 ||
 	    mbedtls_ecp_point_write_binary(&kex->group, &kex->public,
-	    MBEDTLS_ECP_PF_UNCOMPRESSED, &kex->client_public_size,
-	    kex->client_public, sizeof(kex->client_public)) != 0)
+	    MBEDTLS_ECP_PF_UNCOMPRESSED, &kex->own_public_size,
+	    kex->own_public, sizeof(kex->own_public)) != 0)
 		return ssh_error(ssh, EIO, "Keys cannot be created.");
+	return EOK;
+}
+
+static errno_t send_public(ssh_t *ssh, kex_t *kex)
+{
+	buf_t message;
 
 	buf_init(&message);
 	buf_u8(&message, msg_kex_ecdh_init);
-	buf_string(&message, kex->client_public, kex->client_public_size);
+	buf_string(&message, kex->own_public, kex->own_public_size);
 	return ssh_send_kex(ssh, &message);
 }
 
-/** Compute the common secret from the public key of the server. */
+/** Compute the common secret from the public key of the other side. */
 static errno_t compute_secret(ssh_t *ssh, kex_t *kex, const uint8_t *data,
     size_t size)
 {
@@ -251,7 +294,7 @@ static errno_t compute_secret(ssh_t *ssh, kex_t *kex, const uint8_t *data,
 
 	mbedtls_ecp_point_init(&peer);
 	mbedtls_mpi_init(&shared);
-	if (size == kex->client_public_size)
+	if (size == kex->own_public_size)
 		ret = mbedtls_ecp_point_read_binary(&kex->group, &peer, data, size);
 	if (ret == 0)
 		ret = mbedtls_ecp_check_pubkey(&kex->group, &peer);
@@ -270,8 +313,51 @@ static errno_t compute_secret(ssh_t *ssh, kex_t *kex, const uint8_t *data,
 	mbedtls_mpi_free(&shared);
 	mbedtls_ecp_point_free(&peer);
 	if (ret != 0 || kex->shared.failed)
-		return ssh_error(ssh, EIO, "The server sent a bad key.");
+		return ssh_error(ssh, EIO, "The other side sent a bad key.");
 	return EOK;
+}
+
+/** Compute the hash which the server signs.
+ *
+ * @param key Host key
+ * @param key_size Its size
+ * @param public Public key of the other side
+ * @param public_size Its size
+ */
+static errno_t compute_hash(ssh_t *ssh, kex_t *kex, const uint8_t *key,
+    size_t key_size, const uint8_t *public, size_t public_size)
+{
+	errno_t rc = EOK;
+	buf_t text;
+
+	buf_init(&text);
+	/* The client is always the first */
+	if (ssh->server) {
+		buf_text(&text, ssh->peer_version);
+		buf_text(&text, SSH_VERSION);
+		buf_string(&text, kex->peer_init.data, kex->peer_init.size);
+		buf_string(&text, kex->own_init.data, kex->own_init.size);
+	} else {
+		buf_text(&text, SSH_VERSION);
+		buf_text(&text, ssh->peer_version);
+		buf_string(&text, kex->own_init.data, kex->own_init.size);
+		buf_string(&text, kex->peer_init.data, kex->peer_init.size);
+	}
+	buf_string(&text, key, key_size);
+	if (ssh->server) {
+		buf_string(&text, public, public_size);
+		buf_string(&text, kex->own_public, kex->own_public_size);
+	} else {
+		buf_string(&text, kex->own_public, kex->own_public_size);
+		buf_string(&text, public, public_size);
+	}
+	buf_raw(&text, kex->shared.data, kex->shared.size);
+	if (text.failed || mbedtls_sha256(text.data, text.size, kex->hash,
+	    0) != 0)
+		rc = ENOMEM;
+	buf_fini(&text);
+	return rc == EOK ? EOK : ssh_error(ssh, rc,
+	    "There is not enough memory.");
 }
 
 /** Verify that the server is the one with the host key. */
@@ -283,40 +369,92 @@ static errno_t process_reply(ssh_t *ssh, kex_t *kex, reader_t *reader)
 	size_t key_size;
 	size_t public_size;
 	size_t signature_size;
-	buf_t text;
 	errno_t rc;
 
 	key = read_string(reader, &key_size);
 	public = read_string(reader, &public_size);
 	signature = read_string(reader, &signature_size);
 	if (reader->failed)
-		return ssh_error(ssh, EIO, "The server sent a bad message.");
+		return ssh_error(ssh, EIO, "The other side sent a bad message.");
 	rc = compute_secret(ssh, kex, public, public_size);
 	if (rc != EOK)
 		return rc;
 
-	buf_init(&text);
-	buf_text(&text, SSH_VERSION);
-	buf_text(&text, ssh->server_version);
-	buf_string(&text, kex->client_init.data, kex->client_init.size);
-	buf_string(&text, kex->server_init.data, kex->server_init.size);
-	buf_string(&text, key, key_size);
-	buf_string(&text, kex->client_public, kex->client_public_size);
-	buf_string(&text, public, public_size);
-	buf_raw(&text, kex->shared.data, kex->shared.size);
-	if (text.failed || mbedtls_sha256(text.data, text.size, kex->hash,
-	    0) != 0)
-		rc = ENOMEM;
-	buf_fini(&text);
+	rc = compute_hash(ssh, kex, key, key_size, public, public_size);
 	if (rc != EOK)
-		return ssh_error(ssh, rc, "There is not enough memory.");
+		return rc;
 
-	if (!hostkey_verify(kex->host_alg, key, key_size, signature,
-	    signature_size, kex->hash)) {
+	if (!pubkey_verify(kex->host_alg, key, key_size, signature,
+	    signature_size, kex->hash, hash_size)) {
 		return ssh_error(ssh, EPERM, "%s could not prove that its host "
 		    "key belongs to it.", ssh->host);
 	}
-	return hostkey_check(ssh, key, key_size);
+	return ssh->ops->check_host(ssh, key, key_size);
+}
+
+/** Process the public key of the client and prove who we are. */
+static errno_t process_client(ssh_t *ssh, kex_t *kex, reader_t *reader)
+{
+	const uint8_t *public;
+	size_t public_size;
+	buf_t signature;
+	buf_t message;
+	buf_t hash;
+	errno_t rc;
+
+	public = read_string(reader, &public_size);
+	if (reader->failed)
+		return ssh_error(ssh, EIO, "The client sent a bad message.");
+	rc = create_keys(ssh, kex);
+	if (rc == EOK)
+		rc = compute_secret(ssh, kex, public, public_size);
+	if (rc == EOK) {
+		rc = compute_hash(ssh, kex, ssh->host_key->data,
+		    ssh->host_key->size, public, public_size);
+	}
+	if (rc != EOK)
+		return rc;
+
+	buf_init(&hash);
+	buf_init(&signature);
+	buf_raw(&hash, kex->hash, hash_size);
+	rc = ssh->ops->sign(ssh, &hash, &signature);
+	buf_fini(&hash);
+	if (rc != EOK) {
+		buf_fini(&signature);
+		return ssh_error(ssh, rc, "The host key cannot be used.");
+	}
+	buf_init(&message);
+	buf_u8(&message, msg_kex_ecdh_reply);
+	buf_string(&message, ssh->host_key->data, ssh->host_key->size);
+	buf_string(&message, kex->own_public, kex->own_public_size);
+	buf_string(&message, signature.data, signature.size);
+	buf_fini(&signature);
+	return ssh_send_kex(ssh, &message);
+}
+
+/** Say which signatures of users are accepted. */
+static errno_t send_extensions(ssh_t *ssh)
+{
+	buf_t names;
+	buf_t message;
+
+	buf_init(&names);
+	for (size_t i = 0; pubkey_algs[i].alg != NULL; i++) {
+		if (i > 0)
+			buf_u8(&names, ',');
+		buf_raw(&names, pubkey_algs[i].alg,
+		    str_size(pubkey_algs[i].alg));
+	}
+	buf_init(&message);
+	buf_u8(&message, msg_ext_info);
+	buf_u32(&message, 1);
+	buf_text(&message, "server-sig-algs");
+	buf_string(&message, names.data, names.size);
+	if (names.failed)
+		message.failed = true;
+	buf_fini(&names);
+	return ssh_send_kex(ssh, &message);
 }
 
 /** Compute a key from the common secret.
@@ -388,7 +526,7 @@ static errno_t expect(ssh_t *ssh, reader_t *reader, uint8_t number)
 		    !ssh->have_session_id))
 			break;
 	}
-	return ssh_error(ssh, EIO, "The server sent an unexpected message.");
+	return ssh_error(ssh, EIO, "The other side sent an unexpected message.");
 }
 
 static errno_t kex_steps(ssh_t *ssh, kex_t *kex, reader_t *first)
@@ -399,7 +537,12 @@ static errno_t kex_steps(ssh_t *ssh, kex_t *kex, reader_t *first)
 	buf_t message;
 	errno_t rc;
 
-	hostkey_algorithms(ssh, host_algs);
+	if (ssh->server) {
+		host_algs[0] = KEY_ALGORITHM;
+		host_algs[1] = NULL;
+	} else {
+		ssh->ops->host_algorithms(ssh, host_algs);
+	}
 	rc = send_init(ssh, kex, host_algs);
 	if (rc != EOK)
 		return ssh_error(ssh, rc, "Data cannot be sent.");
@@ -413,20 +556,26 @@ static errno_t kex_steps(ssh_t *ssh, kex_t *kex, reader_t *first)
 	}
 	if (reader.data[0] != msg_kexinit) {
 		return ssh_error(ssh, EIO,
-		    "The server sent an unexpected message.");
+		    "The other side sent an unexpected message.");
 	}
-	buf_raw(&kex->server_init, reader.data, reader.left);
-	if (kex->server_init.failed)
+	buf_raw(&kex->peer_init, reader.data, reader.left);
+	if (kex->peer_init.failed)
 		return ssh_error(ssh, ENOMEM, "There is not enough memory.");
 	rc = process_init(ssh, kex, host_algs, &skip);
-	if (rc == EOK)
+	if (rc == EOK && !ssh->server)
+		rc = create_keys(ssh, kex);
+	if (rc == EOK && !ssh->server)
 		rc = send_public(ssh, kex);
 	if (rc == EOK && skip)
 		rc = ssh_receive_any(ssh, &reader);
-	if (rc == EOK)
-		rc = expect(ssh, &reader, msg_kex_ecdh_reply);
-	if (rc == EOK)
-		rc = process_reply(ssh, kex, &reader);
+	if (rc == EOK) {
+		rc = expect(ssh, &reader, ssh->server ? msg_kex_ecdh_init :
+		    msg_kex_ecdh_reply);
+	}
+	if (rc == EOK) {
+		rc = ssh->server ? process_client(ssh, kex, &reader) :
+		    process_reply(ssh, kex, &reader);
+	}
 	if (rc != EOK)
 		return rc;
 
@@ -438,11 +587,15 @@ static errno_t kex_steps(ssh_t *ssh, kex_t *kex, reader_t *first)
 	buf_u8(&message, msg_newkeys);
 	rc = ssh_send_kex(ssh, &message);
 	if (rc == EOK)
-		rc = use_cipher(ssh, kex, &ssh->out, kex->cipher_out, 'A', 'C');
+		rc = use_cipher(ssh, kex, &ssh->out, kex->cipher_out,
+		    ssh->server ? 'B' : 'A', ssh->server ? 'D' : 'C');
+	if (rc == EOK && ssh->extensions && !ssh->have_session_id)
+		rc = send_extensions(ssh);
 	if (rc == EOK)
 		rc = expect(ssh, &reader, msg_newkeys);
 	if (rc == EOK)
-		rc = use_cipher(ssh, kex, &ssh->in, kex->cipher_in, 'B', 'D');
+		rc = use_cipher(ssh, kex, &ssh->in, kex->cipher_in,
+		    ssh->server ? 'A' : 'B', ssh->server ? 'C' : 'D');
 	ssh->have_session_id = true;
 	return rc;
 }
@@ -479,8 +632,8 @@ errno_t kex_run(ssh_t *ssh, reader_t *first)
 	mbedtls_ecp_point_free(&kex.public);
 	mbedtls_mpi_free(&kex.secret);
 	mbedtls_ecp_group_free(&kex.group);
-	buf_fini(&kex.client_init);
-	buf_fini(&kex.server_init);
+	buf_fini(&kex.own_init);
+	buf_fini(&kex.peer_init);
 	buf_fini(&kex.shared);
 	mbedtls_platform_zeroize(&kex, sizeof(kex));
 	return rc;

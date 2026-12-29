@@ -26,37 +26,38 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
- * @file Key of the user
+ * @file Public keys and their signatures
  */
 
-#ifndef SSH_KEY_H
-#define SSH_KEY_H
+#ifndef SSH_PUBKEY_H
+#define SSH_PUBKEY_H
 
-#include <errno.h>
-#include <mbedtls/pk.h>
+#include <ssh/buf.h>
 #include <stdbool.h>
-#include "buf.h"
-#include "transport.h"
+#include <stddef.h>
+#include <stdint.h>
 
-/** Key ECDSA with the curve P-256 */
+enum {
+	pubkey_max_size = 2048
+};
+
+/** Algorithm of signatures and type of keys which it belongs to */
 typedef struct {
-	mbedtls_pk_context pk;
-	/** Public key in the form for messages */
-	buf_t public;
-} user_key_t;
+	const char *alg;
+	const char *type;
+} pubkey_alg_t;
 
-#define KEY_ALGORITHM "ecdsa-sha2-nistp256"
+/** Supported algorithms from the best one, the last one is NULL */
+extern const pubkey_alg_t pubkey_algs[];
 
-extern errno_t key_load(user_key_t *, const char *, const char **);
-extern void key_free(user_key_t *);
-extern errno_t key_create(const char *);
-extern errno_t key_default_path(char *, size_t);
-extern errno_t key_line(const user_key_t *, char *, size_t);
-extern errno_t key_sign(ssh_t *, user_key_t *, const buf_t *, buf_t *);
+extern const char *pubkey_type(const char *);
+extern bool pubkey_verify(const char *, const uint8_t *, size_t,
+    const uint8_t *, size_t, const uint8_t *, size_t);
+extern void pubkey_fingerprint(const uint8_t *, size_t, char *, size_t);
 
 #endif
 

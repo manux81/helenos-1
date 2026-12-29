@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -34,11 +34,11 @@
  */
 
 #include <dirent.h>
+#include <ssh/files.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <str.h>
 #include <vfs/vfs.h>
-#include "files.h"
 
 #define VOLUMES "/vol"
 #define TEMPORARY "/tmp/SSH"

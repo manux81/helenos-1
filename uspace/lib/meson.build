@@ -128,6 +128,7 @@ libs = [
 	'wndmgt',
 
 	'toaru',
+	'ssh',
 	'settings',
 	'doc',
 	'pdf',

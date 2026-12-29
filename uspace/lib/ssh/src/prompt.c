@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -35,10 +35,10 @@
 
 #include <io/keycode.h>
 #include <mbedtls/platform_util.h>
+#include <ssh/prompt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
-#include "input.h"
 
 enum {
 	max_line = 512
@@ -47,7 +47,7 @@ enum {
 static console_ctrl_t *console;
 
 /** Find out if there is a keyboard, input can also be from a file. */
-bool input_open(void)
+bool prompt_open(void)
 {
 	if (console == NULL)
 		console = console_init(stdin, stderr);
@@ -55,25 +55,25 @@ bool input_open(void)
 }
 
 /** Get the console with the keyboard or @c NULL. */
-console_ctrl_t *input_console(void)
+console_ctrl_t *prompt_console(void)
 {
-	return input_open() ? console : NULL;
+	return prompt_open() ? console : NULL;
 }
 
 /** Ask for a line.
  *
  * @param prompt Question
  * @param visible Show what the user types
- * @return Text for input_free(), or @c NULL if the user has canceled it or if
+ * @return Text for prompt_free(), or @c NULL if the user has canceled it or if
  *         there is no keyboard
  */
-char *input_line(const char *prompt, bool visible)
+char *prompt_line(const char *prompt, bool visible)
 {
 	cons_event_t event;
 	char *line;
 	size_t size = 0;
 
-	if (!input_open())
+	if (!prompt_open())
 		return NULL;
 	line = calloc(1, max_line);
 	if (line == NULL)
@@ -113,12 +113,12 @@ char *input_line(const char *prompt, bool visible)
 	}
 	fprintf(stderr, "\n");
 	fflush(stderr);
-	input_free(line);
+	prompt_free(line);
 	return NULL;
 }
 
 /** Free a line, it could be a password. */
-void input_free(char *line)
+void prompt_free(char *line)
 {
 	if (line != NULL)
 		mbedtls_platform_zeroize(line, max_line);
@@ -126,12 +126,12 @@ void input_free(char *line)
 }
 
 /** Ask a question, only the whole "yes" is an agreement. */
-bool input_confirm(const char *question)
+bool prompt_confirm(const char *question)
 {
 	const char *prompt = question;
 
 	while (true) {
-		char *line = input_line(prompt, true);
+		char *line = prompt_line(prompt, true);
 		bool yes;
 		bool no;
 
@@ -139,11 +139,28 @@ bool input_confirm(const char *question)
 			return false;
 		yes = str_casecmp(line, "yes") == 0;
 		no = str_casecmp(line, "no") == 0;
-		input_free(line);
+		prompt_free(line);
 		if (yes || no)
 			return yes;
 		prompt = "Please type yes or no: ";
 	}
+}
+
+/** Find out if Ctrl-C was pressed, it does not wait. Other keys are lost. */
+bool prompt_canceled(void)
+{
+	cons_event_t event;
+	usec_t timeout = 1;
+
+	while (prompt_open() && console_get_event_timeout(console, &event,
+	    &timeout) == EOK) {
+		if (event.type == CEV_KEY && event.ev.key.type == KEY_PRESS &&
+		    (event.ev.key.mods & KM_CTRL) != 0 &&
+		    event.ev.key.key == KC_C)
+			return true;
+		timeout = 1;
+	}
+	return false;
 }
 
 /** @}

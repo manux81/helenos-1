@@ -34,17 +34,18 @@
  */
 
 #include <errno.h>
+#include <ssh/files.h>
+#include <ssh/prompt.h>
+#include <ssh/key.h>
+#include <ssh/transport.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
 #include "auth.h"
-#include "files.h"
-#include "input.h"
-#include "key.h"
+#include "hostkey.h"
 #include "session.h"
-#include "transport.h"
 
 #define NAME "ssh"
 
@@ -185,7 +186,7 @@ static errno_t prepare_key(const options_t *options, bool create,
 		return rc;
 	}
 
-	rc = key_default_path(path, sizeof(path));
+	rc = files_path(KEY_FILE, path, sizeof(path));
 	if (rc != EOK)
 		return rc;
 	rc = key_load(key, path, &reason);
@@ -217,12 +218,25 @@ static errno_t print_key(const options_t *options)
 
 	if (rc != EOK)
 		return rc;
-	rc = key_line(&key, line, sizeof(line));
+	rc = key_line(&key, "helenos", line, sizeof(line));
 	if (rc == EOK)
 		printf("%s\n", line);
 	key_free(&key);
 	return rc;
 }
+
+/** Find out if the user has pressed Ctrl-C while we wait. */
+static bool is_canceled(ssh_t *ssh)
+{
+	(void) ssh;
+	return prompt_canceled();
+}
+
+static const ssh_ops_t client_ops = {
+	.host_algorithms = hostkey_algorithms,
+	.check_host = hostkey_check,
+	.canceled = is_canceled
+};
 
 /** Connect and do what the user wants.
  *
@@ -240,14 +254,16 @@ static errno_t work(const options_t *options, const char *user,
 	char line[320] = "";
 	errno_t rc;
 
-	rc = ssh_connect(&ssh, options->host, options->port);
+	rc = ssh_connect(&ssh, &client_ops, options->host, options->port);
 	if (rc == EOK)
 		rc = auth_run(&ssh, user, key);
+	/* Programs can be silent as long as they want */
+	ssh_set_limit(&ssh, 0);
 	if (rc == EOK && options->copy_key) {
 		/* The file must not be writable by others */
 		params.command = "umask 077; mkdir -p ~/.ssh && "
 		    "cat >> ~/.ssh/authorized_keys";
-		rc = key_line(key, line, sizeof(line) - 1);
+		rc = key_line(key, "helenos", line, sizeof(line) - 1);
 		/* Functions for strings replace the end of a line */
 		line[str_size(line) + 1] = '\0';
 		line[str_size(line)] = '\n';
@@ -291,7 +307,7 @@ int main(int argc, char *argv[])
 
 	user = options.user;
 	if (user == NULL) {
-		name = input_line("User on that computer: ", true);
+		name = prompt_line("User on that computer: ", true);
 		if (name == NULL || name[0] == '\0') {
 			fprintf(stderr, NAME ": Say who you are there, like "
 			    NAME " user@%s\n", options.host);
@@ -303,7 +319,7 @@ int main(int argc, char *argv[])
 	rc = work(&options, user, have_key ? &key : NULL, &status);
 	if (have_key)
 		key_free(&key);
-	input_free(name);
+	prompt_free(name);
 	free(options.command);
 	return rc == EOK ? status : FAILED;
 }

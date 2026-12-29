@@ -39,10 +39,10 @@
 #include <errno.h>
 #include <io/console.h>
 #include <io/kbd_event.h>
+#include <ssh/buf.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "buf.h"
 
 typedef struct term term_t;
 

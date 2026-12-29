@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -35,9 +35,9 @@
 
 #include <mbedtls/platform_util.h>
 #include <mem.h>
+#include <ssh/buf.h>
 #include <stdlib.h>
 #include <str.h>
-#include "buf.h"
 
 void buf_init(buf_t *buf)
 {

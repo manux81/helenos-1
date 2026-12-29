@@ -34,15 +34,17 @@
  */
 
 #include <mem.h>
+#include <ssh/prompt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
 #include "auth.h"
-#include "input.h"
 
 enum {
 	max_attempts = 3,
-	max_prompts = 16
+	max_prompts = 16,
+	/** Seconds until the server has to decide */
+	answer_time = 60
 };
 
 /** Methods which the server accepts */
@@ -212,14 +214,17 @@ static errno_t try_password(ssh_t *ssh, const char *user, methods_t *methods)
 
 	(void) snprintf(prompt, sizeof(prompt), "Password of %s@%s: ", user,
 	    ssh->host);
-	password = input_line(prompt, false);
+	/* The user can think as long as he wants */
+	ssh_set_limit(ssh, 0);
+	password = prompt_line(prompt, false);
+	ssh_set_limit(ssh, answer_time);
 	if (password == NULL)
 		return ssh_error(ssh, EINTR, "No password was entered.");
 	buf_init(&message);
 	begin_request(&message, user, "password");
 	buf_u8(&message, 0);
 	buf_text(&message, password);
-	input_free(password);
+	prompt_free(password);
 	rc = ssh_send(ssh, &message);
 	if (rc == EOK)
 		rc = receive_answer(ssh, &reader, &number);
@@ -250,6 +255,7 @@ static errno_t answer_questions(ssh_t *ssh, reader_t *reader)
 	print_text(data, size);
 	(void) read_string(reader, &size);
 	count = read_u32(reader);
+	ssh_set_limit(ssh, 0);
 	if (reader->failed || count > max_prompts)
 		return ssh_error(ssh, EIO, "The server sent a bad message.");
 
@@ -263,14 +269,15 @@ static errno_t answer_questions(ssh_t *ssh, reader_t *reader)
 		data = read_string(reader, &size);
 		copy_text(prompt, sizeof(prompt), data, size);
 		visible = read_u8(reader) != 0;
-		line = reader->failed ? NULL : input_line(prompt, visible);
+		line = reader->failed ? NULL : prompt_line(prompt, visible);
 		if (line == NULL) {
 			buf_fini(&message);
 			return ssh_error(ssh, EINTR, "No answer was entered.");
 		}
 		buf_text(&message, line);
-		input_free(line);
+		prompt_free(line);
 	}
+	ssh_set_limit(ssh, answer_time);
 	return ssh_send(ssh, &message);
 }
 

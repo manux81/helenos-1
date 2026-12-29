@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
@@ -41,16 +41,22 @@
 #include <mbedtls/platform_util.h>
 #include <mbedtls/poly1305.h>
 #include <mem.h>
+#include <ssh/transport.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
 #include <str_error.h>
-#include "kex.h"
-#include "transport.h"
+#include "../private/kex.h"
 
 enum {
-	tag_size = 16
+	tag_size = 16,
+	/** Seconds until a server has to answer */
+	connect_time = 20,
+	/** Seconds until keys are agreed */
+	kex_time = 60,
+	/** How often we look if the user has not canceled it, us */
+	poll_time = 20000
 };
 
 /** Remember the first error, it is the reason of the others. */
@@ -77,12 +83,50 @@ static int poll_entropy(void *arg, unsigned char *data, size_t size,
 	return 0;
 }
 
+/** Limit time for the beginning of the connection.
+ *
+ * @param seconds Seconds from now or zero for no limit
+ */
+void ssh_set_limit(ssh_t *ssh, unsigned seconds)
+{
+	ssh->limited = seconds != 0;
+	getuptime(&ssh->limit);
+	ssh->limit.tv_sec += seconds;
+}
+
+/** Find out if we should not wait any more. */
+static errno_t check_wait(ssh_t *ssh)
+{
+	struct timespec now;
+
+	if (ssh->ops->canceled != NULL && ssh->ops->canceled(ssh))
+		return ssh_error(ssh, EINTR, "It was canceled.");
+	getuptime(&now);
+	if (ts_gteq(&now, &ssh->limit)) {
+		return ssh_error(ssh, ETIMEOUT, "%s does not answer.",
+		    ssh->host);
+	}
+	return EOK;
+}
+
 static errno_t receive_more(ssh_t *ssh)
 {
 	size_t size;
-	errno_t rc = tcp_conn_recv_wait(ssh->conn, ssh->input,
-	    sizeof(ssh->input), &size);
+	errno_t rc;
 
+	while (ssh->limited) {
+		rc = tcp_conn_recv(ssh->conn, ssh->input, sizeof(ssh->input),
+		    &size);
+		if (rc != EAGAIN)
+			goto received;
+		rc = check_wait(ssh);
+		if (rc != EOK)
+			return rc;
+		fibril_usleep(poll_time);
+	}
+	rc = tcp_conn_recv_wait(ssh->conn, ssh->input, sizeof(ssh->input),
+	    &size);
+received:
 	if (rc != EOK || size == 0) {
 		return ssh_error(ssh, EIO, "The connection was closed by %s.",
 		    ssh->host);
@@ -114,10 +158,10 @@ static errno_t receive_bytes(ssh_t *ssh, uint8_t *data, size_t size)
 	return EOK;
 }
 
-/** Read the line where the server says its version. */
+/** Read the line where the other side says its version. */
 static errno_t receive_version(ssh_t *ssh)
 {
-	char *line = ssh->server_version;
+	char *line = ssh->peer_version;
 	size_t size = 0;
 	errno_t rc;
 
@@ -129,7 +173,7 @@ static errno_t receive_version(ssh_t *ssh)
 		if (rc != EOK)
 			return rc;
 		if (byte != '\n') {
-			if (size + 1 < sizeof(ssh->server_version))
+			if (size + 1 < sizeof(ssh->peer_version))
 				line[size++] = byte;
 			continue;
 		}
@@ -141,35 +185,19 @@ static errno_t receive_version(ssh_t *ssh)
 			    str_lcmp(line, "SSH-1.99-", 9) == 0)
 				return EOK;
 			return ssh_error(ssh, ENOTSUP,
-			    "The server knows only the old protocol SSH 1.");
+			    "%s knows only the old protocol SSH 1.", ssh->host);
 		}
 		size = 0;
 	}
-	return ssh_error(ssh, EIO, "It is not a server of SSH.");
+	return ssh_error(ssh, EIO, "%s does not use the protocol SSH.",
+	    ssh->host);
 }
 
-/** Connect to a server and agree on keys.
- *
- * @param ssh Connection
- * @param host Name or address of the server
- * @param port Port
- * @return EOK on success or an error code, the reason is in ssh->error
- */
-errno_t ssh_connect(ssh_t *ssh, const char *host, uint16_t port)
+/** Prepare a connection. */
+static errno_t prepare(ssh_t *ssh, const ssh_ops_t *ops)
 {
-	static tcp_cb_t callbacks;
-	inet_hostport_t hp = {
-		.hform = inet_host_name,
-		.host.name = (char *) host,
-		.port = port
-	};
-	inet_addr_t addr;
-	inet_ep2_t epp;
-	errno_t rc;
-
 	memset(ssh, 0, sizeof(*ssh));
-	ssh->host = host;
-	ssh->port = port;
+	ssh->ops = ops;
 	fibril_mutex_initialize(&ssh->lock);
 	fibril_condvar_initialize(&ssh->cv);
 	mbedtls_gcm_init(&ssh->in.gcm);
@@ -187,6 +215,69 @@ errno_t ssh_connect(ssh_t *ssh, const char *host, uint16_t port)
 		return ssh_error(ssh, ENOTSUP, "The processor has no generator "
 		    "of random numbers (RDRAND).");
 	}
+	return EOK;
+}
+
+/** Exchange versions and agree on keys. */
+static errno_t begin(ssh_t *ssh)
+{
+	errno_t rc;
+
+	ssh_set_limit(ssh, kex_time);
+	rc = tcp_conn_send(ssh->conn, SSH_VERSION "\r\n",
+	    str_size(SSH_VERSION) + 2);
+	if (rc != EOK)
+		return ssh_error(ssh, rc, "Data cannot be sent.");
+	rc = receive_version(ssh);
+	if (rc != EOK)
+		return rc;
+	return kex_run(ssh, NULL);
+}
+
+/** Wait until the server answers. */
+static errno_t wait_connected(ssh_t *ssh)
+{
+	errno_t rc;
+
+	ssh_set_limit(ssh, connect_time);
+	while (true) {
+		rc = tcp_conn_wait_connected_timeout(ssh->conn, 5 * poll_time);
+		if (rc != ETIMEOUT)
+			return rc;
+		rc = check_wait(ssh);
+		if (rc != EOK)
+			return rc;
+	}
+}
+
+/** Connect to a server and agree on keys.
+ *
+ * Time is limited until ssh_set_limit() is called.
+ *
+ * @param ssh Connection
+ * @param ops Functions of the client
+ * @param host Name or address of the server
+ * @param port Port
+ * @return EOK on success or an error code, the reason is in ssh->error
+ */
+errno_t ssh_connect(ssh_t *ssh, const ssh_ops_t *ops, const char *host,
+    uint16_t port)
+{
+	static tcp_cb_t callbacks;
+	inet_hostport_t hp = {
+		.hform = inet_host_name,
+		.host.name = (char *) host,
+		.port = port
+	};
+	inet_addr_t addr;
+	inet_ep2_t epp;
+	errno_t rc;
+
+	rc = prepare(ssh, ops);
+	if (rc != EOK)
+		return rc;
+	ssh->host = host;
+	ssh->port = port;
 
 	inet_ep2_init(&epp);
 	if (inet_addr_parse(host, &addr, NULL) == EOK) {
@@ -205,20 +296,33 @@ errno_t ssh_connect(ssh_t *ssh, const char *host, uint16_t port)
 		    &ssh->conn);
 	}
 	if (rc == EOK)
-		rc = tcp_conn_wait_connected(ssh->conn);
+		rc = wait_connected(ssh);
 	if (rc != EOK) {
 		return ssh_error(ssh, rc, "Nothing answers at %s port %u.",
 		    host, port);
 	}
+	return begin(ssh);
+}
 
-	rc = tcp_conn_send(ssh->conn, SSH_VERSION "\r\n",
-	    str_size(SSH_VERSION) + 2);
-	if (rc != EOK)
-		return ssh_error(ssh, rc, "Data cannot be sent.");
-	rc = receive_version(ssh);
-	if (rc != EOK)
-		return rc;
-	return kex_run(ssh, NULL);
+/** Accept a client and agree on keys.
+ *
+ * Time is limited until ssh_set_limit() is called.
+ *
+ * @param ssh Connection
+ * @param ops Functions of the server
+ * @param host_key Host key in the form for messages
+ * @param conn Connection of the client
+ */
+errno_t ssh_accept(ssh_t *ssh, const ssh_ops_t *ops, const buf_t *host_key,
+    tcp_conn_t *conn)
+{
+	errno_t rc = prepare(ssh, ops);
+
+	ssh->conn = conn;
+	ssh->server = true;
+	ssh->host = "The client";
+	ssh->host_key = host_key;
+	return rc == EOK ? begin(ssh) : rc;
 }
 
 void ssh_disconnect(ssh_t *ssh)

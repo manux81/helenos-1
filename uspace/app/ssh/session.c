@@ -36,10 +36,10 @@
 #include <fibril.h>
 #include <io/keycode.h>
 #include <mem.h>
+#include <ssh/prompt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
-#include "input.h"
 #include "session.h"
 #include "term.h"
 
@@ -184,7 +184,7 @@ static errno_t keyboard_fibril(void *arg)
 	bool tilde = false;
 
 	while (!session->closed &&
-	    console_get_event(session->console, &event) == EOK) {
+	    console_get_event(prompt_console(), &event) == EOK) {
 		kbd_event_t *key = &event.ev.key;
 		buf_t bytes;
 
@@ -544,7 +544,7 @@ static errno_t run(session_t *session)
 
 	if (session->term != NULL)
 		rc = start_fibril(session, keyboard_fibril);
-	else if (session->params->input != NULL || !input_open())
+	else if (session->params->input != NULL || !prompt_open())
 		rc = start_fibril(session, file_fibril);
 	else
 		send_eof(session);

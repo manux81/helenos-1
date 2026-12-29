@@ -26,22 +26,39 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
- * @file Agreement on keys
+ * @file Private keys
  */
 
-#ifndef SSH_KEX_H
-#define SSH_KEX_H
+#ifndef SSH_KEY_H
+#define SSH_KEY_H
 
 #include <errno.h>
-#include "transport.h"
+#include <mbedtls/pk.h>
+#include <ssh/buf.h>
+#include <ssh/transport.h>
+#include <stdbool.h>
 
-#define SSH_VERSION "SSH-2.0-HelenOS_1.0"
+/** Key ECDSA with the curve P-256 */
+typedef struct {
+	mbedtls_pk_context pk;
+	/** Public key in the form for messages */
+	buf_t public;
+} user_key_t;
 
-extern errno_t kex_run(ssh_t *, reader_t *);
+#define KEY_ALGORITHM "ecdsa-sha2-nistp256"
+
+#define KEY_FILE "id_ecdsa"
+#define KEY_FILE_HOST "host_ecdsa"
+
+extern errno_t key_load(user_key_t *, const char *, const char **);
+extern void key_free(user_key_t *);
+extern errno_t key_create(const char *);
+extern errno_t key_line(const user_key_t *, const char *, char *, size_t);
+extern errno_t key_sign(ssh_t *, user_key_t *, const buf_t *, buf_t *);
 
 #endif
 

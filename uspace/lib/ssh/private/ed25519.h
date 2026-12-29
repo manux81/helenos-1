@@ -26,24 +26,22 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup ssh
+/** @addtogroup libssh
  * @{
  */
 /**
- * @file Questions for the user
+ * @file Signatures Ed25519
  */
 
-#ifndef SSH_INPUT_H
-#define SSH_INPUT_H
+#ifndef SSH_ED25519_H
+#define SSH_ED25519_H
 
-#include <io/console.h>
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-extern bool input_open(void);
-extern console_ctrl_t *input_console(void);
-extern char *input_line(const char *, bool);
-extern void input_free(char *);
-extern bool input_confirm(const char *);
+extern bool ed25519_verify(const uint8_t *, const uint8_t *, const uint8_t *,
+    size_t);
 
 #endif
 
