@@ -487,6 +487,9 @@ errno_t con_conn(ipc_call_t *icall, con_srvs_t *srvs)
 			    srvs->abort_timeout);
 
 			if (srv->srvs->aborted) {
+				/* The other side will not hang up again */
+				if (received && !ipc_get_imethod(&call))
+					break;
 				if (received)
 					async_answer_0(&call, EINTR);
 				goto cleanup;
