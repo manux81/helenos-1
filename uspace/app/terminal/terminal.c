@@ -35,7 +35,7 @@
  */
 
 #include <adt/list.h>
-#include <adt/prodcons.h>
+#include <adt/list.h>
 #include <as.h>
 #include <errno.h>
 #include <fbfont/font-8x16.h>
@@ -636,6 +636,36 @@ static errno_t term_close(con_srv_t *srv)
 	return EOK;
 }
 
+/** Program waiting for a key */
+typedef struct {
+	link_t link;
+} term_waiter_t;
+
+/** Wait for the next event.
+ *
+ * The program which has asked as the last one gets it. A program which has
+ * ended while it was waiting would take a key from the shell otherwise.
+ */
+static terminal_event_t *term_next_event(terminal_t *term)
+{
+	term_waiter_t waiter;
+	link_t *link;
+
+	link_initialize(&waiter.link);
+	fibril_mutex_lock(&term->input_lock);
+	list_prepend(&waiter.link, &term->input_waiters);
+	while (list_empty(&term->input) ||
+	    list_first(&term->input_waiters) != &waiter.link)
+		fibril_condvar_wait(&term->input_cv, &term->input_lock);
+	list_remove(&waiter.link);
+	link = list_first(&term->input);
+	list_remove(link);
+	/* There can be more events for those who wait longer */
+	fibril_condvar_broadcast(&term->input_cv);
+	fibril_mutex_unlock(&term->input_lock);
+	return list_get_instance(link, terminal_event_t, link);
+}
+
 static errno_t term_read(con_srv_t *srv, void *buf, size_t size, size_t *nread)
 {
 	terminal_t *term = srv_to_terminal(srv);
@@ -662,9 +692,7 @@ static errno_t term_read(con_srv_t *srv, void *buf, size_t size, size_t *nread)
 
 		/* Still not enough? Then get another key from the queue. */
 		if (pos < size) {
-			link_t *link = prodcons_consume(&term->input_pc);
-			terminal_event_t *qevent = list_get_instance(link,
-			    terminal_event_t, link);
+			terminal_event_t *qevent = term_next_event(term);
 			cons_event_t *event = &qevent->ev;
 
 			/* Accept key presses of printable chars only. */
@@ -912,8 +940,7 @@ static errno_t term_set_menu(con_srv_t *srv, const char *text)
 static errno_t term_get_event(con_srv_t *srv, cons_event_t *event)
 {
 	terminal_t *term = srv_to_terminal(srv);
-	link_t *link = prodcons_consume(&term->input_pc);
-	terminal_event_t *ev = list_get_instance(link, terminal_event_t, link);
+	terminal_event_t *ev = term_next_event(term);
 
 	*event = ev->ev;
 	free(ev);
@@ -1114,7 +1141,10 @@ static void terminal_queue_cons_event(terminal_t *term, cons_event_t *ev)
 	event->ev = *ev;
 	link_initialize(&event->link);
 
-	prodcons_produce(&term->input_pc, &event->link);
+	fibril_mutex_lock(&term->input_lock);
+	list_append(&event->link, &term->input);
+	fibril_condvar_broadcast(&term->input_cv);
+	fibril_mutex_unlock(&term->input_lock);
 }
 
 /** Handle window close event. */
@@ -1505,7 +1535,10 @@ errno_t terminal_create(const char *display_spec, sysarg_t width,
 	fibril_mutex_initialize(&term->mtx);
 	atomic_flag_clear(&term->refcnt);
 
-	prodcons_initialize(&term->input_pc);
+	fibril_mutex_initialize(&term->input_lock);
+	fibril_condvar_initialize(&term->input_cv);
+	list_initialize(&term->input);
+	list_initialize(&term->input_waiters);
 	term->char_remains_len = 0;
 
 	term->default_bgcolor = termui_color_from_pixel(_basic_colors[COLOR_BLACK]);

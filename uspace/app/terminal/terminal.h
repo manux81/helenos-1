@@ -37,7 +37,7 @@
 #ifndef TERMINAL_H
 #define TERMINAL_H
 
-#include <adt/prodcons.h>
+#include <adt/list.h>
 #include <errno.h>
 #include <fibril.h>
 #include <fibril_synch.h>
@@ -97,7 +97,12 @@ typedef struct {
 	link_t link;
 	atomic_flag refcnt;
 
-	prodcons_t input_pc;
+	fibril_mutex_t input_lock;
+	fibril_condvar_t input_cv;
+	/** Events which were not read yet (terminal_event_t) */
+	list_t input;
+	/** Programs waiting for an event, from the last one */
+	list_t input_waiters;
 	char char_remains[UTF8_CHAR_BUFFER_SIZE];
 	size_t char_remains_len;
 
