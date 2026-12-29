@@ -34,6 +34,7 @@
  */
 
 #include <deskcfg.h>
+#include <dirent.h>
 #include <errno.h>
 #include <lauxlib.h>
 #include <stdbool.h>
@@ -263,6 +264,28 @@ static int desktop_ask_agent(lua_State *L)
 	    "/app/agents", "-p", text, NULL));
 }
 
+/** workspaces(): get a table with directories of saved workspaces */
+static int desktop_workspaces(lua_State *L)
+{
+	struct dirent *entry;
+	char path[400];
+	int count = 0;
+	DIR *dir;
+
+	lua_newtable(L);
+	if (session_dir("Workspaces", path, sizeof(path)) != EOK)
+		return 1;
+	dir = opendir(path);
+	if (dir == NULL)
+		return 1;
+	while ((entry = readdir(dir)) != NULL) {
+		lua_pushstring(L, entry->d_name);
+		lua_rawseti(L, -2, ++count);
+	}
+	closedir(dir);
+	return 1;
+}
+
 static const luaL_Reg desktop_functions[] = {
 	{ "ask_agent", desktop_ask_agent },
 	{ "startup_list", desktop_startup_list },
@@ -272,6 +295,7 @@ static const luaL_Reg desktop_functions[] = {
 	{ "arrange", desktop_arrange },
 	{ "accent", desktop_accent },
 	{ "set_theme", desktop_set_theme },
+	{ "workspaces", desktop_workspaces },
 	{ NULL, NULL }
 };
 

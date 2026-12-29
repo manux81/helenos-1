@@ -107,6 +107,7 @@ apps = [
 	'taskbar-cfg',
 	'taskdump',
 	'startup',
+	'workspace',
 	'taskmgr',
 	'terminal',
 	'tester',

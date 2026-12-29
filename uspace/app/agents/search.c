@@ -596,6 +596,11 @@ static errno_t index_fibril(void *arg)
 		(void) index_add(&fresh, found_program, "Settings",
 		    "Application", "config", SETTINGS, SETTINGS,
 		    "preferences options configuration");
+		(void) index_add(&fresh, found_program, "Workspaces",
+		    "Application", "windows", "/app/lua -g "
+		    "/usr/share/lua/workspaces.lua", "/app/lua -g "
+		    "/usr/share/lua/workspaces.lua", "save restore session "
+		    "open windows");
 		add_menu(&fresh, "panel.menu", "Application");
 		add_menu(&fresh, "development.menu", "Development");
 		(void) index_add(&fresh, found_program,

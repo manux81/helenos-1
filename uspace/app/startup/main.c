@@ -66,6 +66,7 @@
 #define RUNNING "/tmp/startup.run"
 
 #define LUA "/app/lua"
+#define WORKSPACE "/app/workspace"
 #define SETTINGS "/usr/share/lua/settings.lua"
 
 enum {
@@ -433,6 +434,8 @@ static int run_session(void)
 	}
 	apply_theme();
 	settings_restore();
+	/* It opens windows from the last time */
+	(void) task_spawnl(NULL, NULL, WORKSPACE, WORKSPACE, "-d", NULL);
 
 	rc = load_apps();
 	if (rc != EOK) {
