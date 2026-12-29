@@ -90,21 +90,6 @@ struct https {
 	char error[256];
 };
 
-/** Broken-down time for verification of certificates. */
-struct tm *mbedtls_platform_gmtime_r(const mbedtls_time_t *tt, struct tm *tm)
-{
-	return time_utc2tm(*tt, tm) == EOK ? tm : NULL;
-}
-
-/** Milliseconds from start of the system. */
-mbedtls_ms_time_t mbedtls_ms_time(void)
-{
-	struct timespec ts;
-
-	getuptime(&ts);
-	return (mbedtls_ms_time_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static int entropy_poll(void *arg, unsigned char *data, size_t size,
     size_t *rsize)
 {

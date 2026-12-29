@@ -41,6 +41,7 @@ src = files(
 	'src/pkcs5.c',
 	'src/pkparse.c',
 	'src/platform.c',
+	'src/platform_helenos.c',
 	'src/platform_util.c',
 	'src/poly1305.c',
 	'src/rsa.c',
