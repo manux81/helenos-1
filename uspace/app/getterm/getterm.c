@@ -48,19 +48,23 @@
 
 static void usage(void)
 {
-	printf("Usage: %s <terminal> <locfs> [--msg] [--wait] -- "
-	    "<command> [<arguments...>]\n", APP_NAME);
+	printf("Usage: %s <terminal> <locfs> [--msg] [--quiet] "
+	    "[--wait] -- <command> [<arguments...>]\n", APP_NAME);
 	printf(" <terminal>    Terminal device\n");
 	printf(" <locfs>       Mount point of locfs\n");
 	printf(" --msg         Print welcome message\n");
+	printf(" --quiet       Do not print version of the system\n");
 	printf(" --wait        Wait for the terminal to be ready\n");
 }
 
 static void reopen(FILE **stream, int fd, const char *path, int mode,
     const char *fmode)
 {
-	if (fclose(*stream))
-		return;
+	/*
+	 * The file is closed even if it was not possible to write everything,
+	 * for example because the other end of a pipe is not there any more.
+	 */
+	(void) fclose(*stream);
 
 	*stream = NULL;
 
@@ -101,11 +105,14 @@ int main(int argc, char *argv[])
 	argc--;
 
 	bool print_msg = false;
+	bool quiet = false;
 	bool wait = false;
 
 	while ((argc > 0) && (str_cmp(*argv, "--") != 0)) {
 		if (str_cmp(*argv, "--msg") == 0) {
 			print_msg = true;
+		} else if (str_cmp(*argv, "--quiet") == 0) {
+			quiet = true;
 		} else if (str_cmp(*argv, "--wait") == 0) {
 			wait = true;
 		} else {
@@ -162,7 +169,8 @@ int main(int argc, char *argv[])
 	 */
 	setvbuf(stdout, NULL, _IOLBF, BUFSIZ);
 
-	version_print(term);
+	if (!quiet)
+		version_print(term);
 	if (print_msg)
 		welcome_msg_print();
 
