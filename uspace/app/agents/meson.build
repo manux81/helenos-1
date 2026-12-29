@@ -1,5 +1,5 @@
 deps = [ 'clipboard', 'https', 'inet', 'lua', 'math', 'toaru', 'pdf',
-    'preview', 'deskcfg' ]
+    'preview', 'deskcfg', 'settings' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
 	'accounts.c',
@@ -12,6 +12,7 @@ src = files(
 	'login.c',
 	'main.c',
 	'service.c',
+	'settings.c',
 	'strbuf.c',
 	'tools.c',
 	'ui.c',

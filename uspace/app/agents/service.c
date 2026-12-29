@@ -37,6 +37,8 @@
 #include <clipboard.h>
 #include <errno.h>
 #include <loc.h>
+#include <settings.h>
+#include <settings_agents.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
@@ -44,12 +46,7 @@
 #include "agent.h"
 #include "service.h"
 
-#define SERVICE_NAME "desktop/agents"
-
-/** The only request, a text for an agent follows */
-enum {
-	service_ask = IPC_FIRST_USER_METHOD
-};
+#define SERVICE_NAME AGENTS_SERVICE
 
 enum {
 	max_text = 4000
@@ -57,8 +54,88 @@ enum {
 
 /** The window should be shown */
 bool service_show;
+/** The window with accounts should be shown */
+bool service_accounts;
 /** Text for a new conversation or @c NULL, the reader frees it */
 char *service_prompt;
+
+/** Send accounts without their keys. */
+static void send_accounts(ipc_call_t *icall)
+{
+	agents_account_t *list;
+	ipc_call_t call;
+	size_t size;
+	errno_t rc;
+
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+	list = calloc(acct_count, sizeof(agents_account_t));
+	if (list == NULL || size < acct_count * sizeof(agents_account_t)) {
+		rc = list == NULL ? ENOMEM : ELIMIT;
+		free(list);
+		async_answer_0(&call, rc);
+		async_answer_0(icall, rc);
+		return;
+	}
+	for (unsigned i = 0; i < acct_count; i++) {
+		const account_t *acct = &accounts[i];
+
+		list[i].id = i;
+		list[i].ready = account_ready(i);
+		list[i].current = account_current == (acct_id_t) i;
+		str_cpy(list[i].name, sizeof(list[i].name), acct->label);
+		if (acct->model.name != NULL) {
+			str_cpy(list[i].model, sizeof(list[i].model),
+			    acct->model.name);
+		}
+		if (acct->user != NULL || acct->host != NULL) {
+			str_cpy(list[i].user, sizeof(list[i].user),
+			    acct->user != NULL ? acct->user : i == acct_other ?
+			    acct->host : "");
+		}
+	}
+	rc = async_data_read_finalize(&call, list,
+	    acct_count * sizeof(agents_account_t));
+	free(list);
+	async_answer_1(icall, rc, acct_count);
+}
+
+/** Do what the system settings want. */
+static void settings_request(ipc_call_t *call)
+{
+	sysarg_t id = ipc_get_arg1(call);
+
+	switch (ipc_get_imethod(call)) {
+	case AGENTS_GET_ACCOUNTS:
+		send_accounts(call);
+		return;
+	case AGENTS_SELECT:
+		if (id >= acct_count || !account_ready(id)) {
+			async_answer_0(call, ENOENT);
+			return;
+		}
+		account_select(id);
+		break;
+	case AGENTS_FORGET:
+		if (id >= acct_count) {
+			async_answer_0(call, ENOENT);
+			return;
+		}
+		account_forget(id);
+		break;
+	case AGENTS_SHOW_ACCOUNTS:
+		service_accounts = true;
+		break;
+	default:
+		async_answer_0(call, ENOTSUP);
+		return;
+	}
+	agent_changes++;
+	async_answer_0(call, EOK);
+}
 
 /** Somebody has connected, to show the window or to ask an agent. */
 static void service_conn(ipc_call_t *icall, void *arg)
@@ -72,11 +149,11 @@ static void service_conn(ipc_call_t *icall, void *arg)
 	async_accept_0(icall);
 
 	while (async_get_call(&call) && ipc_get_imethod(&call)) {
-		if (ipc_get_imethod(&call) != service_ask) {
-			async_answer_0(&call, ENOTSUP);
+		asked = true;
+		if (ipc_get_imethod(&call) != AGENTS_ASK) {
+			settings_request(&call);
 			continue;
 		}
-		asked = true;
 		rc = async_data_write_accept((void **) &text, true, 1, max_text, 0,
 		    NULL);
 		if (rc == EOK) {
@@ -105,7 +182,7 @@ static errno_t send_text(async_sess_t *sess, const char *text)
 {
 	async_exch_t *exch = async_exchange_begin(sess);
 	ipc_call_t answer;
-	aid_t req = async_send_0(exch, service_ask, &answer);
+	aid_t req = async_send_0(exch, AGENTS_ASK, &answer);
 	errno_t rc = async_data_write_start(exch, text, str_size(text));
 	errno_t result;
 

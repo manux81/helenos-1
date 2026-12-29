@@ -81,6 +81,8 @@ static const char instructions[] =
     "looks at them and changes them. Never write your own window manager, "
     "launcher, dock or theme. Offer to start a program with the desktop when "
     "it makes sense, only the user can allow it.\n"
+    "- Settings of the computer are changed only by the tool settings. Use "
+    "the action list first to see keys and values which are possible.\n"
     "- When the user wants a command for the terminal or a shell command which "
     "does not exist, make it by create_command. First read "
     "/usr/share/lua/commands.txt.\n"

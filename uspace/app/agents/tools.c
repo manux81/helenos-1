@@ -52,6 +52,7 @@
 #include "desktop.h"
 #include "apps.h"
 #include "document.h"
+#include "settings.h"
 #include "tools.h"
 
 enum {
@@ -197,6 +198,19 @@ static const struct {
 		    "list\"},\"version\":{\"type\":\"integer\","
 		    "\"description\":\"For restore, 0 is the previous one\"}",
 		"\"action\",\"name\",\"version\""
+	},
+	{
+		"settings",
+		"Settings of the system: theme, background, dock, clock, "
+		    "keyboard, mouse, volume, DNS and others. Actions: list "
+		    "(all settings with values and what is possible), get, "
+		    "set. The user is asked to allow every change.",
+		"\"action\":{\"type\":\"string\",\"enum\":[\"list\","
+		    "\"get\",\"set\"]},\"key\":{\"type\":\"string\","
+		    "\"description\":\"For example appearance.theme, empty "
+		    "for list\"},\"value\":{\"type\":\"string\","
+		    "\"description\":\"For set, as printed by list\"}",
+		"\"action\",\"key\",\"value\""
 	},
 	{
 		"desktop",
@@ -642,6 +656,8 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 		}
 	} else if (str_cmp(name, "desktop") == 0) {
 		ok = desktop_plan(args, plan, out);
+	} else if (str_cmp(name, "settings") == 0) {
+		ok = settings_plan(args, plan, out);
 	} else if (str_cmp(name, "run_command") == 0) {
 		plan->ask = true;
 		plan->always_ask = str_str(json_str(args, "command"),
@@ -1074,6 +1090,8 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 		return app_open(json_str(args, "name"), out);
 	if (str_cmp(name, "desktop") == 0)
 		return desktop_run(args, out);
+	if (str_cmp(name, "settings") == 0)
+		return settings_run(args, out);
 	if (str_cmp(name, "run_command") == 0)
 		return run_command(json_str(args, "command"), cancel, out);
 

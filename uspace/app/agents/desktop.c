@@ -40,6 +40,7 @@
 #include <deskcfg.h>
 #include <dirent.h>
 #include <errno.h>
+#include <settings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
@@ -227,14 +228,13 @@ static bool finish(errno_t rc, const char *text, strbuf_t *out)
 
 static bool set_theme(const char *name, strbuf_t *out)
 {
-	uint32_t value = theme_appearance() & ~THEME_LIGHT;
+	const setting_t *setting = settings_find("appearance.theme");
+	setting_value_t value;
+	errno_t rc = settings_parse(setting, name, &value);
 
-	if (str_cmp(name, "light") == 0)
-		value |= THEME_LIGHT;
-	if (!toaru_set_appearance(value))
-		return finish(ENOENT, "", out);
-	return finish(deskcfg_save_appearance(value & ~THEME_ARRANGE),
-	    "All windows have the new theme.", out);
+	if (rc == EOK)
+		rc = settings_set(setting, &value);
+	return finish(rc, "All windows have the new theme.", out);
 }
 
 static bool add_startup(const json_t *args, strbuf_t *out)

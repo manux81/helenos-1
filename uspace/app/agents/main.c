@@ -1391,6 +1391,13 @@ int main(int argc, char *argv[])
 			redraw = true;
 		}
 
+		if (service_accounts) {
+			service_accounts = false;
+			panel_open();
+			show(view_accounts);
+			redraw = true;
+		}
+
 		if (service_prompt != NULL) {
 			send_service_prompt();
 			redraw = true;
