@@ -642,6 +642,38 @@ errno_t display_window_set_caption(display_window_t *window,
 	return rc;
 }
 
+/** Set menu of the window.
+ *
+ * It is shown by the panel of the desktop while the window is active, see
+ * @c menus in display_info_t. The text consists of lines:
+ *
+ *   =caption                            menu
+ *   flags TAB icon TAB shortcut TAB caption   entry of the last menu
+ *   -                                   separator
+ *
+ * Flags are letters 'd' (disabled), 't' (can be checked) and 'c' (checked).
+ * Entries including separators are numbered from one in the whole text. The
+ * window gets the number of the selected entry in the menu event.
+ *
+ * @param window Window
+ * @param text Menu
+ * @return EOK on success or an error code
+ */
+errno_t display_window_set_menu(display_window_t *window, const char *text)
+{
+	async_exch_t *exch;
+	aid_t req;
+	errno_t rc;
+	errno_t retval;
+
+	exch = async_exchange_begin(window->display->sess);
+	req = async_send_1(exch, DISPLAY_WINDOW_SET_MENU, window->id, NULL);
+	rc = async_data_write_start(exch, text, str_size(text));
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	return rc != EOK ? rc : retval;
+}
+
 /** Drop text to the window of another program.
  *
  * It is called by the window from which something was dragged, usually files.
@@ -864,6 +896,13 @@ static void display_ev_pending(display_t *display, ipc_call_t *icall)
 			    window->cb->appearance_event != NULL) {
 				window->cb->appearance_event(window->cb_arg,
 				    event.ev.appearance.appearance);
+			}
+			break;
+		case wev_menu:
+			if (window->cb != NULL &&
+			    window->cb->menu_event != NULL) {
+				window->cb->menu_event(window->cb_arg,
+				    event.ev.menu.item);
 			}
 			break;
 		}

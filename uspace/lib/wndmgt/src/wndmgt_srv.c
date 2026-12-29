@@ -261,6 +261,56 @@ static void wndmgt_minimize_window_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void wndmgt_show_menus_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->show_menus != NULL)
+		rc = srv->ops->show_menus(srv->arg);
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_get_window_menu_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	ipc_call_t call;
+	char *text = NULL;
+	size_t size;
+	size_t len;
+	errno_t rc = ENOTSUP;
+
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+
+	if (srv->ops->get_window_menu != NULL) {
+		rc = srv->ops->get_window_menu(srv->arg, ipc_get_arg1(icall),
+		    &text);
+	}
+	if (rc != EOK) {
+		async_answer_0(&call, rc);
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	len = str_size(text);
+	rc = async_data_read_finalize(&call, text, len < size ? len : size);
+	free(text);
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_select_menu_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->select_menu != NULL) {
+		rc = srv->ops->select_menu(srv->arg, ipc_get_arg1(icall),
+		    ipc_get_arg2(icall));
+	}
+	async_answer_0(icall, rc);
+}
+
 static void wndmgt_get_event_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 {
 	wndmgt_ev_t event;
@@ -340,6 +390,15 @@ void wndmgt_conn(ipc_call_t *icall, wndmgt_srv_t *srv)
 			break;
 		case WNDMGT_CLOSE_WINDOW:
 			wndmgt_close_window_srv(srv, &call);
+			break;
+		case WNDMGT_SHOW_MENUS:
+			wndmgt_show_menus_srv(srv, &call);
+			break;
+		case WNDMGT_GET_WINDOW_MENU:
+			wndmgt_get_window_menu_srv(srv, &call);
+			break;
+		case WNDMGT_SELECT_MENU:
+			wndmgt_select_menu_srv(srv, &call);
 			break;
 		case WNDMGT_GET_EVENT:
 			wndmgt_get_event_srv(srv, &call);

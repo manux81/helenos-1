@@ -159,6 +159,27 @@ errno_t console_set_caption(console_ctrl_t *ctrl, const char *caption)
 	return EOK;
 }
 
+/** Set menu of the program.
+ *
+ * It is possible only if the console has CONSOLE_CAP_MENUS. The selected entry
+ * comes as an event of type CEV_MENU.
+ *
+ * @param ctrl Console
+ * @param text Menu as in display_window_set_menu(), empty to remove it
+ * @return EOK on success or an error code
+ */
+errno_t console_set_menu(console_ctrl_t *ctrl, const char *text)
+{
+	async_exch_t *exch = async_exchange_begin(ctrl->output_sess);
+	aid_t req = async_send_0(exch, CONSOLE_SET_MENU, NULL);
+	errno_t rc = async_data_write_start(exch, text, str_size(text));
+	errno_t retval;
+
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	return rc != EOK ? rc : retval;
+}
+
 errno_t console_get_color_cap(console_ctrl_t *ctrl, sysarg_t *ccap)
 {
 	async_exch_t *exch = async_exchange_begin(ctrl->output_sess);
@@ -203,6 +224,9 @@ static errno_t console_ev_decode(ipc_call_t *call, cons_event_t *event)
 		event->ev.pos.vpos = ipc_get_arg5(call);
 		return EOK;
 	case CEV_RESIZE:
+		return EOK;
+	case CEV_MENU:
+		event->ev.menu = ipc_get_arg2(call);
 		return EOK;
 	}
 

@@ -576,6 +576,27 @@ static void display_set_appearance_srv(display_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void display_window_set_menu_srv(display_srv_t *srv, ipc_call_t *icall)
+{
+	char *text;
+	errno_t rc;
+
+	rc = async_data_write_accept((void **) &text, true, 0,
+	    DATA_XFER_LIMIT, 0, NULL);
+	if (rc != EOK) {
+		async_answer_0(icall, rc);
+		return;
+	}
+
+	rc = ENOTSUP;
+	if (srv->ops->window_set_menu != NULL) {
+		rc = srv->ops->window_set_menu(srv->arg, ipc_get_arg1(icall),
+		    text);
+	}
+	free(text);
+	async_answer_0(icall, rc);
+}
+
 static void display_get_event_srv(display_srv_t *srv, ipc_call_t *icall)
 {
 	sysarg_t wnd_id;
@@ -731,6 +752,9 @@ void display_conn(ipc_call_t *icall, display_srv_t *srv)
 			break;
 		case DISPLAY_SET_APPEARANCE:
 			display_set_appearance_srv(srv, &call);
+			break;
+		case DISPLAY_WINDOW_SET_MENU:
+			display_window_set_menu_srv(srv, &call);
 			break;
 		case DISPLAY_WINDOW_GET_DROP:
 			display_window_get_drop_srv(srv, &call);

@@ -236,6 +236,7 @@ void ds_window_destroy(ds_window_t *wnd)
 
 	free(wnd->caption);
 	free(wnd->drop);
+	free(wnd->menu);
 	free(wnd);
 
 	if (!gfx_rect_is_empty(&rect))
@@ -1264,6 +1265,36 @@ errno_t ds_window_set_cursor(ds_window_t *wnd, display_stock_cursor_t cursor)
 	}
 }
 
+/** Duplicate text with more lines, str_dup() replaces control characters.
+ *
+ * @param text Text
+ * @return New string or @c NULL if out of memory
+ */
+char *ds_text_dup(const char *text)
+{
+	size_t size = str_size(text) + 1;
+	char *dtext = malloc(size);
+
+	if (dtext != NULL)
+		memcpy(dtext, text, size);
+	return dtext;
+}
+
+/** Notify window managers about window information change.
+ *
+ * @param wnd Window
+ */
+static void ds_window_info_changed(ds_window_t *wnd)
+{
+	ds_wmclient_t *wmclient;
+
+	wmclient = ds_display_first_wmclient(wnd->display);
+	while (wmclient != NULL) {
+		ds_wmclient_post_wnd_changed_event(wmclient, wnd->id);
+		wmclient = ds_display_next_wmclient(wmclient);
+	}
+}
+
 /** Set window caption.
  *
  * @param wnd Window
@@ -1274,7 +1305,6 @@ errno_t ds_window_set_cursor(ds_window_t *wnd, display_stock_cursor_t cursor)
 errno_t ds_window_set_caption(ds_window_t *wnd, const char *caption)
 {
 	char *dcaption;
-	ds_wmclient_t *wmclient;
 
 	dcaption = str_dup(caption);
 	if (dcaption == NULL)
@@ -1282,14 +1312,28 @@ errno_t ds_window_set_caption(ds_window_t *wnd, const char *caption)
 
 	free(wnd->caption);
 	wnd->caption = dcaption;
+	ds_window_info_changed(wnd);
+	return EOK;
+}
 
-	/* Notify window managers about window information change */
-	wmclient = ds_display_first_wmclient(wnd->display);
-	while (wmclient != NULL) {
-		ds_wmclient_post_wnd_changed_event(wmclient, wnd->id);
-		wmclient = ds_display_next_wmclient(wmclient);
-	}
+/** Set window menu.
+ *
+ * @param wnd Window
+ * @param menu New menu, see display_window_set_menu()
+ *
+ * @return EOK on success, ENOMEM if out of memory
+ */
+errno_t ds_window_set_menu(ds_window_t *wnd, const char *menu)
+{
+	char *dmenu;
 
+	dmenu = ds_text_dup(menu);
+	if (dmenu == NULL)
+		return ENOMEM;
+
+	free(wnd->menu);
+	wnd->menu = dmenu;
+	ds_window_info_changed(wnd);
 	return EOK;
 }
 

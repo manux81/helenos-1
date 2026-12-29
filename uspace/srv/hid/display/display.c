@@ -347,8 +347,16 @@ void ds_display_unlock(ds_display_t *disp)
  */
 void ds_display_get_info(ds_display_t *disp, display_info_t *info)
 {
+	ds_wmclient_t *wmclient;
+
 	info->rect = disp->rect;
 	info->appearance = disp->appearance;
+	info->menus = false;
+	wmclient = ds_display_first_wmclient(disp);
+	while (wmclient != NULL) {
+		info->menus |= wmclient->menus;
+		wmclient = ds_display_next_wmclient(wmclient);
+	}
 }
 
 /** Change appearance of the desktop and tell it to all windows.

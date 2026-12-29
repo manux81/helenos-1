@@ -52,7 +52,8 @@ typedef enum {
 	CONSOLE_SET_CAPTION,
 	CONSOLE_MAP,
 	CONSOLE_UNMAP,
-	CONSOLE_UPDATE
+	CONSOLE_UPDATE,
+	CONSOLE_SET_MENU
 } console_request_t;
 
 #endif

@@ -56,6 +56,8 @@ typedef struct ds_wmclient {
 	link_t lwmclients;
 	/** Event queue (of ds_window_ev_t) */
 	list_t events;
+	/** The client shows menus of windows */
+	bool menus;
 } ds_wmclient_t;
 
 /** WM client event queue entry */

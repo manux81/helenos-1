@@ -78,6 +78,8 @@ extern void ds_window_calc_resize(ds_window_t *, gfx_coord2_t *,
     gfx_rect_t *);
 extern errno_t ds_window_set_cursor(ds_window_t *, display_stock_cursor_t);
 extern errno_t ds_window_set_caption(ds_window_t *, const char *);
+extern errno_t ds_window_set_menu(ds_window_t *, const char *);
+extern char *ds_text_dup(const char *);
 extern errno_t ds_window_drop(ds_window_t *, gfx_coord2_t *, const char *);
 extern char *ds_window_get_drop(ds_window_t *);
 extern ds_window_t *ds_window_find_next(ds_window_t *, display_wnd_flags_t);

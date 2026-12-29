@@ -71,6 +71,8 @@ typedef struct {
 	void (*drop_event)(void *, gfx_coord2_t *, const char *);
 	/** Appearance event: new appearance of the desktop */
 	void (*appearance_event)(void *, uint32_t);
+	/** Menu event: entry of the menu of the window was selected */
+	void (*menu_event)(void *, unsigned);
 } display_wnd_cb_t;
 
 #endif

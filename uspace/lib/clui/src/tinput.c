@@ -334,6 +334,8 @@ static errno_t read_events(tinput_t *ti)
 			ti_move(ti, p > base ? p - base : 0,
 			    ti->lshift_held || ti->rshift_held);
 			break;
+		case CEV_MENU:
+			continue;
 		case CEV_RESIZE:
 			if (update_size(ti) != EOK)
 				return EIO;

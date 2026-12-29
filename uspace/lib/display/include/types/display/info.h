@@ -36,6 +36,7 @@
 #define _LIBDISPLAY_TYPES_DISPLAY_INFO_H_
 
 #include <gfx/coord.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 /** Display information */
@@ -46,6 +47,8 @@ typedef struct {
 	 * meaning is defined by <toaru/theme.h>.
 	 */
 	uint32_t appearance;
+	/** Somebody (a panel) shows menus set by display_window_set_menu() */
+	bool menus;
 } display_info_t;
 
 #endif

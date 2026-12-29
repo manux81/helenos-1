@@ -64,6 +64,8 @@ extern errno_t ds_client_post_resize_event(ds_client_t *, ds_window_t *,
     gfx_rect_t *);
 extern errno_t ds_client_post_appearance_event(ds_client_t *, ds_window_t *,
     uint32_t);
+extern errno_t ds_client_post_menu_event(ds_client_t *, ds_window_t *,
+    unsigned);
 extern errno_t ds_client_post_drop_event(ds_client_t *, ds_window_t *,
     gfx_coord2_t *);
 extern errno_t ds_client_post_unfocus_event(ds_client_t *, ds_window_t *,

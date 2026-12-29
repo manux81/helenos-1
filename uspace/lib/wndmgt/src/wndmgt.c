@@ -288,6 +288,79 @@ void wndmgt_free_window_info(wndmgt_window_info_t *info)
 	free(info);
 }
 
+/** Tell windows that this program shows their menus.
+ *
+ * It is valid until the session is closed. Programs find it out when they
+ * start, therefore the panel should do it as soon as possible.
+ *
+ * @param wndmgt Window management session
+ * @return EOK on success or an error code
+ */
+errno_t wndmgt_show_menus(wndmgt_t *wndmgt)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_0_0(exch, WNDMGT_SHOW_MENUS);
+	async_exchange_end(exch);
+	return rc;
+}
+
+/** Get menu of a window.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @param rtext Place to store new string, see display_window_set_menu()
+ * @return EOK on success, ENOENT if the window has no menu or an error code
+ */
+errno_t wndmgt_get_window_menu(wndmgt_t *wndmgt, sysarg_t wnd_id,
+    char **rtext)
+{
+	async_exch_t *exch;
+	aid_t req;
+	char *text;
+	errno_t rc;
+	errno_t retval;
+
+	text = calloc(1, DATA_XFER_LIMIT + 1);
+	if (text == NULL)
+		return ENOMEM;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	req = async_send_1(exch, WNDMGT_GET_WINDOW_MENU, wnd_id, NULL);
+	rc = async_data_read_start(exch, text, DATA_XFER_LIMIT);
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	if (rc == EOK)
+		rc = retval;
+	if (rc != EOK) {
+		free(text);
+		return rc;
+	}
+
+	*rtext = text;
+	return EOK;
+}
+
+/** Select entry in the menu of a window.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @param item Number of the entry, see display_window_set_menu()
+ * @return EOK on success or an error code
+ */
+errno_t wndmgt_select_menu(wndmgt_t *wndmgt, sysarg_t wnd_id, unsigned item)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_2_0(exch, WNDMGT_SELECT_MENU, wnd_id, item);
+	async_exchange_end(exch);
+	return rc;
+}
+
 /** Activate window.
  *
  * @param wndmgt Window management session

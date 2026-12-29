@@ -400,6 +400,35 @@ errno_t ds_client_post_appearance_event(ds_client_t *client,
 	return EOK;
 }
 
+/** Post menu event to the client's message queue.
+ *
+ * @param client Client
+ * @param ewindow Window that gets the event
+ * @param item Number of the selected menu entry
+ *
+ * @return EOK on success or an error code
+ */
+errno_t ds_client_post_menu_event(ds_client_t *client, ds_window_t *ewindow,
+    unsigned item)
+{
+	ds_window_ev_t *wevent;
+
+	wevent = calloc(1, sizeof(ds_window_ev_t));
+	if (wevent == NULL)
+		return ENOMEM;
+
+	wevent->window = ewindow;
+	wevent->event.etype = wev_menu;
+	wevent->event.ev.menu.item = item;
+	list_append(&wevent->levents, &client->events);
+
+	/* Notify the client */
+	if (client->cb != NULL && client->cb->ev_pending != NULL)
+		client->cb->ev_pending(client->cb_arg);
+
+	return EOK;
+}
+
 /** Post drop event to the client's message queue.
  *
  * @param client Client

@@ -126,6 +126,8 @@ typedef struct ds_window {
 	unsigned nfocus;
 	/** Text that was dropped to the window or @c NULL */
 	char *drop;
+	/** Menu shown by the panel or @c NULL */
+	char *menu;
 } ds_window_t;
 
 /** Window event queue entry */

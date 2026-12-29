@@ -65,6 +65,7 @@ static errno_t disp_window_drop(void *, sysarg_t, gfx_coord2_t *,
     const char *);
 static errno_t disp_window_get_drop(void *, sysarg_t, char **);
 static errno_t disp_set_appearance(void *, uint32_t);
+static errno_t disp_window_set_menu(void *, sysarg_t, const char *);
 
 display_ops_t display_srv_ops = {
 	.window_create = disp_window_create,
@@ -84,7 +85,8 @@ display_ops_t display_srv_ops = {
 	.get_info = disp_get_info,
 	.window_drop = disp_window_drop,
 	.window_get_drop = disp_window_get_drop,
-	.set_appearance = disp_set_appearance
+	.set_appearance = disp_set_appearance,
+	.window_set_menu = disp_window_set_menu
 };
 
 static errno_t disp_window_create(void *arg, display_wnd_params_t *params,
@@ -354,6 +356,23 @@ static errno_t disp_window_set_caption(void *arg, sysarg_t wnd_id,
 
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "disp_window_set_caption()");
 	rc = ds_window_set_caption(wnd, caption);
+	ds_display_unlock(client->display);
+	return rc;
+}
+
+static errno_t disp_window_set_menu(void *arg, sysarg_t wnd_id,
+    const char *menu)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+	ds_window_t *wnd;
+	errno_t rc = ENOENT;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "disp_window_set_menu()");
+
+	ds_display_lock(client->display);
+	wnd = ds_client_find_window(client, wnd_id);
+	if (wnd != NULL)
+		rc = ds_window_set_menu(wnd, menu);
 	ds_display_unlock(client->display);
 	return rc;
 }

@@ -45,6 +45,8 @@ typedef enum {
 	CEV_POS,
 	/** Resize event */
 	CEV_RESIZE,
+	/** Menu entry was selected, see console_set_menu() */
+	CEV_MENU,
 } cons_event_type_t;
 
 /** Console event structure. */
@@ -55,6 +57,8 @@ typedef struct {
 	union {
 		kbd_event_t key;
 		pos_event_t pos;
+		/** Number of the menu entry */
+		unsigned menu;
 	} ev;
 } cons_event_t;
 

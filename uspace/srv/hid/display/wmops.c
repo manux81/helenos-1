@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <str.h>
 #include <wndmgt_srv.h>
+#include "client.h"
 #include "display.h"
 #include "seat.h"
 #include "window.h"
@@ -50,6 +51,9 @@ static errno_t dispwm_close_window(void *, sysarg_t);
 static errno_t dispwm_get_event(void *, wndmgt_ev_t *);
 static errno_t dispwm_move_window(void *, sysarg_t, gfx_coord2_t *);
 static errno_t dispwm_minimize_window(void *, sysarg_t);
+static errno_t dispwm_show_menus(void *);
+static errno_t dispwm_get_window_menu(void *, sysarg_t, char **);
+static errno_t dispwm_select_menu(void *, sysarg_t, unsigned);
 
 wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_list = dispwm_get_window_list,
@@ -59,6 +63,9 @@ wndmgt_ops_t wndmgt_srv_ops = {
 	.get_event = dispwm_get_event,
 	.move_window = dispwm_move_window,
 	.minimize_window = dispwm_minimize_window,
+	.show_menus = dispwm_show_menus,
+	.get_window_menu = dispwm_get_window_menu,
+	.select_menu = dispwm_select_menu,
 };
 
 /** Get window list.
@@ -202,10 +209,19 @@ static errno_t dispwm_activate_window(void *arg, sysarg_t dev_id,
  */
 static errno_t dispwm_close_window(void *arg, sysarg_t wnd_id)
 {
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	errno_t rc = ENOENT;
+	ds_window_t *wnd;
+
 	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_close_window()");
-	(void)arg;
-	(void)wnd_id;
-	return EOK;
+
+	/* The program can ask the user first */
+	ds_display_lock(wmclient->display);
+	wnd = ds_display_find_window(wmclient->display, wnd_id);
+	if (wnd != NULL)
+		rc = ds_client_post_close_event(wnd->client, wnd);
+	ds_display_unlock(wmclient->display);
+	return rc;
 }
 
 /** Move window.
@@ -252,6 +268,72 @@ static errno_t dispwm_minimize_window(void *arg, sysarg_t wnd_id)
 	wnd = ds_display_find_window(wmclient->display, wnd_id);
 	if (wnd != NULL)
 		rc = ds_window_minimize(wnd);
+	ds_display_unlock(wmclient->display);
+	return rc;
+}
+
+/** Show menus of windows from now.
+ *
+ * @param arg Argument (WM client)
+ * @return EOK on success or an error code
+ */
+static errno_t dispwm_show_menus(void *arg)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_show_menus()");
+
+	ds_display_lock(wmclient->display);
+	wmclient->menus = true;
+	ds_display_unlock(wmclient->display);
+	return EOK;
+}
+
+/** Get menu of a window.
+ *
+ * @param arg Argument (WM client)
+ * @param wnd_id Window ID
+ * @param rmenu Place to store pointer to new string
+ * @return EOK on success, ENOENT if there is no menu or an error code
+ */
+static errno_t dispwm_get_window_menu(void *arg, sysarg_t wnd_id,
+    char **rmenu)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	errno_t rc = ENOENT;
+	ds_window_t *wnd;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_get_window_menu()");
+
+	ds_display_lock(wmclient->display);
+	wnd = ds_display_find_window(wmclient->display, wnd_id);
+	if (wnd != NULL && wnd->menu != NULL) {
+		*rmenu = ds_text_dup(wnd->menu);
+		rc = *rmenu != NULL ? EOK : ENOMEM;
+	}
+	ds_display_unlock(wmclient->display);
+	return rc;
+}
+
+/** Select entry in the menu of a window.
+ *
+ * @param arg Argument (WM client)
+ * @param wnd_id Window ID
+ * @param item Number of the entry
+ * @return EOK on success or an error code
+ */
+static errno_t dispwm_select_menu(void *arg, sysarg_t wnd_id, unsigned item)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	errno_t rc = ENOENT;
+	ds_window_t *wnd;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_select_menu()");
+
+	ds_display_lock(wmclient->display);
+	wnd = ds_display_find_window(wmclient->display, wnd_id);
+	if (wnd != NULL)
+		rc = ds_client_post_menu_event(wnd->client, wnd, item);
 	ds_display_unlock(wmclient->display);
 	return rc;
 }

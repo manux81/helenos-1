@@ -57,7 +57,9 @@ typedef enum {
 	/** Something was dragged to the window */
 	wev_drop,
 	/** Appearance of the desktop has changed */
-	wev_appearance
+	wev_appearance,
+	/** Menu entry was selected outside of the window */
+	wev_menu
 } display_wnd_ev_type_t;
 
 /** Display window focus event */
@@ -89,6 +91,12 @@ typedef struct {
 	uint32_t appearance;
 } display_wnd_appearance_ev_t;
 
+/** Display window menu event */
+typedef struct {
+	/** Number of the entry, see display_window_set_menu() */
+	unsigned item;
+} display_wnd_menu_ev_t;
+
 /** Display window event */
 typedef struct {
 	/** Event type */
@@ -108,6 +116,8 @@ typedef struct {
 		display_wnd_drop_ev_t drop;
 		/** Appearance event data */
 		display_wnd_appearance_ev_t appearance;
+		/** Menu event data */
+		display_wnd_menu_ev_t menu;
 	} ev;
 } display_wnd_ev_t;
 

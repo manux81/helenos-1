@@ -71,6 +71,7 @@ extern errno_t display_window_unmaximize(display_window_t *);
 extern errno_t display_window_set_cursor(display_window_t *,
     display_stock_cursor_t);
 extern errno_t display_window_set_caption(display_window_t *, const char *);
+extern errno_t display_window_set_menu(display_window_t *, const char *);
 extern errno_t display_window_drop(display_window_t *, gfx_coord2_t *,
     const char *);
 

@@ -40,7 +40,9 @@ typedef enum {
 	CONSOLE_CAP_CURSORCTL = 1,
 	CONSOLE_CAP_STYLE = 2,
 	CONSOLE_CAP_INDEXED = 4,
-	CONSOLE_CAP_RGB = 8
+	CONSOLE_CAP_RGB = 8,
+	/** Menus of programs are shown outside of the console */
+	CONSOLE_CAP_MENUS = 16
 } console_caps_t;
 
 #endif
