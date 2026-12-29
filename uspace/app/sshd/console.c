@@ -827,6 +827,20 @@ errno_t console_server_init(void)
 	return loc_server_register("sshd", &server);
 }
 
+/** Start on an empty screen.
+ *
+ * Nobody knows where the cursor of the client is, but positions are absolute.
+ * What is on the screen is scrolled away, so that it can be found again.
+ */
+static void empty_screen(console_t *console)
+{
+	for (sysarg_t i = 0; i < console->vt->rows; i++)
+		buf_raw(&console->output, "\r\n", 2);
+	vt_puts(console, "\033[H");
+	console->col = 0;
+	console->row = 0;
+}
+
 /** Create a console.
  *
  * @param params Functions and size
@@ -859,6 +873,8 @@ errno_t console_create(const console_params_t *params, console_t **rconsole)
 			return ENOMEM;
 		}
 		console->vt->enable_rgb = true;
+		/* It is sent with the first output of a program */
+		empty_screen(console);
 	}
 
 	fibril_mutex_lock(&consoles_lock);
