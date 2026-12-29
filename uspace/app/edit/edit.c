@@ -391,7 +391,7 @@ static void edit_menubar_set_rect(edit_t *edit)
 
 	rect.p0 = arect.p0;
 	rect.p1.x = arect.p1.x;
-	rect.p1.y = arect.p0.y + 1;
+	rect.p1.y = arect.p0.y + (ui_has_shared_menus(edit->ui) ? 0 : 1);
 	ui_menu_bar_set_rect(edit->menubar, &rect);
 }
 
@@ -1330,7 +1330,7 @@ static void pane_set_rect(pane_t *pane)
 
 	ui_window_get_app_rect(pane->window, &arect);
 	pane->rect.p0.x = arect.p0.x;
-	pane->rect.p0.y = arect.p0.y + 1;
+	pane->rect.p0.y = arect.p0.y + (ui_has_shared_menus(edit.ui) ? 0 : 1);
 	pane->rect.p1.x = arect.p1.x;
 	pane->rect.p1.y = arect.p1.y - 1;
 
@@ -1688,8 +1688,9 @@ static void pane_status_display(pane_t *pane)
 	 * be executed at most twice.
 	 */
 	while (true) {
-		int rc = asprintf(&text, "%d, %d (%d): File '%s'. Ctrl-Q Quit  "
-		    "F10 Menu", coord.row, coord.column, last_row, fname);
+		int rc = asprintf(&text, "%d, %d (%d): File '%s'. Ctrl-Q Quit%s",
+		    coord.row, coord.column, last_row, fname,
+		    ui_has_shared_menus(edit.ui) ? "" : "  F10 Menu");
 		if (rc < 0) {
 			n = 0;
 			goto finish;

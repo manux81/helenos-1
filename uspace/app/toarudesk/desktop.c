@@ -52,28 +52,37 @@ static sprite_t *panel_bg;
 static struct TT_Font *font;
 static struct TT_Font *bold;
 
-/* Menus of the panel, from the left. The last one shows the clock. */
+/* Items of the panel: the system, the active application and its menus */
 enum {
-	menu_helenos,
-	menu_devel,
-	menu_clock,
-	menu_count
+	bar_helenos,
+	bar_clock,
+	bar_app,
+	/** The first menu of the application */
+	bar_menus,
+	bar_max = 16
 };
 
 static struct {
-	const char *label;
-	const char *icon;
-	const char *file;
+	char label[64];
 	struct MenuList *menu;
 	int x;
 	int width;
-} menus[menu_count] = {
-	{ .label = "HelenOS", .icon = "logo", .file = "helenos.menu" },
-	{ .label = "Development", .icon = "code", .file = "development.menu" },
-	{ .width = CLOCK_WIDTH }
+} bar[bar_max] = {
+	{ .label = "HelenOS" }
 };
 
-static int menu_hover = -1;
+static int bar_count = bar_menus;
+static int bar_hover = -1;
+/** The panel has to be made again when no menu is open */
+static bool bar_changed = true;
+
+/** Window whose menus are in the panel, zero for the desktop itself */
+static unsigned long active;
+/** The menu of that window as it came from the program */
+static char *active_menu;
+
+/** Programs for developers, opened from the dock */
+static struct MenuList *devel_menu;
 
 static struct toaru_wm_window tasks[MAX_TASKS];
 static int ntasks;
@@ -91,7 +100,9 @@ static const struct {
 	{ "Terminal", "utilities-terminal", "Terminal", TERMINAL },
 	{ "Editor", "code", "Text Editor", TERMINAL " -c /app/edit" },
 	{ "Agents", "star", "Agents", AGENTS " -w" },
-	{ "Settings", "config", "Settings", SETTINGS }
+	{ "Settings", "config", "Settings", SETTINGS },
+	/* It opens a menu */
+	{ "Develop", "develop", NULL, NULL }
 };
 
 #define NPINNED ((int)(sizeof(pinned) / sizeof(pinned[0])))
@@ -126,7 +137,8 @@ static void menu_launch(struct MenuEntry *self)
 static int task_pinned(const char *title)
 {
 	for (int i = 0; i < NPINNED; i++) {
-		if (strstr(title, pinned[i].title) != NULL)
+		if (pinned[i].title != NULL &&
+		    strstr(title, pinned[i].title) != NULL)
 			return i;
 	}
 	return -1;
@@ -138,11 +150,16 @@ static int task_pinned(const char *title)
 
 static int panel_at(int x)
 {
-	for (int i = 0; i < menu_count; i++) {
-		if (x >= menus[i].x && x < menus[i].x + menus[i].width)
+	for (int i = 0; i < bar_count; i++) {
+		if (x >= bar[i].x && x < bar[i].x + bar[i].width)
 			return i;
 	}
 	return -1;
+}
+
+static struct TT_Font *bar_font(int i)
+{
+	return i == bar_helenos || i == bar_app ? bold : font;
 }
 
 /** Compute positions of items in the panel. */
@@ -150,21 +167,24 @@ static void panel_layout(void)
 {
 	int x = 6;
 
-	for (int i = 0; i < menu_clock; i++) {
-		struct TT_Font *f = i == menu_helenos ? bold : font;
-
-		tt_set_size(f, 13);
-		menus[i].x = x;
-		menus[i].width = tt_string_width(f, menus[i].label) +
-		    (menus[i].icon != NULL ? 26 : 0) +
-		    (i != menu_helenos ? 18 : 0) + 24;
-		x += menus[i].width + 9;
-	}
-
 	/* The longest date, so that the item does not move as time passes */
 	tt_set_size(font, 13);
-	menus[menu_clock].width = tt_string_width(font, "Wed 28 Dec 00:00") + 24;
-	menus[menu_clock].x = panel->width - menus[menu_clock].width - 6;
+	bar[bar_clock].width = tt_string_width(font, "Wed 28 Dec 00:00") + 24;
+	bar[bar_clock].x = panel->width - bar[bar_clock].width - 6;
+
+	for (int i = 0; i < bar_count; i++) {
+		if (i == bar_clock)
+			continue;
+		tt_set_size(bar_font(i), 13);
+		bar[i].x = x;
+		bar[i].width = tt_string_width(bar_font(i), bar[i].label) +
+		    (i == bar_helenos ? 50 : 22);
+		x += bar[i].width + (i == bar_helenos ? 9 : 0);
+
+		/* Menus that do not fit are left out */
+		if (x > bar[bar_clock].x)
+			bar[i].width = 0;
+	}
 }
 
 static void panel_draw(void)
@@ -175,42 +195,38 @@ static void panel_draw(void)
 
 	draw_sprite(panel_ctx, panel_bg, 0, 0);
 
-	for (int i = 0; i < menu_count; i++) {
-		bool open = menus[i].menu != NULL && menus[i].menu->window != NULL;
-		struct TT_Font *f = i == menu_helenos ? bold : font;
-		int x = menus[i].x;
+	for (int i = 0; i < bar_count; i++) {
+		bool open = bar[i].menu != NULL && bar[i].menu->window != NULL;
+		struct TT_Font *f = bar_font(i);
+		int x = bar[i].x;
 
-		if (open || i == menu_hover) {
-			toaru_vec_box(panel_ctx, x, 4, menus[i].width,
-			    PANEL_HEIGHT - 9, 6, open ? THEME_ALPHA(THEME_HOVER, 0x38) : THEME_ALPHA(THEME_HOVER, 0x1c),
-			    open ? THEME_ALPHA(THEME_HOVER, 0x38) : THEME_ALPHA(THEME_HOVER, 0x1c));
+		if (bar[i].width == 0)
+			continue;
+		if (open || i == bar_hover) {
+			uint32_t color = THEME_ALPHA(THEME_HOVER,
+			    open ? 0x38 : 0x1c);
+
+			toaru_vec_box(panel_ctx, x, 4, bar[i].width,
+			    PANEL_HEIGHT - 9, 6, color, color);
 		}
 
 		tt_set_size(f, 13);
-		if (i == menu_clock) {
+		if (i == bar_clock) {
 			strftime(str, sizeof(str), "%a %d %b %H:%M",
 			    localtime(&now));
-			tt_draw_string(panel_ctx, f, x + (menus[i].width -
+			tt_draw_string(panel_ctx, f, x + (bar[i].width -
 			    tt_string_width(f, str)) / 2, 20, str, text);
 			continue;
 		}
 
-		int end = x + menus[i].width;
-		x += 12;
-		if (menus[i].icon != NULL) {
-			(void) toaru_vec_icon(panel_ctx, menus[i].icon, x - 2, 6,
-			    19, THEME_OPAQUE(THEME_ACCENT));
-			x += 26;
-		}
-		tt_draw_string(panel_ctx, f, x, 20, menus[i].label, text);
-		if (i != menu_helenos) {
-			(void) toaru_vec_icon(panel_ctx, "down", end - 25, 9,
-			    14, text);
-		}
-		if (i < menu_clock - 1) {
-			draw_rectangle(panel_ctx, end + 4, 8, 1,
+		if (i == bar_helenos) {
+			(void) toaru_vec_icon(panel_ctx, "logo", x + 10, 6, 19,
+			    THEME_OPAQUE(THEME_ACCENT));
+			draw_rectangle(panel_ctx, x + bar[i].width + 4, 8, 1,
 			    PANEL_HEIGHT - 17, THEME_OPAQUE(THEME_BORDER));
+			x += 27;
 		}
+		tt_draw_string(panel_ctx, f, x + 11, 20, bar[i].label, text);
 	}
 
 	flip(panel_ctx);
@@ -220,6 +236,14 @@ static void panel_draw(void)
 /*
  * Dock
  */
+
+/** Name of the application follows name of the document in the title. */
+static const char *task_name(const char *title)
+{
+	const char *name = strstr(title, " - ");
+
+	return name != NULL ? name + 3 : title;
+}
 
 static void dock_draw_item(int i)
 {
@@ -243,9 +267,7 @@ static void dock_draw_item(int i)
 	} else {
 		struct toaru_wm_window *task = &tasks[dock_other[i - NPINNED]];
 
-		/* Name of the application follows name of the document */
-		label = strstr(task->title, " - ");
-		label = label != NULL ? label + 3 : task->title;
+		label = task_name(task->title);
 		icon = toaru_icon_for_title(task->title);
 		running = true;
 		focused = task->focused;
@@ -421,6 +443,14 @@ static void dock_activate(int item)
 		return;
 	}
 
+	if (pinned[item].cmd == NULL) {
+		if (devel_menu != NULL) {
+			menu_show_at(devel_menu, dock, DOCK_WIDTH + 4,
+			    DOCK_PAD + item * dock_item_h);
+		}
+		return;
+	}
+
 	/* Go through windows of the application, start it if it has none */
 	for (int i = 0; i < ntasks; i++) {
 		if (task_pinned(tasks[i].title) != item)
@@ -503,29 +533,35 @@ static struct MenuEntryVTable clock_vtable = {
  * Events
  */
 
+static bool menu_is_open(struct MenuList *menu)
+{
+	return menu != NULL && menu->window != NULL;
+}
+
 /** Close all menus but one. */
 static void menus_close(int except)
 {
-	for (int i = 0; i < menu_count; i++) {
-		if (i != except && menus[i].menu != NULL &&
-		    menus[i].menu->window != NULL)
-			menu_definitely_close(menus[i].menu);
+	for (int i = 0; i < bar_count; i++) {
+		if (i != except && menu_is_open(bar[i].menu))
+			menu_definitely_close(bar[i].menu);
 	}
+	if (menu_is_open(devel_menu))
+		menu_definitely_close(devel_menu);
 }
 
-static bool menus_open(void)
+/** Get the open menu of the panel, -1 if there is none. */
+static int bar_open(void)
 {
-	for (int i = 0; i < menu_count; i++) {
-		if (menus[i].menu != NULL && menus[i].menu->window != NULL)
-			return true;
+	for (int i = 0; i < bar_count; i++) {
+		if (menu_is_open(bar[i].menu))
+			return i;
 	}
-	return false;
+	return -1;
 }
 
 static void menu_toggle(int i)
 {
-	struct MenuList *menu = menus[i].menu;
-	int center = menus[i].x + menus[i].width / 2;
+	struct MenuList *menu = bar[i].menu;
 	int w, h, x;
 
 	menus_close(i);
@@ -537,23 +573,20 @@ static void menu_toggle(int i)
 	}
 
 	menu_calculate_dimensions(menu, &h, &w);
-	x = center - w / 2;
-	if (x < 4)
-		x = 4;
+	x = bar[i].x;
 	if (x + w > (int)panel->width - 4)
 		x = panel->width - w - 4;
-	menu->flags |= MENU_FLAG_TAIL_POSITION;
-	menu->tail_offset = center - x;
-	menu_show_at(menu, panel, x, PANEL_HEIGHT);
+	menu_show_at(menu, panel, x, PANEL_HEIGHT + 1);
 }
 
 static bool panel_mouse(struct yutani_msg_window_mouse_event *me)
 {
 	bool leave = me->command == YUTANI_MOUSE_EVENT_LEAVE;
 	int item = leave ? -1 : panel_at(me->new_x);
-	bool changed = item != menu_hover;
+	bool changed = item != bar_hover;
+	int open = bar_open();
 
-	menu_hover = item;
+	bar_hover = item;
 
 	if (me->command == YUTANI_MOUSE_EVENT_DOWN) {
 		if (item >= 0)
@@ -563,6 +596,9 @@ static bool panel_mouse(struct yutani_msg_window_mouse_event *me)
 		return true;
 	}
 
+	/* Go from one menu to another without a click */
+	if (changed && item >= 0 && open >= 0 && item != open)
+		menu_toggle(item);
 	return changed;
 }
 
@@ -578,8 +614,11 @@ static void dock_mouse(struct yutani_msg_window_mouse_event *me)
 	dock_pointed = item;
 
 	if (me->command == YUTANI_MOUSE_EVENT_DOWN) {
+		bool devel = menu_is_open(devel_menu);
+
 		menus_close(-1);
-		if (item >= 0)
+		if (item >= 0 && !(devel && item < NPINNED &&
+		    pinned[item].cmd == NULL))
 			dock_activate(item);
 	}
 }
@@ -614,11 +653,35 @@ static void arrange_widgets(struct MenuEntry *self)
 	(void) toaru_set_appearance(theme_appearance() ^ THEME_ARRANGE);
 }
 
+/** Fill the menu of the desktop itself. */
+static void desktop_menu(struct MenuList *menu)
+{
+	menu_insert(menu, menu_create_normal("new", SETTINGS " widgets",
+	    "Add Widget...", menu_launch));
+	menu_insert(menu, menu_create_normal("widgets", "",
+	    (theme_appearance() & THEME_ARRANGE) != 0 ? "Done Arranging" :
+	    "Arrange Widgets", arrange_widgets));
+	menu_insert(menu, menu_create_separator());
+	menu_insert(menu, menu_create_normal("image", SETTINGS " appearance",
+	    "Change Appearance...", menu_launch));
+	menu_insert(menu, menu_create_normal("power", SETTINGS " startup",
+	    "Startup Applications...", menu_launch));
+}
+
+static void menu_empty(struct MenuList *menu)
+{
+	while (menu->entries->length > 0) {
+		node_t *node = list_pop(menu->entries);
+
+		menu_free_entry(node->value);
+		free(node);
+	}
+}
+
 /** Show a menu when the right button is pressed on the background. */
 static void background_mouse(struct yutani_msg_window_mouse_event *me)
 {
 	static struct MenuList *menu;
-	static struct MenuEntry *arrange;
 	static bool pressed;
 	bool now = (me->buttons & YUTANI_MOUSE_BUTTON_RIGHT) != 0;
 
@@ -631,26 +694,199 @@ static void background_mouse(struct yutani_msg_window_mouse_event *me)
 		return;
 
 	menus_close(-1);
-	if (menu == NULL) {
+	if (menu == NULL)
 		menu = menu_create();
-		menu_insert(menu, menu_create_normal("new",
-		    SETTINGS " widgets", "Add Widget...", menu_launch));
-		arrange = menu_create_normal("widgets", "", "Arrange Widgets",
-		    arrange_widgets);
-		menu_insert(menu, arrange);
-		menu_insert(menu, menu_create_separator());
-		menu_insert(menu, menu_create_normal("image",
-		    SETTINGS " appearance", "Change Appearance...",
-		    menu_launch));
-		menu_insert(menu, menu_create_normal("power",
-		    SETTINGS " startup", "Startup Applications...",
-		    menu_launch));
-	} else if (menu->window != NULL) {
+	else if (menu->window != NULL)
 		menu_definitely_close(menu);
-	}
-	menu_update_title(arrange, (theme_appearance() & THEME_ARRANGE) != 0 ?
-	    "Done Arranging" : "Arrange Widgets");
+	menu_empty(menu);
+	desktop_menu(menu);
 	menu_show_at(menu, background, me->new_x, me->new_y);
+}
+
+/*
+ * Menus of the active application
+ */
+
+static void app_minimize(struct MenuEntry *self)
+{
+	toaru_wm_minimize(active);
+}
+
+static void app_close(struct MenuEntry *self)
+{
+	toaru_wm_close(active);
+}
+
+/** Pass the selected entry to the program. */
+static void app_select(struct MenuEntry *self)
+{
+	struct MenuEntry_Normal *entry = (struct MenuEntry_Normal *)self;
+
+	/* Windows opened by the program should be above it */
+	toaru_wm_activate(active);
+	toaru_wm_select(active, strtoul(entry->action, NULL, 10));
+}
+
+/** Take text up to the separator, the string is changed. */
+static char *next_part(char **p, char separator)
+{
+	char *start = *p;
+	char *end = strchr(start, separator);
+
+	if (end == NULL) {
+		*p = start + strlen(start);
+	} else {
+		*end = '\0';
+		*p = end + 1;
+	}
+	return start;
+}
+
+/** Text of a menu, marks of formatting are not used there. */
+static void plain_text(char *text)
+{
+	for (; *text != '\0'; text++) {
+		if (*text == '<')
+			*text = '(';
+		else if (*text == '>')
+			*text = ')';
+	}
+}
+
+/** Make menus of the application, see display_window_set_menu(). */
+static void bar_parse(char *text)
+{
+	struct MenuList *menu = NULL;
+	int number = 0;
+
+	while (*text != '\0') {
+		char *line = next_part(&text, '\n');
+		struct MenuEntry *entry;
+		char action[16];
+
+		if (*line == '=') {
+			if (bar_count == bar_max)
+				return;
+			menu = menu_create();
+			bar[bar_count].menu = menu;
+			snprintf(bar[bar_count].label,
+			    sizeof(bar[bar_count].label), "%s", line + 1);
+			bar_count++;
+			continue;
+		}
+		number++;
+		if (menu == NULL)
+			continue;
+		if (strcmp(line, "-") == 0) {
+			menu_insert(menu, menu_create_separator());
+			continue;
+		}
+
+		char *flags = next_part(&line, '\t');
+		char *icon = next_part(&line, '\t');
+		char *shortcut = next_part(&line, '\t');
+
+		snprintf(action, sizeof(action), "%d", number);
+		plain_text(line);
+		plain_text(shortcut);
+		if (strchr(flags, 't') != NULL) {
+			entry = menu_create_toggle(action, line,
+			    strchr(flags, 'c') != NULL, app_select);
+		} else {
+			entry = menu_create_normal(*icon != '\0' ? icon : NULL,
+			    action, line, app_select);
+		}
+		if (*shortcut != '\0')
+			menu_update_shortcut(entry, shortcut);
+		if (strchr(flags, 'd') != NULL)
+			menu_update_enabled(entry, 0);
+		menu_insert(menu, entry);
+	}
+}
+
+/** Find the active window and get its menu. */
+static void active_update(void)
+{
+	unsigned long window = 0;
+	const char *title = "Desktop";
+	char *menu;
+
+	for (int i = 0; i < ntasks; i++) {
+		/* The focus is elsewhere while a menu is open */
+		if (tasks[i].focused || (window == 0 && !tasks[i].minimized &&
+		    tasks[i].id == active)) {
+			int pin = task_pinned(tasks[i].title);
+
+			window = tasks[i].id;
+			title = pin >= 0 ? pinned[pin].label :
+			    task_name(tasks[i].title);
+			if (tasks[i].focused)
+				break;
+		}
+	}
+
+	menu = window != 0 ? toaru_wm_menu(window) : NULL;
+	if (window == active && strcmp(title, bar[bar_app].label) == 0 &&
+	    strcmp(menu != NULL ? menu : "",
+	    active_menu != NULL ? active_menu : "") == 0) {
+		free(menu);
+		return;
+	}
+
+	if (window != active)
+		menus_close(-1);
+	active = window;
+	snprintf(bar[bar_app].label, sizeof(bar[bar_app].label), "%s", title);
+	free(active_menu);
+	active_menu = menu;
+	bar_changed = true;
+}
+
+/** Make the part of the panel which belongs to the application. */
+static void bar_update(void)
+{
+	struct MenuList *menu;
+	char *text;
+
+	for (int i = bar_app; i < bar_count; i++) {
+		if (bar[i].menu != NULL) {
+			menu_empty(bar[i].menu);
+			free(bar[i].menu->entries);
+			free(bar[i].menu);
+		}
+		bar[i].menu = NULL;
+	}
+	bar_count = bar_menus;
+	bar_changed = false;
+
+	menu = menu_create();
+	bar[bar_app].menu = menu;
+	if (active == 0) {
+		desktop_menu(menu);
+	} else {
+		menu_insert(menu, menu_create_normal("down", "", "Minimize",
+		    app_minimize));
+		menu_insert(menu, menu_create_normal("close", "",
+		    "Close Window", app_close));
+	}
+
+	text = active_menu != NULL ? strdup(active_menu) : NULL;
+	if (text != NULL)
+		bar_parse(text);
+	free(text);
+	panel_layout();
+}
+
+/** Load a menu from a file. */
+static struct MenuList *menu_load(const char *path)
+{
+	struct MenuSet *set = menu_set_from_description(path, menu_launch);
+
+	if (set == NULL) {
+		printf("toarudesk: cannot load %s\n", path);
+		return NULL;
+	}
+	return menu_set_get_root(set);
 }
 
 static int background_load(void)
@@ -683,6 +919,7 @@ static int background_load(void)
 int main(int argc, char *argv[])
 {
 	unsigned drawn_theme = theme_version;
+	uint32_t arranging = 0;
 	uint32_t appearance;
 	time_t last = 0;
 
@@ -718,31 +955,16 @@ int main(int argc, char *argv[])
 	yutani_window_advertise(yctx, panel, (char *)"Panel");
 	panel_ctx = init_graphics_yutani_double_buffer(panel);
 
-	for (int i = 0; i < menu_clock; i++) {
-		char path[64];
-
-		snprintf(path, sizeof(path), MENU_DIR "%s", menus[i].file);
-		struct MenuSet *set = menu_set_from_description(path,
-		    menu_launch);
-		if (set != NULL) {
-			menus[i].menu = menu_set_get_root(set);
-			menus[i].menu->flags = MENU_FLAG_BUBBLE_CENTER;
-		} else {
-			printf("toarudesk: cannot load %s\n", path);
-		}
-	}
+	bar[bar_helenos].menu = menu_load(MENU_DIR "helenos.menu");
+	devel_menu = menu_load(MENU_DIR "development.menu");
 
 	struct MenuList *clockmenu = menu_create();
-	clockmenu->flags = MENU_FLAG_BUBBLE_RIGHT;
 	struct MenuEntry *clk = menu_create_separator();
 	clk->height = 140;
 	clk->rwidth = 148;
 	clk->vtable = &clock_vtable;
 	menu_insert(clockmenu, clk);
-	menus[menu_clock].menu = clockmenu;
-
-	panel_layout();
-	panel_draw();
+	bar[bar_clock].menu = clockmenu;
 
 	dock = yutani_window_create(yctx, DOCK_WIDTH, dock_height());
 	yutani_set_stack(yctx, dock, YUTANI_ZORDER_TOP);
@@ -750,9 +972,14 @@ int main(int argc, char *argv[])
 	yutani_window_move(yctx, dock, DOCK_GAP, PANEL_HEIGHT + DOCK_GAP);
 	dock_ctx = init_graphics_yutani_double_buffer(dock);
 
-	if (toaru_wm_open() == 0)
+	if (toaru_wm_open() == 0) {
+		toaru_wm_show_menus();
 		ntasks = toaru_wm_list(tasks, MAX_TASKS);
+	}
 	dock_update();
+	active_update();
+	bar_update();
+	panel_draw();
 
 	/* The prompt is a program of its own, it can fail without us */
 	if (toaru_run(AGENTS) != 0)
@@ -767,10 +994,10 @@ int main(int argc, char *argv[])
 			yutani_msg_t *m = yutani_poll(yctx);
 
 			while (m != NULL) {
-				bool in_menu = menus_open();
+				bool in_menu = bar_open() >= 0;
 
 				menu_process_event(yctx, m);
-				if (in_menu && !menus_open())
+				if (in_menu && bar_open() < 0)
 					redraw = true;
 
 				if (m->type == YUTANI_MSG_WINDOW_MOUSE_EVENT) {
@@ -802,6 +1029,15 @@ int main(int argc, char *argv[])
 		if (toaru_wm_changed()) {
 			ntasks = toaru_wm_list(tasks, MAX_TASKS);
 			dock_update();
+			active_update();
+		}
+		if ((theme_appearance() & THEME_ARRANGE) != arranging) {
+			arranging = theme_appearance() & THEME_ARRANGE;
+			bar_changed |= active == 0;
+		}
+		if (bar_changed && bar_open() < 0) {
+			bar_update();
+			redraw = true;
 		}
 
 		time_t now = time(NULL);

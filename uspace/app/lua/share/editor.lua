@@ -274,24 +274,48 @@ local function button(x, w, text, icon, on_click, primary)
 		on_click = on_click, primary = primary }
 end
 
-button(10, 80, "Run", "forward", run, true)
-button(102, 80, "New", "new", function()
+local function new_program()
 	if can_leave() then
 		path = nil
 		editor:set_text(template)
 		update()
 	end
-end)
-button(188, 84, "Open", "open", function()
+end
+
+local function ask_open()
 	if not can_leave() then return end
 	local name = ui.prompt("Open program", "Path of the file:", path or
 		EXAMPLES .. "clock.lua")
 	if name then open(name) end
-end)
+end
+
+button(10, 80, "Run", "forward", run, true)
+button(102, 80, "New", "new", new_program)
+button(188, 84, "Open", "open", ask_open)
 button(278, 82, "Save", "save", save)
 button(366, 90, "Save as", nil, save_as)
 button(462, 84, "Install", nil, install)
 button(552, 80, "Print", "print", print_program)
+
+win:set_menus {
+	{ title = "File",
+		{ text = "New", icon = "new", shortcut = "Ctrl-N",
+			on_click = new_program },
+		{ text = "Open...", icon = "open", shortcut = "Ctrl-O",
+			on_click = ask_open },
+		false,
+		{ text = "Save", icon = "save", shortcut = "Ctrl-S",
+			on_click = save },
+		{ text = "Save As...", on_click = save_as },
+		false,
+		{ text = "Print...", icon = "print", shortcut = "Ctrl-P",
+			on_click = print_program } },
+	{ title = "Program",
+		{ text = "Run", icon = "forward", shortcut = "Ctrl-R",
+			on_click = run },
+		{ text = "Install in App.ai", icon = "widgets",
+			on_click = install } }
+}
 
 editor.on_change = function()
 	editor.mark = nil
@@ -301,9 +325,7 @@ win.on_close = function()
 	return can_leave()
 end
 function win.on_key(e)
-	if e.ctrl and e.key == "s" then save() end
-	if e.ctrl and e.key == "p" then print_program() end
-	if e.key == "f5" or (e.ctrl and e.key == "r") then run() end
+	if e.key == "f5" then run() end
 end
 
 if path then

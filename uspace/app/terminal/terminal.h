@@ -51,6 +51,7 @@
 #include <str.h>
 #include <task.h>
 #include <termui.h>
+#include <ui/menubar.h>
 #include <ui/ui.h>
 #include <ui/window.h>
 #include <time.h>
@@ -66,6 +67,10 @@ typedef struct {
 	ui_window_t *window;
 	ui_resource_t *ui_res;
 	gfx_context_t *gc;
+	/** Menus in the panel of the desktop or @c NULL */
+	ui_menu_bar_t *mbar;
+	/** Program whose menu is shown or @c NULL */
+	con_srv_t *menu_owner;
 
 	gfx_bitmap_t *bmp;
 	sysarg_t w;

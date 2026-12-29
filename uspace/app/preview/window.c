@@ -580,7 +580,8 @@ static errno_t set_rects(app_t *app)
 	if (app->menu != NULL) {
 		gfx_rect_t menu = rect;
 
-		menu.p1.y = menu.p0.y + menu_h;
+		menu.p1.y = menu.p0.y + (ui_has_shared_menus(app->ui) ?
+		    0 : menu_h);
 		ui_menu_bar_set_rect(app->menu, &menu);
 		rect.p0.y = menu.p1.y;
 	}

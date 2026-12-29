@@ -1502,7 +1502,8 @@ static void ui_demo_get_geom(ui_demo_t *demo, gfx_rect_t *arect,
 		geom->tabset_rect.p1.y = arect->p1.y;
 	} else {
 		geom->tabset_rect.p0.x = arect->p0.x;
-		geom->tabset_rect.p0.y = arect->p0.y + 27;
+		geom->tabset_rect.p0.y = arect->p0.y +
+		    (ui_has_shared_menus(demo->ui) ? 4 : 27);
 		geom->tabset_rect.p1.x = arect->p1.x - 1;
 		geom->tabset_rect.p1.y = arect->p1.y - 1;
 	}

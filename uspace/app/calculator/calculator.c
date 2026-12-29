@@ -871,6 +871,14 @@ int main(int argc, char *argv[])
 		calc.geom.btn_dim.y = 35;
 		calc.geom.btn_stride.x = 60;
 		calc.geom.btn_stride.y = 45;
+
+		/* The space for the menu bar is not needed */
+		if (ui_has_shared_menus(ui)) {
+			params.rect.p1.y -= 16;
+			calc.geom.entry_rect.p0.y -= 16;
+			calc.geom.entry_rect.p1.y -= 16;
+			calc.geom.btn_orig.y -= 16;
+		}
 	}
 
 	rc = ui_window_create(ui, &params, &window);

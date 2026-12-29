@@ -57,6 +57,9 @@
 #include <str.h>
 #include <task.h>
 #include <toaru/theme.h>
+#include <ui/menubar.h>
+#include <ui/menudd.h>
+#include <ui/menuentry.h>
 #include <ui/resource.h>
 #include <ui/ui.h>
 #include <ui/wdecor.h>
@@ -159,6 +162,7 @@ static void term_set_color(con_srv_t *, console_color_t, console_color_t,
 static void term_set_rgb_color(con_srv_t *, pixel_t, pixel_t);
 static void term_set_cursor_visibility(con_srv_t *, bool);
 static errno_t term_set_caption(con_srv_t *, const char *);
+static errno_t term_set_menu(con_srv_t *, const char *);
 static errno_t term_get_event(con_srv_t *, cons_event_t *);
 static errno_t term_map(con_srv_t *, sysarg_t, sysarg_t, charfield_t **);
 static void term_unmap(con_srv_t *);
@@ -181,6 +185,7 @@ static con_ops_t con_ops = {
 	.set_rgb_color = term_set_rgb_color,
 	.set_cursor_visibility = term_set_cursor_visibility,
 	.set_caption = term_set_caption,
+	.set_menu = term_set_menu,
 	.get_event = term_get_event,
 	.map = term_map,
 	.unmap = term_unmap,
@@ -619,6 +624,15 @@ static errno_t term_open(con_srvs_t *srvs, con_srv_t *srv)
 
 static errno_t term_close(con_srv_t *srv)
 {
+	terminal_t *term = srv_to_terminal(srv);
+
+	/* The program could have ended without removing its menu */
+	fibril_mutex_lock(&term->mtx);
+	if (term->menu_owner == srv) {
+		term->menu_owner = NULL;
+		(void) ui_menu_bar_set_text(term->mbar, NULL);
+	}
+	fibril_mutex_unlock(&term->mtx);
 	return EOK;
 }
 
@@ -773,8 +787,9 @@ static errno_t term_get_size(con_srv_t *srv, sysarg_t *cols, sysarg_t *rows)
 
 static errno_t term_get_color_cap(con_srv_t *srv, console_caps_t *caps)
 {
-	(void) srv;
 	*caps = TERM_CAPS;
+	if (srv_to_terminal(srv)->mbar != NULL)
+		*caps |= CONSOLE_CAP_MENUS;
 
 	return EOK;
 }
@@ -875,6 +890,23 @@ static errno_t term_set_caption(con_srv_t *srv, const char *caption)
 
 	term_show(term);
 	return EOK;
+}
+
+/** Show menu of the program which runs in the terminal. */
+static errno_t term_set_menu(con_srv_t *srv, const char *text)
+{
+	terminal_t *term = srv_to_terminal(srv);
+	bool empty = *text == '\0';
+	errno_t rc;
+
+	if (term->mbar == NULL)
+		return ENOTSUP;
+
+	fibril_mutex_lock(&term->mtx);
+	term->menu_owner = empty ? NULL : srv;
+	rc = ui_menu_bar_set_text(term->mbar, empty ? NULL : text);
+	fibril_mutex_unlock(&term->mtx);
+	return rc;
 }
 
 static errno_t term_get_event(con_srv_t *srv, cons_event_t *event)
@@ -1300,6 +1332,99 @@ static void term_connection(ipc_call_t *icall, void *arg)
 	con_conn(icall, &term->srvs);
 }
 
+/** Start another terminal. */
+static void terminal_new(ui_menu_entry_t *entry, void *arg)
+{
+	task_id_t id;
+
+	(void) task_spawnl(&id, NULL, "/app/terminal", "/app/terminal", NULL);
+}
+
+/** Press Ctrl and a letter instead of the user. */
+static void terminal_press_ctrl(terminal_t *term, keycode_t key)
+{
+	cons_event_t event = {
+		.type = CEV_KEY,
+		.ev.key = { .type = KEY_PRESS, .key = key, .mods = KM_LCTRL }
+	};
+
+	fibril_mutex_lock(&term->mtx);
+	terminal_queue_cons_event(term, &event);
+	event.ev.key.type = KEY_RELEASE;
+	terminal_queue_cons_event(term, &event);
+	fibril_mutex_unlock(&term->mtx);
+}
+
+static void terminal_copy(ui_menu_entry_t *entry, void *arg)
+{
+	terminal_press_ctrl((terminal_t *) arg, KC_C);
+}
+
+static void terminal_paste(ui_menu_entry_t *entry, void *arg)
+{
+	terminal_press_ctrl((terminal_t *) arg, KC_V);
+}
+
+/** Pass the selected entry to the program which runs in the terminal. */
+static void terminal_menu_select(ui_menu_bar_t *mbar, void *arg, unsigned item)
+{
+	terminal_t *term = (terminal_t *) arg;
+	cons_event_t event = { .type = CEV_MENU, .ev.menu = item };
+
+	fibril_mutex_lock(&term->mtx);
+	terminal_queue_cons_event(term, &event);
+	fibril_mutex_unlock(&term->mtx);
+}
+
+static ui_menu_bar_cb_t terminal_menu_cb = {
+	.select = terminal_menu_select
+};
+
+/** Create menus shown by the panel of the desktop.
+ *
+ * There is no menu bar in the window, it would take space from the text.
+ */
+static errno_t terminal_menu_create(terminal_t *term)
+{
+	static const struct {
+		const char *caption;
+		const char *shortcut;
+		ui_menu_entry_cb_t cb;
+	} entries[] = {
+		{ "~N~ew Window", "", terminal_new },
+		{ "~C~opy", "Ctrl-C", terminal_copy },
+		{ "~P~aste", "Ctrl-V", terminal_paste }
+	};
+	ui_menu_bar_t *mbar;
+	ui_menu_t *menu;
+	ui_menu_entry_t *entry;
+	errno_t rc;
+
+	if (!ui_has_shared_menus(term->ui))
+		return EOK;
+
+	rc = ui_menu_bar_create(term->ui, term->window, &mbar);
+	if (rc != EOK)
+		return rc;
+
+	rc = ui_menu_dd_create(mbar, "~S~hell", NULL, &menu);
+	for (size_t i = 0; rc == EOK && i < ARRAY_SIZE(entries); i++) {
+		if (i == 1)
+			rc = ui_menu_dd_create(mbar, "~E~dit", NULL, &menu);
+		if (rc != EOK)
+			break;
+		rc = ui_menu_entry_create(menu, entries[i].caption,
+		    entries[i].shortcut, &entry);
+		if (rc == EOK)
+			ui_menu_entry_set_cb(entry, entries[i].cb, term);
+	}
+	if (rc == EOK) {
+		ui_menu_bar_set_cb(mbar, &terminal_menu_cb, term);
+		term->mbar = mbar;
+	}
+	return rc;
+}
+
 static errno_t term_init_window(terminal_t *term, const char *display_spec,
     gfx_coord_t width, gfx_coord_t height,
     gfx_coord_t min_width, gfx_coord_t min_height,
@@ -1344,6 +1469,10 @@ static errno_t term_init_window(terminal_t *term, const char *display_spec,
 		return rc;
 
 	ui_window_set_cb(term->window, &terminal_window_cb, (void *) term);
+	rc = terminal_menu_create(term);
+	if (rc != EOK)
+		return rc;
+
 	rc = terminal_window_resize(term);
 	if (rc != EOK)
 		return rc;

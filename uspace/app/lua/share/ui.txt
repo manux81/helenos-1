@@ -117,6 +117,28 @@ win.on_draw(g, w, h), win.on_resize(win) and win.on_close(win), which returns
 false to keep it open.
 
 
+
+MENUS
+
+Menus of the active window are in the panel on the top of the screen. A program
+with more than a few actions should have them, the usual ones are File, Edit and
+View. The first menu, with the name of the program, is made by the system.
+
+    win:set_menus {
+        { title = "File",
+            { text = "Open...", icon = "open", shortcut = "Ctrl-O",
+                on_click = open },
+            false,
+            { text = "Save", shortcut = "Ctrl-S", on_click = save, off = true } },
+        { title = "View",
+            { text = "Grid", checked = true, on_click = toggle_grid } } }
+
+The word false is a line, off = true disables an item and checked is true or
+false for those which are switched. Call it again after a change. Shortcuts work
+by themselves, do not handle them in on_key. The most important actions should
+be also in the window.
+
+
 EVENTS
 
 Mouse: event.kind is "down", "up", "click", "move", "drag" or "leave", position

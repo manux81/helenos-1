@@ -557,6 +557,18 @@ static int window_popup(lua_State *L)
 	return 0;
 }
 
+/** menus(text): set menus shown by the panel of the desktop, returns false if
+ * nobody shows them. Event "panel" says which item was selected.
+ */
+static int window_menus(lua_State *L)
+{
+	window_t *w = get_window(L);
+
+	lua_pushboolean(L, toaru_window_set_menu(w->window->wid,
+	    luaL_checkstring(L, 2)));
+	return 1;
+}
+
 /** Show what was drawn. */
 static int window_show(lua_State *L)
 {
@@ -582,6 +594,7 @@ static const luaL_Reg window_methods[] = {
 	{ "position", window_position },
 	{ "drag", window_drag },
 	{ "popup", window_popup },
+	{ "menus", window_menus },
 	{ "close", window_close },
 	{ "size", window_size },
 	{ "title", window_title },
@@ -1298,6 +1311,14 @@ static bool push_event(lua_State *L, yutani_msg_t *m)
 		struct yutani_msg_window_close *wc = (void *) m->data;
 
 		return start_event(L, "close", wc->wid) != NULL;
+	}
+	case YUTANI_MSG_WINDOW_MENU: {
+		struct yutani_msg_window_menu *wm = (void *) m->data;
+
+		if (start_event(L, "panel", wm->wid) == NULL)
+			return false;
+		set_int(L, "item", wm->item);
+		return true;
 	}
 	default:
 		return false;

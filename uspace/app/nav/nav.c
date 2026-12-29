@@ -249,7 +249,7 @@ static void navigator_panel_rect(navigator_t *navigator, unsigned i,
 	pw = (arect.p1.x - arect.p0.x) / navigator_panels;
 
 	rect->p0.x = arect.p0.x + pw * i;
-	rect->p0.y = arect.p0.y + 1;
+	rect->p0.y = arect.p0.y + (ui_has_shared_menus(navigator->ui) ? 0 : 1);
 	rect->p1.x = arect.p0.x + pw * (i + 1);
 	rect->p1.y = arect.p1.y - 1;
 }

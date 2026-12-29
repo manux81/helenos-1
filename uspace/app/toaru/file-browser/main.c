@@ -122,6 +122,7 @@ static int _button_hover = -1;
 
 /* Menu bar entries */
 static struct menu_bar menu_bar = {0};
+static int menu_is_shared = 0; /* The menu bar is in the panel of the desktop */
 static struct menu_bar_entries menu_entries[] = {
 	{"File", "file"}, /* 0 */
 	{"Edit", "edit"}, /* 1 */
@@ -1212,6 +1213,7 @@ static void redraw_window(void) {
 
 	if (!is_desktop_background) {
 		/* Position, size, and draw the menu bar */
+		if (menu_is_shared) menu_bar_share(&menu_bar, main_window);
 		if (menu_bar_height) {
 			menu_bar.x = bounds.left_width;
 			menu_bar.y = bounds.top_height;
@@ -2103,6 +2105,10 @@ int main(int argc, char * argv[]) {
 		m = menu_create();
 		menu_insert(m, menu_create_normal("star",NULL,"About " APPLICATION_TITLE,_menu_action_about));
 		menu_set_insert(menu_bar.set, "help", m);
+		if (menu_bar_share(&menu_bar, main_window)) {
+			menu_bar_height = 0;
+			menu_is_shared = 1;
+		}
 	}
 
 	available_height = ctx->height - menu_bar_height - nav_bar_height - bounds.height - (is_desktop_background ? 0 : STATUS_HEIGHT);
@@ -2518,6 +2524,10 @@ int main(int argc, char * argv[]) {
 
 						}
 					}
+					break;
+				case YUTANI_MSG_WINDOW_MENU:
+					menu_bar_shared_select(&menu_bar, ((struct yutani_msg_window_menu *)m->data)->item);
+					redraw_window();
 					break;
 				case YUTANI_MSG_WINDOW_CLOSE:
 				case YUTANI_MSG_SESSION_END:

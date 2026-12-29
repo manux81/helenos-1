@@ -1450,6 +1450,7 @@ function ui.window(options)
 		w.resizable, w.widget, w.floating)
 	if w.widget then w.handle:move(w.left, w.top) end
 	windows[#windows + 1] = w
+	if w.menus then w:set_menus(w.menus) end
 	-- Function on_refresh can be defined later
 	if type(w.refresh) == "number" then
 		w.refresh_timer = ui.timer(math.max(w.refresh, 1), function()
@@ -1472,6 +1473,46 @@ function Window:popup(items, x, y)
 	end
 	self.menu_actions = actions
 	self.handle:popup(items, x, y)
+end
+
+-- Menus in the panel of the desktop. Item with a shortcut works also in a
+-- system without the panel.
+function Window:set_menus(menus)
+	local function part(text)
+		return (tostring(text or ""):gsub("%c", " "))
+	end
+	local lines = {}
+	self.menus = menus or {}
+	self.panel_items = {}
+	for _, menu in ipairs(self.menus) do
+		lines[#lines + 1] = "=" .. part(menu.title)
+		for _, item in ipairs(menu) do
+			self.panel_items[#self.panel_items + 1] = item
+			lines[#lines + 1] = item and table.concat({
+				(item.off and "d" or "") ..
+				(item.checked ~= nil and "t" or "") ..
+				(item.checked and "c" or ""), part(item.icon),
+				part(item.shortcut), part(item.text) }, "\t") or "-"
+		end
+	end
+	self.handle:menus(table.concat(lines, "\n") .. "\n")
+end
+
+local function shortcut_of(e)
+	return (e.ctrl and "ctrl-" or "") .. (e.alt and "alt-" or "") ..
+		(e.shift and "shift-" or "") .. tostring(e.key)
+end
+
+local function menu_shortcut(w, e)
+	if not e.key then return end
+	local pressed = shortcut_of(e)
+	for _, item in ipairs(w.panel_items or {}) do
+		if item and item.shortcut and not item.off and
+		    item.shortcut:lower() == pressed then
+			call(item.on_click)
+			return true
+		end
+	end
 end
 
 function Window:set_title(title)
@@ -1589,6 +1630,7 @@ end
 
 function Window:on_event_key(e)
 	self.dirty = true
+	if menu_shortcut(self, e) then return end
 	if self.focus and not self.focus.hidden and self.focus:key(e) then
 		return
 	end
@@ -1651,6 +1693,14 @@ local function process(e)
 		return
 	elseif e.type == "menu" then
 		call(w.menu_actions and w.menu_actions[e.item])
+		return
+	elseif e.type == "panel" then
+		local item = (w.panel_items or {})[e.item]
+		-- A dialog has to be answered first
+		if item and not item.off and (not modal or w == modal) then
+			call(item.on_click)
+			w.dirty = true
+		end
 		return
 	elseif e.type == "redraw" then
 		w.dirty = true
