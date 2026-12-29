@@ -109,6 +109,12 @@ struct yutani_msg_window_close {
 	yutani_wid_t wid;
 };
 
+/** Entry was selected in the menu shown by the desktop, HelenOS only */
+struct yutani_msg_window_menu {
+	yutani_wid_t wid;
+	uint32_t item;
+};
+
 struct yutani_msg_window_new {
 	uint32_t width;
 	uint32_t height;
@@ -346,6 +352,7 @@ struct yutani_msg_window_set_blur {
 #define YUTANI_MSG_WINDOW_UPDATE_SHAPE 0x00000050
 
 #define YUTANI_MSG_CLIPBOARD           0x00000060
+#define YUTANI_MSG_WINDOW_MENU         0x00000070
 
 #define YUTANI_MSG_GOODBYE             0x000000F0
 

@@ -34,6 +34,7 @@ struct swin {
 	int tiled;
 	int nx, ny, nw, nh; /* Rectangle before tiling */
 	int cursor;
+	char * menu; /* Menu shown by the desktop */
 	int frame; /* Thickness of a frame with round corners */
 };
 
@@ -98,6 +99,16 @@ bool toaru_window_pos(uint32_t wid, int * x, int * y) {
 /** Change the theme of the whole desktop, see THEME_MAKE() */
 bool toaru_set_appearance(uint32_t appearance) {
 	return hw_set_appearance(appearance);
+}
+
+bool toaru_window_set_menu(uint32_t wid, const char * text) {
+	struct swin * w = find(wid);
+	if (!w || !hw_has_menus()) return false;
+	if (w->menu && !strcmp(w->menu, text)) return true;
+	free(w->menu);
+	w->menu = strdup(text);
+	if (w->hw) hw_set_menu(w->hw, text);
+	return true;
 }
 
 int toaru_drop(uint32_t wid, int x, int y, const char * text) {
@@ -243,6 +254,19 @@ static void translate(hw_event_t * ev) {
 			theme_apply(ev->appearance);
 			offer(w, w->w, w->h);
 			break;
+		case hwe_menu:
+		{
+			char buf[sizeof(yutani_msg_t) + sizeof(struct yutani_msg_window_menu)];
+			yutani_msg_t * m = (void *)buf;
+			struct yutani_msg_window_menu * wm = (void *)m->data;
+			m->magic = YUTANI_MSG__MAGIC;
+			m->type = YUTANI_MSG_WINDOW_MENU;
+			m->size = sizeof(buf);
+			wm->wid = w->wid;
+			wm->item = ev->item;
+			post(m);
+			break;
+		}
 		case hwe_resize:
 			w->pend_dx = ev->x;
 			w->pend_dy = ev->y;
@@ -259,6 +283,7 @@ static void show(struct swin * w) {
 		fprintf(stderr, "toaru: cannot create window\n");
 		return;
 	}
+	if (w->menu) hw_set_menu(w->hw, w->menu);
 	if (!w->zflags) {
 		/* Do not cover windows by a panel or a dock */
 		int x = 0, y = 0, width = 0, height = 0;
@@ -384,6 +409,7 @@ int yserver_send(yutani_msg_t * msg) {
 			if (hover == w) hover = NULL;
 			if (grab == w) { grab = NULL; buttons = 0; }
 			if (w->hw) hw_destroy(w->hw);
+			free(w->menu);
 			free(w->oldbuf);
 			free(w->buf);
 			free(w);

@@ -29,6 +29,7 @@
 #include <toaru/menu.h>
 #ifdef TOARU_HELENOS
 #include <toaru/vector.h>
+#include <toaru/helenos.h>
 #endif
 
 #define MENU_ENTRY_HEIGHT 20
@@ -150,6 +151,10 @@ void _menu_draw_MenuEntry_Normal(gfx_context_t * ctx, struct MenuEntry * self, i
 
 	/* Draw title */
 	draw_string(ctx, MENU_TEXT_X, offset + MENU_TEXT_Y, color, _self->title);
+	if (_self->shortcut) {
+		draw_string(ctx, _self->width - 14 - string_width(_self->shortcut), offset + MENU_TEXT_Y,
+			_self->hilight && !_menu_is_disabled(self) ? MENU_TEXT_HILIGHT : MENU_TEXT_DISABLED, _self->shortcut);
+	}
 }
 
 void _menu_focus_MenuEntry_Normal(struct MenuEntry * self, int focused) {
@@ -526,6 +531,17 @@ void menu_update_enabled(struct MenuEntry * self, int state) {
 	}
 }
 
+void menu_update_shortcut(struct MenuEntry * self, const char * shortcut) {
+	struct MenuEntry_Normal * _self = (struct MenuEntry_Normal *)self;
+	if (self->_type != MenuEntry_Normal && self->_type != MenuEntry_Toggle) return;
+	if (_self->shortcut) {
+		_self->rwidth -= string_width(_self->shortcut);
+		free(_self->shortcut);
+	}
+	_self->shortcut = strdup(shortcut);
+	_self->rwidth += string_width(shortcut);
+}
+
 void menu_free_entry(struct MenuEntry * self) {
 	switch (self->_type) {
 		case MenuEntry_Toggle:
@@ -535,6 +551,7 @@ void menu_free_entry(struct MenuEntry * self) {
 			if (_self->icon)   free(_self->icon);
 			if (_self->title)  free(_self->title);
 			if (_self->action) free(_self->action);
+			free(_self->shortcut);
 			break;
 		}
 		default:
@@ -1414,4 +1431,46 @@ int menu_bar_mouse_event(yutani_t * yctx, yutani_window_t * window, struct menu_
 	}
 
 	return 0;
+}
+
+int menu_bar_share(struct menu_bar * self, yutani_window_t * window) {
+	const size_t size = 16384;
+	char * text = malloc(size);
+	size_t len = 0;
+	if (!text) return 0;
+#define ADD(...) do { len += snprintf(text + len, size - len, __VA_ARGS__); if (len >= size) len = size - 1; } while (0)
+
+	for (struct menu_bar_entries * e = self->entries; e->title; e++) {
+		struct MenuList * menu = menu_set_get_menu(self->set, e->action);
+		ADD("=%s\n", e->title);
+		foreach(node, menu->entries) {
+			struct MenuEntry * entry = node->value;
+			struct MenuEntry_Normal * item = node->value;
+			if (entry->_type != MenuEntry_Normal && entry->_type != MenuEntry_Toggle) {
+				ADD("-\n");
+				continue;
+			}
+			int toggle = entry->_type == MenuEntry_Toggle;
+			ADD("%s%s%s\t%s\t%s\t%s\n", _menu_is_disabled(entry) ? "d" : "", toggle ? "t" : "",
+				toggle && ((struct MenuEntry_Toggle *)entry)->set ? "c" : "",
+				item->icon ? item->icon : "", item->shortcut ? item->shortcut : "", item->title);
+		}
+	}
+
+#undef ADD
+
+	int shown = toaru_window_set_menu(window->wid, text);
+	free(text);
+	return shown;
+}
+
+void menu_bar_shared_select(struct menu_bar * self, unsigned item) {
+	for (struct menu_bar_entries * e = self->entries; e->title; e++) {
+		foreach(node, menu_set_get_menu(self->set, e->action)->entries) {
+			struct MenuEntry * entry = node->value;
+			if (--item) continue;
+			if (!_menu_is_disabled(entry) && entry->callback) entry->callback(entry);
+			return;
+		}
+	}
 }

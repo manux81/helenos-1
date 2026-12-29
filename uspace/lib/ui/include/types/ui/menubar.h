@@ -41,6 +41,8 @@ typedef struct ui_menu_bar ui_menu_bar_t;
 
 /** Menu bar callbacks */
 typedef struct ui_menu_bar_cb {
+	/** Entry of the menu set by ui_menu_bar_set_text() was selected */
+	void (*select)(ui_menu_bar_t *, void *, unsigned);
 	/** Activated */
 	void (*activate)(ui_menu_bar_t *, void *);
 	/** Deactivated */

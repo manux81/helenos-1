@@ -72,6 +72,8 @@ struct ui {
 	struct ui_clickmatic *clickmatic;
 	/** Default input device ID used to determine new window's seat */
 	sysarg_t idev_id;
+	/** Menu bars of windows are shown by the panel of the desktop */
+	bool ext_menus;
 };
 
 #endif

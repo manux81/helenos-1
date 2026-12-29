@@ -49,6 +49,7 @@ struct MenuEntry_Normal {
 	char * title;
 	char * action;
 	unsigned long flags;
+	char * shortcut; /* Shown on the right side or NULL */
 };
 
 struct MenuEntry_Toggle {
@@ -105,6 +106,7 @@ extern struct MenuList * menu_set_get_root(struct MenuSet * menu);
 extern struct MenuList * menu_set_get_menu(struct MenuSet * menu, char * submenu);
 extern void menu_calculate_dimensions(struct MenuList * menu, int * height, int * width);
 
+extern void menu_update_shortcut(struct MenuEntry * self, const char * shortcut);
 extern void menu_free_entry(struct MenuEntry * ptr);
 extern void menu_free_menu(struct MenuList * ptr);
 extern void menu_free_set(struct MenuSet * ptr);
@@ -161,5 +163,11 @@ struct menu_bar_with_tabs {
 extern void menu_bar_render(struct menu_bar * self, gfx_context_t * ctx);
 extern int menu_bar_mouse_event(yutani_t * yctx, yutani_window_t * window, struct menu_bar * self, struct yutani_msg_window_mouse_event * me, int x, int y);
 extern void menu_bar_show_menu(yutani_t * yctx, yutani_window_t * window, struct menu_bar * self, int offset, struct menu_bar_entries * _entries);
+
+/* Let the panel of the desktop show the menu bar. Returns zero if nobody shows
+ * it, then it has to be drawn in the window. Call it again after a change. */
+extern int menu_bar_share(struct menu_bar * self, yutani_window_t * window);
+/* Activate an entry selected in the panel (YUTANI_MSG_WINDOW_MENU) */
+extern void menu_bar_shared_select(struct menu_bar * self, unsigned item);
 
 _End_C_Header

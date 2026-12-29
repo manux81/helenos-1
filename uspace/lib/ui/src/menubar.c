@@ -40,17 +40,25 @@
 #include <gfx/context.h>
 #include <gfx/render.h>
 #include <gfx/text.h>
+#include <io/console.h>
 #include <io/pos_event.h>
+#include <mem.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
 #include <ui/control.h>
 #include <ui/paint.h>
 #include <ui/menubar.h>
 #include <ui/menudd.h>
+#include <ui/menuentry.h>
+#include <ui/ui.h>
 #include <ui/wdecor.h>
 #include <ui/window.h>
 #include "../private/menubar.h"
+#include "../private/menudd.h"
+#include "../private/menuentry.h"
 #include "../private/resource.h"
+#include "../private/ui.h"
 #include "../private/wdecor.h"
 #include "../private/window.h"
 
@@ -131,6 +139,8 @@ void ui_menu_bar_destroy(ui_menu_bar_t *mbar)
 	}
 
 	ui_control_delete(mbar->control);
+	free(mbar->shared);
+	free(mbar->text);
 	free(mbar);
 }
 
@@ -185,6 +195,9 @@ errno_t ui_menu_bar_paint(ui_menu_bar_t *mbar)
 	gfx_coord_t hpad;
 	gfx_coord_t vpad;
 	errno_t rc;
+
+	if (ui_has_shared_menus(mbar->ui))
+		return EOK;
 
 	res = ui_window_get_res(mbar->window);
 
@@ -275,6 +288,9 @@ void ui_menu_bar_select(ui_menu_bar_t *mbar, ui_menu_dd_t *mdd, bool openup,
 	ui_menu_dd_t *old_mdd;
 	gfx_rect_t rect;
 	bool was_open;
+
+	if (ui_has_shared_menus(mbar->ui))
+		return;
 
 	old_mdd = mbar->selected;
 
@@ -492,6 +508,9 @@ ui_evclaim_t ui_menu_bar_key_press_unmod(ui_menu_bar_t *mbar, kbd_event_t *event
  */
 ui_evclaim_t ui_menu_bar_kbd_event(ui_menu_bar_t *mbar, kbd_event_t *event)
 {
+	if (ui_has_shared_menus(mbar->ui))
+		return ui_unclaimed;
+
 	if ((event->mods & KM_ALT) != 0 &&
 	    (event->mods & (KM_CTRL | KM_SHIFT)) == 0 && event->c != '\0') {
 		/* Check if it is an accelerator. */
@@ -551,6 +570,9 @@ ui_evclaim_t ui_menu_bar_pos_event(ui_menu_bar_t *mbar, pos_event_t *event)
 	gfx_coord_t hpad;
 	gfx_coord2_t ppos;
 	sysarg_t pos_id;
+
+	if (ui_has_shared_menus(mbar->ui))
+		return ui_unclaimed;
 
 	res = ui_window_get_res(mbar->window);
 
@@ -649,7 +671,7 @@ void ui_menu_bar_entry_rect(ui_menu_bar_t *mbar, ui_menu_dd_t *mdd,
  */
 void ui_menu_bar_activate(ui_menu_bar_t *mbar)
 {
-	if (mbar->active)
+	if (mbar->active || ui_has_shared_menus(mbar->ui))
 		return;
 
 	mbar->active = true;
@@ -668,6 +690,188 @@ void ui_menu_bar_deactivate(ui_menu_bar_t *mbar)
 {
 	ui_menu_bar_select(mbar, NULL, false, 0);
 	ui_menu_bar_deactivate_ev(mbar);
+}
+
+/** Write caption without marks of accelerator keys, on its own line.
+ *
+ * @param p Output
+ * @param caption Caption
+ * @return The end of the output
+ */
+static char *ui_menu_bar_write(char *p, const char *caption)
+{
+	for (; *caption != '\0'; caption++) {
+		if (*caption == '~' && caption[1] == '~')
+			++caption;
+		else if (*caption == '~')
+			continue;
+		*p++ = *caption;
+	}
+	*p++ = '\n';
+	return p;
+}
+
+/** Duplicate text with more lines, str_dup() replaces control characters. */
+static char *ui_menu_bar_dup(const char *text)
+{
+	size_t size = str_size(text) + 1;
+	char *dtext = malloc(size);
+
+	if (dtext != NULL)
+		memcpy(dtext, text, size);
+	return dtext;
+}
+
+/** Send the menu unless it is the same as before.
+ *
+ * @param mbar Menu bar
+ * @param text Menu or @c NULL, it is going to be freed
+ */
+static void ui_menu_bar_send(ui_menu_bar_t *mbar, char *text)
+{
+	errno_t rc = EOK;
+
+	if (text == NULL)
+		return;
+
+	if (mbar->shared == NULL || memcmp(mbar->shared, text,
+	    str_size(text) + 1) != 0) {
+		if (mbar->window->dwindow != NULL)
+			rc = display_window_set_menu(mbar->window->dwindow, text);
+		else if (mbar->ui->console != NULL && !mbar->ui->suspended)
+			rc = console_set_menu(mbar->ui->console, text);
+		else
+			rc = ENOTSUP;
+		if (rc == EOK) {
+			free(mbar->shared);
+			mbar->shared = text;
+			return;
+		}
+	}
+	free(text);
+}
+
+/** Pass the menu to the panel of the desktop if it has changed.
+ *
+ * @param mbar Menu bar
+ */
+void ui_menu_bar_share(ui_menu_bar_t *mbar)
+{
+	ui_menu_dd_t *mdd;
+	ui_menu_entry_t *entry;
+	char *text;
+	size_t size;
+	char *p;
+
+	if (!ui_has_shared_menus(mbar->ui))
+		return;
+
+	if (mbar->text != NULL) {
+		ui_menu_bar_send(mbar, ui_menu_bar_dup(mbar->text));
+		return;
+	}
+
+	/* The first pass only computes the size */
+	size = 1;
+	mdd = ui_menu_dd_first(mbar);
+	while (mdd != NULL) {
+		size += str_size(ui_menu_dd_caption(mdd)) + 2;
+		entry = ui_menu_entry_first(mdd->menu);
+		while (entry != NULL) {
+			size += 5;
+			if (!entry->separator) {
+				size += str_size(entry->caption) +
+				    str_size(entry->shortcut);
+			}
+			entry = ui_menu_entry_next(entry);
+		}
+		mdd = ui_menu_dd_next(mdd);
+	}
+
+	text = malloc(size);
+	if (text == NULL)
+		return;
+	p = text;
+
+	mdd = ui_menu_dd_first(mbar);
+	while (mdd != NULL) {
+		*p++ = '=';
+		p = ui_menu_bar_write(p, ui_menu_dd_caption(mdd));
+		entry = ui_menu_entry_first(mdd->menu);
+		while (entry != NULL) {
+			if (entry->separator) {
+				p = ui_menu_bar_write(p, "-");
+			} else {
+				p += snprintf(p, text + size - p, "%s\t\t%s\t",
+				    entry->disabled ? "d" : "",
+				    entry->shortcut);
+				p = ui_menu_bar_write(p, entry->caption);
+			}
+			entry = ui_menu_entry_next(entry);
+		}
+		mdd = ui_menu_dd_next(mdd);
+	}
+
+	*p = '\0';
+
+	ui_menu_bar_send(mbar, text);
+}
+
+/** Show menu of another program instead of this one.
+ *
+ * It is for terminals: they pass there the menu of the program which runs in
+ * them. Callback @c select gets the number of the selected entry.
+ *
+ * @param mbar Menu bar
+ * @param text Menu as in display_window_set_menu() or @c NULL
+ * @return EOK on success, ENOMEM if out of memory
+ */
+errno_t ui_menu_bar_set_text(ui_menu_bar_t *mbar, const char *text)
+{
+	char *dtext = NULL;
+
+	if (text != NULL) {
+		dtext = ui_menu_bar_dup(text);
+		if (dtext == NULL)
+			return ENOMEM;
+	}
+
+	free(mbar->text);
+	mbar->text = dtext;
+	ui_menu_bar_share(mbar);
+	return EOK;
+}
+
+/** Handle selection of an entry in the panel of the desktop.
+ *
+ * @param mbar Menu bar
+ * @param item Number of the entry, see display_window_set_menu()
+ */
+void ui_menu_bar_shared_select(ui_menu_bar_t *mbar, unsigned item)
+{
+	ui_menu_dd_t *mdd;
+	ui_menu_entry_t *entry;
+
+	if (mbar->text != NULL) {
+		if (mbar->cb != NULL && mbar->cb->select != NULL)
+			mbar->cb->select(mbar, mbar->arg, item);
+		return;
+	}
+
+	mdd = ui_menu_dd_first(mbar);
+	while (mdd != NULL) {
+		entry = ui_menu_entry_first(mdd->menu);
+		while (entry != NULL) {
+			if (--item == 0) {
+				/* The state could have changed meanwhile */
+				if (ui_menu_entry_selectable(entry))
+					ui_menu_entry_cb(entry);
+				return;
+			}
+			entry = ui_menu_entry_next(entry);
+		}
+		mdd = ui_menu_dd_next(mdd);
+	}
 }
 
 /** Destroy menu bar control.

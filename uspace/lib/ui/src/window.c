@@ -58,6 +58,7 @@
 #include <ui/window.h>
 #include "../private/control.h"
 #include "../private/dummygc.h"
+#include "../private/menubar.h"
 #include "../private/resource.h"
 #include "../private/ui.h"
 #include "../private/wdecor.h"
@@ -71,6 +72,7 @@ static void dwnd_resize_event(void *, gfx_rect_t *);
 static void dwnd_unfocus_event(void *, unsigned);
 static void dwnd_drop_event(void *, gfx_coord2_t *, const char *);
 static void dwnd_appearance_event(void *, uint32_t);
+static void dwnd_menu_event(void *, unsigned);
 
 static display_wnd_cb_t dwnd_cb = {
 	.close_event = dwnd_close_event,
@@ -80,7 +82,8 @@ static display_wnd_cb_t dwnd_cb = {
 	.resize_event = dwnd_resize_event,
 	.unfocus_event = dwnd_unfocus_event,
 	.drop_event = dwnd_drop_event,
-	.appearance_event = dwnd_appearance_event
+	.appearance_event = dwnd_appearance_event,
+	.menu_event = dwnd_menu_event
 };
 
 static void wd_sysmenu_open(ui_wdecor_t *, void *, sysarg_t);
@@ -1100,6 +1103,8 @@ void ui_window_set_ctl_cursor(ui_window_t *window, ui_stock_cursor_t cursor)
  */
 errno_t ui_window_paint(ui_window_t *window)
 {
+	if (window->mbar != NULL)
+		ui_menu_bar_share(window->mbar);
 	return ui_window_send_paint(window);
 }
 
@@ -1242,6 +1247,19 @@ static void dwnd_appearance_event(void *arg, uint32_t appearance)
 	(void) ui_window_paint(window);
 	ui_window_end_paint(window);
 
+	fibril_mutex_unlock(&ui->lock);
+}
+
+/** Handle selection in the menu shown by the panel of the desktop. */
+static void dwnd_menu_event(void *arg, unsigned item)
+{
+	ui_window_t *window = (ui_window_t *) arg;
+	ui_t *ui = window->ui;
+
+	fibril_mutex_lock(&ui->lock);
+	/* The callback can destroy the window */
+	if (window->mbar != NULL)
+		ui_menu_bar_shared_select(window->mbar, item);
 	fibril_mutex_unlock(&ui->lock);
 }
 

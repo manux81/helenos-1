@@ -67,8 +67,14 @@ struct ui_menu_bar {
 	struct ui_menu_bar_cb *cb;
 	/** Callback argument */
 	void *arg;
+	/** The last menu passed to the panel or @c NULL */
+	char *shared;
+	/** Menu of another program shown instead of this one or @c NULL */
+	char *text;
 };
 
+extern void ui_menu_bar_share(ui_menu_bar_t *);
+extern void ui_menu_bar_shared_select(ui_menu_bar_t *, unsigned);
 extern void ui_menu_bar_select(ui_menu_bar_t *, ui_menu_dd_t *, bool, sysarg_t);
 extern void ui_menu_bar_select_sysmenu(ui_menu_bar_t *, bool, sysarg_t);
 extern void ui_menu_bar_left(ui_menu_bar_t *, sysarg_t);

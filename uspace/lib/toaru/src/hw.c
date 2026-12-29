@@ -49,6 +49,8 @@ static LIST_INITIALIZE(events);
 static FIBRIL_MUTEX_INITIALIZE(ev_lock);
 static FIBRIL_CONDVAR_INITIALIZE(ev_cv);
 static wndmgt_t *wndmgt;
+/** Menus of windows are shown by the panel of the desktop */
+static bool menus_shown;
 
 static void event_put(hw_event_t *ev)
 {
@@ -206,6 +208,16 @@ static void cb_appearance(void *arg, uint32_t appearance)
 	event_put(&ev);
 }
 
+static void cb_menu(void *arg, unsigned item)
+{
+	hw_event_t ev = {
+		.type = hwe_menu,
+		.arg = ((hw_win_t *)arg)->arg,
+		.item = item
+	};
+	event_put(&ev);
+}
+
 static display_wnd_cb_t wnd_cb = {
 	.close_event = cb_close,
 	.focus_event = cb_focus,
@@ -213,7 +225,8 @@ static display_wnd_cb_t wnd_cb = {
 	.pos_event = cb_pos,
 	.resize_event = cb_resize,
 	.unfocus_event = cb_unfocus,
-	.appearance_event = cb_appearance
+	.appearance_event = cb_appearance,
+	.menu_event = cb_menu
 };
 
 bool hw_init(int *w, int *h)
@@ -227,6 +240,7 @@ bool hw_init(int *w, int *h)
 		return false;
 
 	(void) theme_apply(info.appearance);
+	menus_shown = info.menus;
 	*w = info.rect.p1.x - info.rect.p0.x;
 	*h = info.rect.p1.y - info.rect.p0.y;
 	return true;
@@ -546,6 +560,16 @@ void hw_set_caption(hw_win_t *win, const char *caption)
 	(void) display_window_set_caption(win->dwindow, caption);
 }
 
+void hw_set_menu(hw_win_t *win, const char *text)
+{
+	(void) display_window_set_menu(win->dwindow, text);
+}
+
+bool hw_has_menus(void)
+{
+	return menus_shown;
+}
+
 void hw_set_cursor(hw_win_t *win, int cursor)
 {
 	static const display_stock_cursor_t map[] = {
@@ -661,6 +685,7 @@ unsigned hw_map_mods(unsigned mods)
 struct toaru_wm_window {
 	unsigned long id;
 	int focused;
+	int minimized;
 	char title[64];
 };
 
@@ -669,6 +694,10 @@ extern int toaru_wm_changed(void);
 extern int toaru_wm_list(struct toaru_wm_window *, int);
 extern void toaru_wm_activate(unsigned long);
 extern void toaru_wm_close(unsigned long);
+extern void toaru_wm_minimize(unsigned long);
+extern void toaru_wm_show_menus(void);
+extern char *toaru_wm_menu(unsigned long);
+extern void toaru_wm_select(unsigned long, unsigned);
 
 static bool wm_changed;
 
@@ -715,6 +744,8 @@ int toaru_wm_list(struct toaru_wm_window *list, int max)
 		if ((info->flags & (wndf_popup | wndf_system)) == 0) {
 			list[n].id = wl->windows[i];
 			list[n].focused = info->nfocus != 0;
+			list[n].minimized = (info->flags &
+			    wndf_minimized) != 0;
 			str_cpy(list[n].title, sizeof(list[n].title),
 			    info->caption);
 			n++;
@@ -736,6 +767,35 @@ void toaru_wm_close(unsigned long id)
 {
 	if (wndmgt != NULL)
 		(void) wndmgt_close_window(wndmgt, id);
+}
+
+void toaru_wm_minimize(unsigned long id)
+{
+	if (wndmgt != NULL)
+		(void) wndmgt_minimize_window(wndmgt, id);
+}
+
+/** Tell programs started from now that this one shows their menus. */
+void toaru_wm_show_menus(void)
+{
+	if (wndmgt != NULL && wndmgt_show_menus(wndmgt) == EOK)
+		menus_shown = true;
+}
+
+/** Get menu of a window, new string or @c NULL */
+char *toaru_wm_menu(unsigned long id)
+{
+	char *text;
+
+	if (wndmgt == NULL || wndmgt_get_window_menu(wndmgt, id, &text) != EOK)
+		return NULL;
+	return text;
+}
+
+void toaru_wm_select(unsigned long id, unsigned item)
+{
+	if (wndmgt != NULL)
+		(void) wndmgt_select_menu(wndmgt, id, item);
 }
 
 /*

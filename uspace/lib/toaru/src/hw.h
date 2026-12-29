@@ -21,6 +21,7 @@ typedef enum {
 	hwe_release,
 	hwe_resize,
 	hwe_theme,
+	hwe_menu,
 	hwe_wm
 } hw_ev_type_t;
 
@@ -38,6 +39,7 @@ typedef struct {
 	uint32_t c;
 	bool press;
 	uint32_t appearance;
+	unsigned item;
 } hw_event_t;
 
 enum {
@@ -72,6 +74,8 @@ extern void hw_start_resize(hw_win_t *, unsigned, int, int, unsigned long);
 extern void hw_minimize(hw_win_t *);
 extern void hw_maximize(hw_win_t *, bool);
 extern void hw_set_caption(hw_win_t *, const char *);
+extern void hw_set_menu(hw_win_t *, const char *);
+extern bool hw_has_menus(void);
 extern void hw_set_cursor(hw_win_t *, int);
 extern bool hw_event_get(hw_event_t *, int);
 extern unsigned hw_map_key(unsigned, uint32_t);

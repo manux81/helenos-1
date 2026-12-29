@@ -53,6 +53,7 @@
 #include <ui/ui.h>
 #include <ui/wdecor.h>
 #include <ui/window.h>
+#include "../private/menubar.h"
 #include "../private/wdecor.h"
 #include "../private/window.h"
 #include "../private/ui.h"
@@ -165,6 +166,7 @@ errno_t ui_create(const char *ospec, ui_t **rui)
 	char *osvc;
 	sysarg_t cols;
 	sysarg_t rows;
+	sysarg_t caps;
 	sysarg_t idev_id;
 	ui_t *ui;
 
@@ -179,6 +181,7 @@ errno_t ui_create(const char *ospec, ui_t **rui)
 			goto disp_fail;
 
 		/* All controls have colors of the system theme */
+		info.menus = false;
 		if (display_get_info(display, &info) == EOK)
 			(void) theme_apply(info.appearance);
 
@@ -187,6 +190,7 @@ errno_t ui_create(const char *ospec, ui_t **rui)
 			display_close(display);
 			goto disp_fail;
 		}
+		ui->ext_menus = info.menus;
 
 		free(osvc);
 		ui->myoutput = true;
@@ -230,6 +234,8 @@ disp_fail:
 		ui->rect.p0.y = 0;
 		ui->rect.p1.x = cols;
 		ui->rect.p1.y = rows;
+		ui->ext_menus = console_get_color_cap(console, &caps) == EOK &&
+		    (caps & CONSOLE_CAP_MENUS) != 0;
 
 		(void) ui_paint(ui);
 		ui->myoutput = true;
@@ -308,6 +314,19 @@ errno_t ui_create_disp(display_t *disp, ui_t **rui)
 	return EOK;
 }
 
+/** Determine if menu bars are shown by the panel of the desktop.
+ *
+ * Then nothing is painted by ui_menu_bar_t and the window does not need any
+ * space for it.
+ *
+ * @param ui User interface
+ * @return @c true iff menu bars are not in windows
+ */
+bool ui_has_shared_menus(ui_t *ui)
+{
+	return ui != NULL && ui->ext_menus;
+}
+
 /** Destroy user interface.
  *
  * @param ui User interface or @c NULL
@@ -321,6 +340,8 @@ void ui_destroy(ui_t *ui)
 		if (ui->cgc != NULL)
 			console_gc_delete(ui->cgc);
 		if (ui->console != NULL) {
+			if (ui->ext_menus)
+				(void) console_set_menu(ui->console, "");
 			console_cursor_visibility(ui->console, true);
 			console_done(ui->console);
 		}
@@ -417,6 +438,13 @@ static void ui_cons_event_process(ui_t *ui, cons_event_t *event)
 		rect.p1.y = rows;
 
 		ui_resize(ui, &rect);
+		ui_unlock(ui);
+		break;
+	case CEV_MENU:
+		ui_lock(ui);
+		/* Dialogs have no menu */
+		if (awnd->mbar != NULL)
+			ui_menu_bar_shared_select(awnd->mbar, event->ev.menu);
 		ui_unlock(ui);
 		break;
 	}
@@ -547,6 +575,8 @@ errno_t ui_suspend(ui_t *ui)
 	}
 
 	(void) console_set_caption(ui->console, "");
+	if (ui->ext_menus)
+		(void) console_set_menu(ui->console, "");
 	rc = console_gc_suspend(ui->cgc);
 	if (rc != EOK)
 		return rc;
@@ -613,6 +643,13 @@ errno_t ui_resume(ui_t *ui)
 	awnd = ui_window_get_active(ui);
 	if (awnd != NULL)
 		(void) console_set_caption(ui->console, awnd->wdecor->caption);
+	list_foreach(ui->windows, lwindows, ui_window_t, window) {
+		if (window->mbar != NULL) {
+			free(window->mbar->shared);
+			window->mbar->shared = NULL;
+			ui_menu_bar_share(window->mbar);
+		}
+	}
 
 	rc = gfx_cursor_set_visible(console_gc_get_ctx(ui->cgc), false);
 	if (rc != EOK)

@@ -52,6 +52,7 @@
 #include "../private/menuentry.h"
 #include "../private/menu.h"
 #include "../private/resource.h"
+#include "../private/window.h"
 
 enum {
 	menu_entry_hpad = 4,
@@ -184,7 +185,18 @@ void ui_menu_entry_set_cb(ui_menu_entry_t *mentry, ui_menu_entry_cb_t cb,
  */
 void ui_menu_entry_set_disabled(ui_menu_entry_t *mentry, bool disabled)
 {
+	ui_window_t *window;
+
+	if (mentry->disabled == disabled)
+		return;
+
 	mentry->disabled = disabled;
+	window = mentry->menu->parent;
+
+	/* Until then the menu is not complete */
+	if (window != NULL && window->mbar != NULL &&
+	    window->mbar->shared != NULL)
+		ui_menu_bar_share(window->mbar);
 }
 
 /** Get menu entry disabled flag.
