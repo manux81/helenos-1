@@ -5,6 +5,9 @@
 -- its own directory, see history.lua. The startup manager runs this program with
 -- the disk as its argument before other programs are started.
 --
+-- When it runs for the first time, it also puts files which are at the beginning
+-- of the disk to Documents. Later the user can have files where he wants.
+--
 -- An original is removed only when its copy is on the disk and it is the same, so
 -- it does not matter if the computer is turned off meanwhile.
 
@@ -13,6 +16,10 @@ local history = require "history"
 
 local disk = assert(arg[1], "disk is missing")
 local problems = 0
+local LOG = disk .. "/AppData/organize.txt"
+
+-- What was moved: { from, to }
+local moved = {}
 
 local function read_file(path)
 	local file, message = io.open(path, "rb")
@@ -100,7 +107,8 @@ for _, kind in ipairs { "Apps", "Commands" } do
 		end
 	end
 	for _, f in ipairs(files(old)) do
-		local name = f.name:match("^(.*)%.lua$")
+		-- Names from other systems can be in capitals
+		local name = not f.dir and f.name:match("^(.*)%.[lL][uU][aA]$")
 		if name then
 			local from = old .. "/" .. f.name
 			local path = history.path(disk, kind, name)
@@ -114,9 +122,7 @@ for _, kind in ipairs { "Apps", "Commands" } do
 			os.remove(old .. "/" .. f.name)
 		end
 	end
-	-- Only if nothing is left there
 	os.remove(old_history)
-	os.remove(old)
 	for _, item in ipairs(history.list(disk)) do
 		if item.kind == kind then
 			-- Removed programs can be restored, they need data too
@@ -154,14 +160,154 @@ for _, f in ipairs(files(disk .. "/AppData")) do
 	end
 end
 
+-- Directories of the system at the beginning of the disk
+local SYSTEM = { appdata = true, agents = true, preview = true, print = true,
+	uspace = true, documents = true, apps = true, commands = true,
+	history = true, ["lost+found"] = true,
+	["system volume information"] = true }
+
+local KINDS = {
+	["Source Code"] = "c h cpp hpp py lua js ts sh s asm rs go java json xml yaml yml " ..
+		"toml ini cfg conf patch diff html css sql mk",
+	["My Pictures"] = "png jpg jpeg gif bmp tga svg webp ico",
+	[""] = "pdf txt md csv doc docx odt rtf xls xlsx ppt pptx"
+}
+
+-- Directory in Documents for a file
+local function documents_for(name)
+	local ext = (name:match("%.(%w+)$") or ""):lower()
+	local dir = disk .. "/Documents"
+	for kind, list in pairs(KINDS) do
+		if ext ~= "" and (" " .. list .. " "):find(" " .. ext .. " ", 1, true) then
+			return kind == "" and dir or dir .. "/" .. kind
+		end
+	end
+	return dir .. "/Other Files"
+end
+
+local function exists(path)
+	local file = io.open(path, "rb")
+	if file then file:close() end
+	return file ~= nil or core.list_dir(path) ~= nil
+end
+
+-- Get a name which is not used there
+local function free_name(dir, name)
+	local base, ext = name:match("^(.+)(%.[^.]*)$")
+	if not base then base, ext = name, "" end
+	local path = dir .. "/" .. name
+	for i = 2, 99 do
+		if not exists(path) then return path end
+		path = string.format("%s/%s %d%s", dir, base, i, ext)
+	end
+end
+
+local function move_tree(from, to)
+	if not core.make_dir(to) then return failed(from, "cannot make " .. to) end
+	local ok = true
+	for _, f in ipairs(files(from)) do
+		local a, b = from .. "/" .. f.name, to .. "/" .. f.name
+		if f.dir then
+			ok = move_tree(a, b) and ok
+		else
+			ok = move(a, b) and ok
+		end
+	end
+	return ok and os.remove(from)
+end
+
+-- Replace a path in a text. It is not the path if the name continues.
+local function replace_path(text, from, to)
+	local pattern = from:gsub("%p", "%%%0") .. "%f[^%w_%-]"
+	return (text:gsub(pattern, (to:gsub("%%", "%%%%"))))
+end
+
+-- Change the path in programs which use it, their versions are kept
+local function change_programs(users, from, to)
+	for _, p in ipairs(users) do
+		local text = replace_path(p.text, from, to)
+		-- A removed program only has versions, it stays removed
+		local installed = read_file(p.path) and history.keep(p.path)
+		if installed and text ~= p.text and write_file(p.path, text) then
+			p.text = text
+			history.add(p.path, "you", "Files were moved to " .. to)
+		end
+	end
+end
+
+-- Move a file or a directory which is not in its place
+local function tidy(dir, f)
+	local from = dir .. "/" .. f.name
+	local users = {}
+	local lower = f.name:lower()
+	for _, p in ipairs(programs) do
+		-- Names are the same in lower and upper case
+		if p.text:lower():find(lower, 1, true) then
+			users[#users + 1] = p
+			if replace_path(p.text, from, "") == p.text or
+			    p.path:find("/commands/", 1, true) and f.dir then
+				-- It makes the path in another way, so it has to stay
+				moved[#moved + 1] = { from, nil,
+					p.path:match("([^/]+)%.lua$") }
+				return
+			end
+		end
+	end
+	local place
+	if #users == 1 and f.dir then
+		place = users[1].path:match("^(.*)/") .. "/data"
+	else
+		place = f.dir and disk .. "/Documents" or documents_for(f.name)
+	end
+	if not core.make_dir(disk .. "/Documents") or not core.make_dir(place) then
+		return failed(from, "cannot make " .. place)
+	end
+	local to = free_name(place, f.name)
+	if to and (f.dir and move_tree(from, to) or not f.dir and move(from, to)) then
+		moved[#moved + 1] = { from, to }
+		change_programs(users, from, to)
+	end
+end
+
+if not read_file(LOG) then
+	for _, f in ipairs(files(disk)) do
+		if not (f.dir and SYSTEM[f.name:lower()]) and
+		    f.name:sub(1, 1) ~= "." then
+			tidy(disk, f)
+		end
+	end
+end
+
+-- What is left there was not a program
+for _, kind in ipairs { "Apps", "Commands" } do
+	local old = disk .. "/" .. kind
+	for _, f in ipairs(files(old)) do
+		if f.dir or not f.name:lower():find("%.lua$") then tidy(old, f) end
+	end
+	os.remove(old)
+end
+
+if #moved > 0 or not read_file(LOG) then
+	local lines = { read_file(LOG) or "Files which were moved:\n" }
+	for _, m in ipairs(moved) do
+		lines[#lines + 1] = m[2] and m[1] .. " -> " .. m[2] .. "\n" or
+			m[1] .. " stays, it is used by " .. m[3] .. "\n"
+	end
+	core.make_dir(disk .. "/AppData")
+	write_file(LOG, table.concat(lines))
+end
+
 -- Workspaces and the last searches have paths of applications
 local function correct(path)
 	local text = read_file(path)
 	if not text then return end
 	local new = text:gsub("(/vol/[^/\n]+)/Apps/([^/\n]-)%.lua", function(vol, name)
-		local moved = vol .. "/uspace/" .. name .. "/" .. name .. ".lua"
-		return read_file(moved) and moved
+		local path = vol .. "/uspace/" .. name .. "/" .. name .. ".lua"
+		return read_file(path) and path
 	end)
+	for _, m in ipairs(moved) do
+		if m[2] then new = replace_path(new, m[1], m[2]) end
+	end
 	if new ~= text then write_file(path, new) end
 end
 
@@ -175,5 +321,6 @@ for _, dir in ipairs(places) do
 	correct(dir .. "/workspace.bak")
 end
 correct(disk .. "/agents/recent.txt")
+correct(disk .. "/Preview/recent.txt")
 
 os.exit(problems == 0 and 0 or 1)

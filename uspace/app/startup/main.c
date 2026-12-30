@@ -482,6 +482,13 @@ static void organize(void)
 		found |= vfs_stat_path(path, &stat) == EOK;
 		free(path);
 	}
+	/* Files at the beginning of the disk are put in order only once */
+	if (asprintf(&path, "%s/AppData/organize.txt", disk) >= 0) {
+		vfs_stat_t stat;
+
+		found |= vfs_stat_path(path, &stat) != EOK;
+		free(path);
+	}
 	if (found && task_spawnl(NULL, &wait, LUA, LUA, ORGANIZE, disk,
 	    NULL) == EOK)
 		(void) task_wait(&wait, &texit, &retval);

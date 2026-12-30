@@ -27,6 +27,7 @@
 #include <sys/fswait.h>
 
 #include <toaru/helenos.h>
+#include <str.h>
 #include <toaru/yutani.h>
 
 /* libc has no dirname() */
@@ -468,6 +469,18 @@ static void update_status(void) {
 /**
  * Read the contents of a directory into the icon view.
  */
+/* Directories of the system at the beginning of a disk, users do not need them */
+static int is_system_directory(const char * path, const char * name) {
+	static const char * const names[] = {
+		"AppData", "Preview", "Print", "agents", "lost+found", "System Volume Information"
+	};
+	if (strncmp(path, "/vol/", 5) || !path[5] || strchr(path + 5, '/')) return 0;
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+		if (!str_casecmp(name, names[i])) return 1;
+	}
+	return 0;
+}
+
 /* The window is opened in this directory when the workspace is restored */
 static void remember_directory(void) {
 	const char * args[] = { "/app/toaru/file-browser", current_directory, NULL };
@@ -574,7 +587,7 @@ static void load_directory(const char * path, int modifies_history) {
 			ent = readdir(dirp);
 			continue;
 		}
-		if (show_hidden || (ent->d_name[0] != '.')) {
+		if (show_hidden || (ent->d_name[0] != '.' && !is_system_directory(path, ent->d_name))) {
 
 			/* Set display name from file name */
 			struct File * f = malloc(sizeof(struct File));
