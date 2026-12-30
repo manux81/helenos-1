@@ -8,6 +8,7 @@ c_args += [ '-DHELENOS_RELEASE=' + HELENOS_RELEASE, '-DHELENOS_COPYRIGHT=' + HEL
 src = files(
 	'core.c',
 	'desktop.c',
+	'drawlist.c',
 	'main.c',
 	'preview.c',
 	'print.c',

@@ -172,6 +172,13 @@ static const char * add_shape(vgfx_path_t * p, const char * s) {
 	return *s ? s + 1 : s;
 }
 
+int toaru_vec_has_icon(const char * name) {
+	for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); ++i) {
+		if (!strcmp(icons[i].name, name)) return 1;
+	}
+	return 0;
+}
+
 int toaru_vec_icon(gfx_context_t * ctx, const char * name, float x, float y, float size, uint32_t color) {
 	vgfx_surface_t surface = { (uint32_t *)ctx->backbuffer, ctx->width, ctx->height, ctx->stride / 4 };
 	vgfx_context_t * vg;

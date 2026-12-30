@@ -58,12 +58,8 @@
 #include <toaru/theme.h>
 #include <toaru/vector.h>
 #include <toaru/yutani.h>
-#include <vgfx/bitmap.h>
-#include <vgfx/context.h>
-#include <vgfx/fix.h>
-#include <vgfx/path.h>
-#include <vgfx/stroke.h>
 #include "core.h"
+#include "drawlist.h"
 #include "style.h"
 #include "system.h"
 
@@ -93,6 +89,22 @@ typedef struct {
 	style_design_t design;
 	/** Canvases are valid only until this changes */
 	unsigned version;
+	/** What is painted and what is being drawn */
+	draw_list_t painted;
+	draw_list_t list;
+	/** Pictures which are drawn */
+	lua_Integer images;
+	/** Background of a widget */
+	uint32_t clear;
+	/** State of the frame when it was painted */
+	struct {
+		bool valid;
+		bool focused;
+		int button;
+		int down;
+		unsigned theme;
+		char title[128];
+	} frame;
 } window_t;
 
 /** Part of a window to which it is possible to draw */
@@ -101,9 +113,9 @@ typedef struct {
 	unsigned version;
 	/** The program draws a picture, its colors are not changed */
 	bool own_colors;
-	/** Visible part */
-	gfx_context_t *ctx;
-	/** Position of the visible part, not positive */
+	/** Visible part, in pixels of the window */
+	area_t clip;
+	/** Position in the window */
 	int x;
 	int y;
 	/** Whole size */
@@ -273,7 +285,7 @@ static int core_window(lua_State *L)
 	if (!connect_desktop())
 		return luaL_error(L, "there is no desktop");
 
-	w = lua_newuserdatauv(L, sizeof(window_t), 0);
+	w = lua_newuserdatauv(L, sizeof(window_t), 1);
 	memset(w, 0, sizeof(*w));
 	luaL_setmetatable(L, WINDOW);
 
@@ -332,6 +344,8 @@ static int window_close(lua_State *L)
 	}
 	yutani_close(yctx, window);
 	release_graphics_yutani(w->ctx);
+	draw_list_free(&w->painted);
+	draw_list_free(&w->list);
 	return 0;
 }
 
@@ -363,32 +377,22 @@ static int window_focus(lua_State *L)
 	return 0;
 }
 
-/** Make a canvas for a part of another one or of a window. */
-static void push_canvas(lua_State *L, window_t *w, gfx_context_t *ctx, int x,
+/** Push a canvas for a rectangle of a window. */
+static void push_canvas(lua_State *L, window_t *w, const area_t *clip, int x,
     int y, int width, int height)
 {
 	canvas_t *c = lua_newuserdatauv(L, sizeof(canvas_t), 1);
-	int left = x < 0 ? 0 : x;
-	int top = y < 0 ? 0 : y;
-	int right = x + width < ctx->width ? x + width : ctx->width;
-	int bottom = y + height < ctx->height ? y + height : ctx->height;
+	area_t whole = { x, y, x + width, y + height };
 
 	memset(c, 0, sizeof(*c));
 	luaL_setmetatable(L, CANVAS);
-	if (right <= left || bottom <= top) {
-		/* Nothing is visible */
-		left = top = right = bottom = 0;
-	}
 	c->window = w;
 	c->version = w->version;
-	c->x = x - left;
-	c->y = y - top;
+	c->x = x;
+	c->y = y;
 	c->w = width > 0 ? width : 0;
 	c->h = height > 0 ? height : 0;
-	c->ctx = init_graphics_subregion(ctx, left, top, right - left,
-	    bottom - top);
-	if (c->ctx == NULL)
-		fail_memory(L);
+	c->clip = area_common(&whole, clip);
 }
 
 /** Start drawing the window, returns a canvas for its inside. */
@@ -398,11 +402,29 @@ static int window_draw(lua_State *L)
 	struct decor_bounds bounds;
 	int width;
 	int height;
+	area_t whole = { 0, 0, w->ctx->width, w->ctx->height };
 
 	w->version++;
 	content_size(w, &bounds, &width, &height);
-	push_canvas(L, w, w->ctx, bounds.left_width, bounds.top_height, width,
+	draw_list_clear(&w->list);
+	if (w->widget) {
+		draw_command_t command = {
+			.kind = draw_clear,
+			.clip = whole,
+			.bounds = whole,
+			.v = { 0, 0, whole.right, whole.bottom },
+			.color = w->clear
+		};
+
+		if (!draw_list_add(&w->list, &command, NULL, 0))
+			return fail_memory(L);
+	}
+	push_canvas(L, w, &whole, bounds.left_width, bounds.top_height, width,
 	    height);
+	/* Pictures have to exist until the window is shown */
+	w->images = 0;
+	lua_newtable(L);
+	lua_setiuservalue(L, 1, 1);
 	/* The canvas needs the window */
 	lua_pushvalue(L, 1);
 	lua_setiuservalue(L, -2, 1);
@@ -453,10 +475,7 @@ static int window_clear(lua_State *L)
 	}
 	pixel = fade(THEME_OPAQUE(color), color >> 24);
 
-	for (int y = 0; y < w->ctx->height; y++) {
-		for (int x = 0; x < w->ctx->width; x++)
-			GFX(w->ctx, x, y) = pixel;
-	}
+	w->clear = pixel;
 	return 0;
 }
 
@@ -569,22 +588,113 @@ static int window_menus(lua_State *L)
 	return 1;
 }
 
-/** Show what was drawn. */
+/** Find out if the frame has to be painted again. */
+static bool frame_changed(window_t *w)
+{
+	bool hover = decor_hover_window == w->window;
+	bool focused = w->window->focused ||
+	    !hashmap_is_empty(menu_get_windows_hash());
+
+	if (w->frame.valid && w->frame.focused == focused &&
+	    w->frame.button == (hover ? decor_hover_button : 0) &&
+	    w->frame.down == (hover ? decor_down_button : 0) &&
+	    w->frame.theme == theme_version &&
+	    strcmp(w->frame.title, w->title) == 0)
+		return false;
+	w->frame.valid = true;
+	w->frame.focused = focused;
+	w->frame.button = hover ? decor_hover_button : 0;
+	w->frame.down = hover ? decor_down_button : 0;
+	w->frame.theme = theme_version;
+	strcpy(w->frame.title, w->title);
+	return true;
+}
+
+/** Copy a painted part and show it. */
+static void show_area(window_t *w, const area_t *area)
+{
+	gfx_context_t *ctx = w->ctx;
+
+	for (int y = area->top; y < area->bottom; y++) {
+		size_t pos = (size_t) y * ctx->stride + 4 * area->left;
+
+		memcpy(ctx->buffer + pos, ctx->backbuffer + pos,
+		    4 * (area->right - area->left));
+	}
+	yutani_flip_region(yctx, w->window, area->left, area->top,
+	    area->right - area->left, area->bottom - area->top);
+}
+
+/** Find out if a part is under a rounded corner.
+ *
+ * Corners of widgets can be made only once and the frame of other windows is
+ * a little over their bottom corners.
+ */
+static bool touches_corner(window_t *w, const area_t *area)
+{
+	const int r = 16;
+
+	return (area->left < r || area->right > w->ctx->width - r) &&
+	    ((w->widget && area->top < r) || area->bottom >
+	    w->ctx->height - r);
+}
+
+/** show(): paint what is different and show it */
 static int window_show(lua_State *L)
 {
 	window_t *w = get_window(L);
+	area_t whole = { 0, 0, w->ctx->width, w->ctx->height };
+	bool all = w->resized || !w->frame.valid ||
+	    w->frame.theme != theme_version;
+	bool frame = !w->widget && frame_changed(w);
+	damage_t damage = { .count = 0 };
+	draw_list_t old;
 
 	w->version++;
-	if (w->widget)
-		round_corners(w->ctx);
-	else
+	w->frame.valid = true;
+	w->frame.theme = theme_version;
+	if (!all)
+		draw_list_compare(&w->painted, &w->list, &damage);
+	for (size_t i = 0; i < damage.count; i++) {
+		bool corner = touches_corner(w, &damage.areas[i]);
+
+		all |= w->widget && corner;
+		frame |= !w->widget && corner;
+	}
+	if (frame && !all) {
+		area_t corners = whole;
+
+		corners.top = whole.bottom - 16;
+		damage_add(&damage, &corners);
+	}
+	for (size_t i = 0; i < damage.count && !all; i++) {
+		all = !draw_list_paint(&w->list, w->ctx, &damage.areas[i]);
+	}
+	if (all) {
+		damage.count = 0;
+		(void) draw_list_paint(&w->list, w->ctx, &whole);
+		if (w->widget)
+			round_corners(w->ctx);
+	}
+	if (frame || (all && !w->widget)) {
 		render_decorations(w->window, w->ctx, w->title);
-	flip(w->ctx);
+		all = true;
+	}
+
 	if (w->resized) {
 		w->resized = false;
 		yutani_window_resize_done(yctx, w->window);
 	}
-	yutani_flip(yctx, w->window);
+	if (all) {
+		flip(w->ctx);
+		yutani_flip(yctx, w->window);
+	}
+	for (size_t i = 0; i < damage.count && !all; i++)
+		show_area(w, &damage.areas[i]);
+
+	old = w->painted;
+	w->painted = w->list;
+	w->list = old;
 	return 0;
 }
 
@@ -612,21 +722,11 @@ static canvas_t *get_canvas(lua_State *L)
 {
 	canvas_t *c = luaL_checkudata(L, 1, CANVAS);
 
-	if (c->ctx == NULL || c->window->window == NULL ||
-	    c->version != c->window->version) {
+	if (c->window->window == NULL || c->version != c->window->version) {
 		luaL_error(L, "it is possible to draw only while the window is "
 		    "being drawn");
 	}
 	return c;
-}
-
-static int canvas_free(lua_State *L)
-{
-	canvas_t *c = luaL_checkudata(L, 1, CANVAS);
-
-	free(c->ctx);
-	c->ctx = NULL;
-	return 0;
 }
 
 static int canvas_size(lua_State *L)
@@ -643,7 +743,7 @@ static int canvas_part(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
 
-	push_canvas(L, c->window, c->ctx, c->x + get_int(L, 2),
+	push_canvas(L, c->window, &c->clip, c->x + get_int(L, 2),
 	    c->y + get_int(L, 3), get_int(L, 4), get_int(L, 5));
 	((canvas_t *) lua_touserdata(L, -1))->own_colors = c->own_colors;
 	lua_getiuservalue(L, 1, 1);
@@ -712,122 +812,68 @@ static uint32_t draw_color(lua_State *L, canvas_t *c, int arg, uint32_t def,
 	return result | (color & 0xff000000);
 }
 
-/** Make sure that a text can be read where it is.
+/** Make a command for a canvas. */
+static draw_command_t new_command(canvas_t *c, draw_kind_t kind,
+    uint32_t color)
+{
+	draw_command_t command;
+
+	memset(&command, 0, sizeof(command));
+	command.kind = kind;
+	command.clip = c->clip;
+	command.x = c->x;
+	command.y = c->y;
+	command.color = color;
+	return command;
+}
+
+/** Add a command which changes pixels in a rectangle of the canvas. */
+static void add_command(lua_State *L, canvas_t *c, draw_command_t *command,
+    double left, double top, double right, double bottom, const void *data,
+    size_t size)
+{
+	/* Smooth edges can use neighbours */
+	command->bounds.left = c->x + (int) floor(left) - 1;
+	command->bounds.top = c->y + (int) floor(top) - 1;
+	command->bounds.right = c->x + (int) ceil(right) + 1;
+	command->bounds.bottom = c->y + (int) ceil(bottom) + 1;
+	if (!draw_list_add(&c->window->list, command, data, size))
+		(void) fail_memory(L);
+}
+
+/** Get the smallest contrast of a text or an icon with its background.
  *
  * @param L Lua
  * @param c Canvas
  * @param arg Argument with the color
- * @param x Horizontal position
- * @param y Vertical position, in the middle of the line
- * @param color Color of the text
+ * @param color Color which will be used
  */
-static uint32_t readable_color(lua_State *L, canvas_t *c, int arg, int x, int y,
-    uint32_t color)
+static int get_contrast(lua_State *L, canvas_t *c, int arg, uint32_t color)
 {
-	uint32_t wanted = core_color(L, arg, THEME_TEXT);
-
-	if (!system_style || c->own_colors || x < 0 || y < 0 ||
-	    x >= c->ctx->width || y >= c->ctx->height)
-		return color;
+	if (!system_style || c->own_colors)
+		return 0;
 	/* Colors of the theme can be less visible on purpose */
-	return style_readable(color, GFX(c->ctx, x, y), wanted == color ? 48 : 90);
-}
-
-/** Blend a color with a pixel. */
-static uint32_t blend(uint32_t to, uint32_t color)
-{
-	if (to >> 24 != 0xff) {
-		/* Widgets can be transparent, alpha is already in colors */
-		return alpha_blend_rgba(to, fade(THEME_OPAQUE(color),
-		    color >> 24));
-	}
-
-	uint32_t a = color >> 24;
-	uint32_t res = 0;
-
-	for (int shift = 0; shift < 24; shift += 8) {
-		uint32_t from = (to >> shift) & 0xff;
-		uint32_t part = (color >> shift) & 0xff;
-
-		res |= ((from * (255 - a) + part * a + 127) / 255) << shift;
-	}
-	return 0xff000000 | res;
+	return core_color(L, arg, THEME_TEXT) == color ? 48 : 90;
 }
 
 /** rect(x, y, w, h, color): fill a rectangle */
 static int canvas_rect(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	int left = c->x + get_int(L, 2);
-	int top = c->y + get_int(L, 3);
-	int right = left + get_int(L, 4);
-	int bottom = top + get_int(L, 5);
-	uint32_t color = draw_color(L, c, 6, THEME_TEXT, style_fill,
-	    right - left, bottom - top);
+	int x = get_int(L, 2);
+	int y = get_int(L, 3);
+	int w = get_int(L, 4);
+	int h = get_int(L, 5);
+	draw_command_t command = new_command(c, draw_rect, draw_color(L, c, 6,
+	    THEME_TEXT, style_fill, w, h));
 
-	if (left < 0)
-		left = 0;
-	if (top < 0)
-		top = 0;
-	if (right > c->ctx->width)
-		right = c->ctx->width;
-	if (bottom > c->ctx->height)
-		bottom = c->ctx->height;
-	for (int y = top; y < bottom; y++) {
-		uint32_t *row = &GFX(c->ctx, 0, y);
-
-		for (int x = left; x < right; x++) {
-			row[x] = color >> 24 == 0xff ? color :
-			    blend(row[x], color);
-		}
-	}
+	command.v[0] = x;
+	command.v[1] = y;
+	command.v[2] = w;
+	command.v[3] = h;
+	if (w > 0 && h > 0)
+		add_command(L, c, &command, x, y, x + w, y + h, NULL, 0);
 	return 0;
-}
-
-/** Vector drawing in progress */
-typedef struct {
-	vgfx_context_t *ctx;
-	vgfx_path_t *path;
-} vector_t;
-
-static vgfx_fix_t fix(double value)
-{
-	return value * VGFX_FIX(1);
-}
-
-static void vector_begin(lua_State *L, canvas_t *c, vector_t *v)
-{
-	vgfx_surface_t surface = {
-		(uint32_t *) c->ctx->backbuffer, c->ctx->width, c->ctx->height,
-		c->ctx->stride / 4
-	};
-
-	if (vgfx_bitmap_context_create(&surface, NULL, &v->ctx) != EOK)
-		fail_memory(L);
-	if (vgfx_path_create(&v->path) != EOK) {
-		vgfx_context_destroy(v->ctx);
-		fail_memory(L);
-	}
-	vgfx_translate(v->ctx, VGFX_FIX(c->x), VGFX_FIX(c->y));
-}
-
-static void vector_end(vector_t *v)
-{
-	vgfx_path_destroy(v->path);
-	vgfx_context_destroy(v->ctx);
-}
-
-static void vector_stroke(vector_t *v, double width, uint32_t color)
-{
-	vgfx_stroke_style_t style;
-
-	vgfx_stroke_style_init(&style);
-	style.width = fix(width);
-	style.cap = vgfx_cap_round;
-	style.join = vgfx_join_round;
-	(void) vgfx_set_stroke_style(v->ctx, &style);
-	vgfx_set_stroke_color(v->ctx, color);
-	(void) vgfx_stroke(v->ctx, v->path);
 }
 
 static double get_width(lua_State *L, int arg)
@@ -842,17 +888,22 @@ static double get_width(lua_State *L, int arg)
 static int canvas_box(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	double x = c->x + get_pos(L, 2);
-	double y = c->y + get_pos(L, 3);
+	double x = get_pos(L, 2);
+	double y = get_pos(L, 3);
 	double w = get_pos(L, 4);
 	double h = get_pos(L, 5);
 	double r = get_pos(L, 6);
-	uint32_t top = draw_color(L, c, 7, THEME_TEXT, style_fill, w, h);
-	uint32_t bottom = lua_isnoneornil(L, 8) ? top :
-	    draw_color(L, c, 8, 0, style_fill, w, h);
+	draw_command_t command = new_command(c, draw_box, draw_color(L, c, 7,
+	    THEME_TEXT, style_fill, w, h));
 
-	if (c->ctx->width > 0)
-		toaru_vec_box(c->ctx, x, y, w, h, r < 0 ? 0 : r, top, bottom);
+	command.v[0] = x;
+	command.v[1] = y;
+	command.v[2] = w;
+	command.v[3] = h;
+	command.v[4] = r < 0 ? 0 : r;
+	command.bottom = lua_isnoneornil(L, 8) ? command.color :
+	    draw_color(L, c, 8, 0, style_fill, w, h);
+	add_command(L, c, &command, x, y, x + w, y + h, NULL, 0);
 	return 0;
 }
 
@@ -860,41 +911,55 @@ static int canvas_box(lua_State *L)
 static int canvas_frame(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	double x = c->x + get_pos(L, 2);
-	double y = c->y + get_pos(L, 3);
+	double x = get_pos(L, 2);
+	double y = get_pos(L, 3);
 	double w = get_pos(L, 4);
 	double h = get_pos(L, 5);
 	double r = get_pos(L, 6);
-	uint32_t color = draw_color(L, c, 7, THEME_TEXT, style_line, 0, 0);
+	draw_command_t command = new_command(c, draw_frame, draw_color(L, c, 7,
+	    THEME_TEXT, style_line, 0, 0));
 	double width = get_width(L, 8);
 
 	/* The line is inside of the rectangle */
-	if (c->ctx->width > 0) {
-		toaru_vec_outline(c->ctx, x + width / 2, y + width / 2,
-		    w - width, h - width, r < 0 ? 0 : r, width, color);
-	}
+	command.v[0] = x + width / 2;
+	command.v[1] = y + width / 2;
+	command.v[2] = w - width;
+	command.v[3] = h - width;
+	command.v[4] = r < 0 ? 0 : r;
+	command.v[5] = width;
+	add_command(L, c, &command, x, y, x + w, y + h, NULL, 0);
 	return 0;
+}
+
+/** Add lines or a polygon. */
+static void add_points(lua_State *L, canvas_t *c, draw_kind_t kind,
+    uint32_t color, double width, const double *points, size_t count)
+{
+	draw_command_t command = new_command(c, kind, color);
+	double left = points[0], right = points[0];
+	double top = points[1], bottom = points[1];
+
+	for (size_t i = 1; i < count; i++) {
+		left = fmin(left, points[2 * i]);
+		right = fmax(right, points[2 * i]);
+		top = fmin(top, points[2 * i + 1]);
+		bottom = fmax(bottom, points[2 * i + 1]);
+	}
+	command.v[3] = width;
+	add_command(L, c, &command, left - width, top - width, right + width,
+	    bottom + width, points, 2 * count * sizeof(double));
 }
 
 /** line(x1, y1, x2, y2, color, width) */
 static int canvas_line(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	double x1 = get_pos(L, 2);
-	double y1 = get_pos(L, 3);
-	double x2 = get_pos(L, 4);
-	double y2 = get_pos(L, 5);
+	double points[] = {
+		get_pos(L, 2), get_pos(L, 3), get_pos(L, 4), get_pos(L, 5)
+	};
 	uint32_t color = draw_color(L, c, 6, THEME_TEXT, style_line, 0, 0);
-	double width = get_width(L, 7);
-	vector_t v;
 
-	if (c->ctx->width == 0)
-		return 0;
-	vector_begin(L, c, &v);
-	(void) vgfx_path_move_to(v.path, fix(x1), fix(y1));
-	(void) vgfx_path_line_to(v.path, fix(x2), fix(y2));
-	vector_stroke(&v, width, color);
-	vector_end(&v);
+	add_points(L, c, draw_lines, color, get_width(L, 7), points, 2);
 	return 0;
 }
 
@@ -906,42 +971,22 @@ static int draw_points(lua_State *L, bool fill)
 	    fill ? style_fill : style_line, 0, 0);
 	double width = fill ? 1 : get_width(L, 4);
 	lua_Integer count;
-	vector_t v;
-	bool ok = true;
+	double *points;
 
 	luaL_checktype(L, 2, LUA_TTABLE);
 	count = luaL_len(L, 2) / 2;
-	if (count < 2 || c->ctx->width == 0)
+	if (count < 2 || area_empty(&c->clip))
 		return 0;
-	/* Errors cannot be raised later */
-	for (lua_Integer i = 1; i <= 2 * count; i++) {
-		ok &= lua_rawgeti(L, 2, i) == LUA_TNUMBER;
+	/* Lua frees it also after an error */
+	points = lua_newuserdatauv(L, 2 * count * sizeof(double), 0);
+	for (lua_Integer i = 0; i < 2 * count; i++) {
+		if (lua_rawgeti(L, 2, i + 1) != LUA_TNUMBER)
+			return luaL_argerror(L, 2, "numbers expected");
+		points[i] = get_pos(L, -1);
 		lua_pop(L, 1);
 	}
-	luaL_argcheck(L, ok, 2, "numbers expected");
-
-	vector_begin(L, c, &v);
-	for (lua_Integer i = 0; i < count; i++) {
-		double pos[2];
-
-		for (int j = 0; j < 2; j++) {
-			lua_rawgeti(L, 2, 2 * i + j + 1);
-			pos[j] = get_pos(L, -1);
-			lua_pop(L, 1);
-		}
-		if (i == 0)
-			(void) vgfx_path_move_to(v.path, fix(pos[0]), fix(pos[1]));
-		else
-			(void) vgfx_path_line_to(v.path, fix(pos[0]), fix(pos[1]));
-	}
-	if (fill) {
-		(void) vgfx_path_close(v.path);
-		vgfx_set_fill_color(v.ctx, color);
-		(void) vgfx_fill(v.ctx, v.path, vgfx_fill_nonzero);
-	} else {
-		vector_stroke(&v, width, color);
-	}
-	vector_end(&v);
+	add_points(L, c, fill ? draw_polygon : draw_lines, color, width, points,
+	    count);
 	return 0;
 }
 
@@ -966,22 +1011,21 @@ static int canvas_circle(lua_State *L)
 	double x = get_pos(L, 2);
 	double y = get_pos(L, 3);
 	double r = get_pos(L, 4);
-	uint32_t color = draw_color(L, c, 5, THEME_TEXT,
-	    lua_isnoneornil(L, 6) ? style_fill : style_line, 2 * r, 2 * r);
+	bool fill = lua_isnoneornil(L, 6);
+	draw_command_t command = new_command(c, fill ? draw_circle : draw_ring,
+	    draw_color(L, c, 5, THEME_TEXT, fill ? style_fill : style_line,
+	    2 * r, 2 * r));
 	double width = get_width(L, 6);
-	vector_t v;
 
-	if (c->ctx->width == 0 || r <= 0)
-		return 0;
-	vector_begin(L, c, &v);
-	(void) vgfx_path_ellipse(v.path, fix(x), fix(y), fix(r), fix(r));
-	if (lua_isnoneornil(L, 6)) {
-		vgfx_set_fill_color(v.ctx, color);
-		(void) vgfx_fill(v.ctx, v.path, vgfx_fill_nonzero);
-	} else {
-		vector_stroke(&v, width, color);
+	command.v[0] = x;
+	command.v[1] = y;
+	command.v[2] = r;
+	command.v[3] = width;
+	r += width;
+	if (command.v[2] > 0) {
+		add_command(L, c, &command, x - r, y - r, x + r, y + r, NULL,
+		    0);
 	}
-	vector_end(&v);
 	return 0;
 }
 
@@ -991,26 +1035,34 @@ static int canvas_circle(lua_State *L)
 static int canvas_text(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	int x = c->x + get_int(L, 2);
-	int y = c->y + get_int(L, 3);
+	int x = get_int(L, 2);
+	int y = get_int(L, 3);
 	size_t len;
 	const char *text = luaL_checklstring(L, 4, &len);
 	uint32_t color = draw_color(L, c, 5, THEME_TEXT, style_text, 0, 0);
 	float size = get_size(L, 6);
 	int font = get_font(L, 7);
 	int width = get_opt(L, 8, 0);
+	draw_command_t command = new_command(c, width > 0 ? draw_text_fit :
+	    draw_text, color);
+	int end = x + (width > 0 ? width : toaru_text_width(font, size, text,
+	    len));
 
-	color = readable_color(L, c, 5, x, y + size / 2, color);
+	command.v[0] = x;
 	/* The base line */
-	y += size * 0.95f + 0.5f;
-	if (width > 0) {
-		toaru_text_draw_fit(c->ctx, font, size, x, y, width, text,
-		    color);
-		x += width;
-	} else {
-		x = toaru_text_draw(c->ctx, font, size, x, y, text, len, color);
+	command.v[1] = c->y + y;
+	command.v[1] += size * 0.95f + 0.5f;
+	command.v[1] = (int) command.v[1] - c->y;
+	command.v[2] = size;
+	command.v[3] = width;
+	command.font = font;
+	command.contrast = get_contrast(L, c, 5, color);
+	if (len > 0) {
+		/* Some letters are a little outside of their place */
+		add_command(L, c, &command, x - size / 4, y - size / 4, end +
+		    size / 4, y + size * 1.4, text, len);
 	}
-	lua_pushinteger(L, x - c->x);
+	lua_pushinteger(L, end);
 	return 1;
 }
 
@@ -1018,37 +1070,60 @@ static int canvas_text(lua_State *L)
 static int canvas_icon(lua_State *L)
 {
 	canvas_t *c = get_canvas(L);
-	const char *name = luaL_checkstring(L, 2);
-	double x = c->x + get_pos(L, 3);
-	double y = c->y + get_pos(L, 4);
+	size_t len;
+	const char *name = luaL_checklstring(L, 2, &len);
+	double x = get_pos(L, 3);
+	double y = get_pos(L, 4);
 	double size = get_opt(L, 5, 24);
 	uint32_t color = lua_isnoneornil(L, 6) ? 0 : draw_color(L, c, 6, 0,
 	    style_text, 0, 0);
+	draw_command_t command = new_command(c, draw_icon, color);
+	bool known = toaru_vec_has_icon(name);
 
 	luaL_argcheck(L, size > 0, 5, "bad size");
+	command.v[0] = x;
+	command.v[1] = y;
+	command.v[2] = size;
 	if (color != 0)
-		color = readable_color(L, c, 6, x + 1, y + 1, color);
-	lua_pushboolean(L, c->ctx->width > 0 &&
-	    toaru_vec_icon(c->ctx, name, x, y, size, color));
+		command.contrast = get_contrast(L, c, 6, color);
+	if (known) {
+		add_command(L, c, &command, x, y, x + size, y + size, name,
+		    len);
+	}
+	lua_pushboolean(L, known);
 	return 1;
 }
 
 /** image(image, x, y, w, h) */
 static int canvas_image(lua_State *L)
 {
+	static uint64_t last_number;
 	canvas_t *c = get_canvas(L);
 	core_image_t *image = luaL_checkudata(L, 2, CORE_IMAGE);
-	int x = c->x + get_int(L, 3);
-	int y = c->y + get_int(L, 4);
+	int x = get_int(L, 3);
+	int y = get_int(L, 4);
 	int w = get_opt(L, 5, image->sprite.width);
 	int h = get_opt(L, 6, image->sprite.height);
+	draw_command_t command = new_command(c, draw_image, 0);
 
-	if (w <= 0 || h <= 0 || c->ctx->width == 0)
+	if (w <= 0 || h <= 0)
 		return 0;
-	if (w == image->sprite.width && h == image->sprite.height)
-		draw_sprite(c->ctx, &image->sprite, x, y);
-	else
-		draw_sprite_scaled(c->ctx, &image->sprite, x, y, w, h);
+	/* Another picture can be at the same address later */
+	if (image->number == 0)
+		image->number = ++last_number;
+	command.image = image->number;
+	command.sprite = &image->sprite;
+	command.v[0] = x;
+	command.v[1] = y;
+	command.v[2] = w;
+	command.v[3] = h;
+	add_command(L, c, &command, x, y, x + w, y + h, NULL, 0);
+
+	/* It must not be freed before the window is painted */
+	(void) lua_getiuservalue(L, 1, 1);
+	(void) lua_getiuservalue(L, -1, 1);
+	lua_pushvalue(L, 2);
+	lua_rawseti(L, -2, ++c->window->images);
 	return 0;
 }
 
@@ -1471,8 +1546,10 @@ static void add_class(lua_State *L, const char *name, const luaL_Reg *methods,
 	lua_newtable(L);
 	luaL_setfuncs(L, methods, 0);
 	lua_setfield(L, -2, "__index");
-	lua_pushcfunction(L, free_object);
-	lua_setfield(L, -2, "__gc");
+	if (free_object != NULL) {
+		lua_pushcfunction(L, free_object);
+		lua_setfield(L, -2, "__gc");
+	}
 	lua_pop(L, 1);
 }
 
@@ -1480,7 +1557,7 @@ static void add_class(lua_State *L, const char *name, const luaL_Reg *methods,
 int core_open(lua_State *L)
 {
 	add_class(L, WINDOW, window_methods, window_close);
-	add_class(L, CANVAS, canvas_methods, canvas_free);
+	add_class(L, CANVAS, canvas_methods, NULL);
 	add_class(L, CORE_IMAGE, image_methods, image_free);
 
 	/* The table does not keep windows alive */

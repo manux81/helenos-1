@@ -48,6 +48,8 @@
 typedef struct {
 	/** Pixels are NULL if it was not loaded */
 	sprite_t sprite;
+	/** Number for comparing of pictures, zero until it is drawn */
+	uint64_t number;
 } core_image_t;
 
 extern int core_open(lua_State *);
