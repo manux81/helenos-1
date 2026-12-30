@@ -206,8 +206,32 @@ static heap_area_t *first_heap_area = NULL;
 /** Last heap area */
 static heap_area_t *last_heap_area = NULL;
 
-/** Next heap block to examine (next fit algorithm) */
-static heap_block_head_t *next_fit = NULL;
+/** Links of a free block, they are where the data of a used one would be */
+typedef struct free_block {
+	struct free_block *prev;
+	struct free_block *next;
+} free_block_t;
+
+/** Smallest free block that can be found, others wait until they are merged */
+#define MIN_LINKED  (STRUCT_OVERHEAD + sizeof(free_block_t))
+
+/** Number of bits which select a list among those with the same highest bit */
+#define BIN_BITS  2
+
+/** Number of lists of free blocks */
+#define BIN_COUNT  ((sizeof(size_t) * 8) << BIN_BITS)
+
+/** Blocks that are tried in a list where some of them can be too small */
+#define BIN_TRIES  32
+
+/** Heap areas grow at least by this size, every growth is a system call */
+#define GROW_GRANULARITY  (32 * PAGE_SIZE)
+
+/** Free blocks by their size, bigger ones are in lists with higher numbers */
+static free_block_t *bins[BIN_COUNT];
+
+/** Bit is set if the list is not empty */
+static uint32_t bins_used[BIN_COUNT / 32];
 
 /** Futex for thread-safe heap manipulation */
 static fibril_rmutex_t malloc_mutex;
@@ -234,9 +258,71 @@ static inline void heap_unlock(void)
 	fibril_rmutex_unlock(&malloc_mutex);
 }
 
+/** Get list for free blocks of the given size. */
+static inline size_t bin_index(size_t size)
+{
+	unsigned high = fnzb(size);
+
+	/* Blocks are always bigger than 1 << BIN_BITS */
+	return ((size_t) high << BIN_BITS) |
+	    ((size >> (high - BIN_BITS)) & ((1 << BIN_BITS) - 1));
+}
+
+static inline free_block_t *block_links(heap_block_head_t *head)
+{
+	return (free_block_t *) ((void *) head + sizeof(heap_block_head_t));
+}
+
+/** Add a free block to its list.
+ *
+ * Should be called only inside the critical section.
+ */
+static void block_link(heap_block_head_t *head)
+{
+	if (head->size < MIN_LINKED)
+		return;
+
+	size_t bin = bin_index(head->size);
+	free_block_t *block = block_links(head);
+
+	block->prev = NULL;
+	block->next = bins[bin];
+	if (block->next != NULL)
+		block->next->prev = block;
+	bins[bin] = block;
+	bins_used[bin / 32] |= UINT32_C(1) << (bin % 32);
+}
+
+/** Remove a free block from its list.
+ *
+ * It has to be done before the block is used, merged or its size changes.
+ * Should be called only inside the critical section.
+ */
+static void block_unlink(heap_block_head_t *head)
+{
+	if (head->size < MIN_LINKED)
+		return;
+
+	size_t bin = bin_index(head->size);
+	free_block_t *block = block_links(head);
+
+	if (block->next != NULL)
+		block->next->prev = block->prev;
+	if (block->prev != NULL) {
+		block->prev->next = block->next;
+	} else {
+		malloc_assert(bins[bin] == block);
+		bins[bin] = block->next;
+		if (bins[bin] == NULL)
+			bins_used[bin / 32] &= ~(UINT32_C(1) << (bin % 32));
+	}
+}
+
 /** Initialize a heap block
  *
  * Fill in the structures related to a heap block.
+ * A free block is added to its list, a free block which was at the address
+ * before has to be removed from its list by the caller.
  * Should be called only inside the critical section.
  *
  * @param addr Address of the block.
@@ -259,6 +345,9 @@ static void block_init(void *addr, size_t size, bool free, heap_area_t *area)
 
 	foot->size = size;
 	foot->magic = HEAP_BLOCK_FOOT_MAGIC;
+
+	if (free)
+		block_link(head);
 }
 
 /** Check a heap block
@@ -379,6 +468,7 @@ static bool area_grow(heap_area_t *area, size_t size)
 		/* Add the new space to the last block. */
 		size_t net_size = (size_t) (end - area->end) + last_head->size;
 		malloc_assert(net_size > 0);
+		block_unlink(last_head);
 		block_init(last_head, net_size, true, area);
 	} else {
 		/* Add new free block */
@@ -417,7 +507,6 @@ static bool other_area_is_empty(heap_area_t *area)
 /** Try to shrink heap
  *
  * Should be called only inside the critical section.
- * In all cases the next pointer is reset.
  *
  * @param area Last modified heap area.
  *
@@ -455,10 +544,9 @@ static void heap_shrink(heap_area_t *area)
 			 * of it entirely, unless it is worth keeping.
 			 */
 			if (shrink_size < SHRINK_GRANULARITY &&
-			    !other_area_is_empty(area)) {
-				next_fit = NULL;
+			    !other_area_is_empty(area))
 				return;
-			}
+			block_unlink(first_head);
 
 			heap_area_t *prev = area->prev;
 			heap_area_t *next = area->next;
@@ -485,6 +573,8 @@ static void heap_shrink(heap_area_t *area)
 
 			size_t asize = (size_t) (area->end - area->start) - shrink_size;
 			void *end = (void *) ((uintptr_t) area->start + asize);
+
+			block_unlink(last_head);
 
 			/* Resize the address space area */
 			errno_t ret = as_area_resize(area->start, asize, 0);
@@ -514,14 +604,14 @@ static void heap_shrink(heap_area_t *area)
 
 					block_check((void *) prev_head);
 
+					if (prev_head->free)
+						block_unlink(prev_head);
 					block_init(prev_head, prev_head->size + excess,
 					    prev_head->free, area);
 				}
 			}
 		}
 	}
-
-	next_fit = NULL;
 }
 
 /** Initialize the heap allocator
@@ -547,7 +637,8 @@ void __malloc_fini(void)
 
 /** Split heap block and mark it as used.
  *
- * Should be called only inside the critical section.
+ * Should be called only inside the critical section. The block must not be in
+ * a list of free blocks any more.
  *
  * @param cur  Heap block to split.
  * @param size Number of bytes to split and mark from the beginning
@@ -572,137 +663,107 @@ static void split_mark(heap_block_head_t *cur, const size_t size)
 	}
 }
 
-/** Allocate memory from heap area starting from given block
+/** Allocate memory from a free block
  *
  * Should be called only inside the critical section.
- * As a side effect this function also sets the current
- * pointer on successful allocation.
  *
- * @param area        Heap area where to allocate from.
- * @param first_block Starting heap block.
- * @param final_block Heap block where to finish the search
- *                    (may be NULL).
- * @param real_size   Gross number of bytes to allocate.
- * @param falign      Physical alignment of the block.
+ * @param cur       Free block.
+ * @param real_size Gross number of bytes to allocate.
+ * @param falign    Physical alignment of the block.
+ *
+ * @return Address of the allocated block or NULL if the free one is not large
+ *         enough.
+ *
+ */
+static void *block_take(heap_block_head_t *cur, size_t real_size,
+    size_t falign)
+{
+	heap_area_t *area = cur->area;
+
+	block_check(cur);
+	malloc_assert(cur->free);
+
+	if (cur->size < real_size)
+		return NULL;
+
+	void *addr = (void *) ((uintptr_t) cur + sizeof(heap_block_head_t));
+	void *aligned = (void *) ALIGN_UP((uintptr_t) addr, falign);
+
+	if (addr == aligned) {
+		/* Exact block start including alignment. */
+		block_unlink(cur);
+		split_mark(cur, real_size);
+		return addr;
+	}
+
+	/*
+	 * Block start has to be aligned. There has to be enough space for
+	 * a new free block just before the aligned one.
+	 */
+	size_t excess = (size_t) (aligned - addr);
+
+	while (excess < STRUCT_OVERHEAD) {
+		aligned += falign;
+		excess += falign;
+	}
+
+	if (cur->size < real_size + excess)
+		return NULL;
+
+	size_t reduced_size = cur->size - excess;
+	heap_block_head_t *next_head = ((void *) cur) + excess;
+
+	block_unlink(cur);
+	block_init(cur, excess, true, area);
+	block_init(next_head, reduced_size, false, area);
+	split_mark(next_head, real_size);
+	return aligned;
+}
+
+/** Find a free block and allocate memory from it
+ *
+ * Should be called only inside the critical section.
+ *
+ * @param real_size Gross number of bytes to allocate.
+ * @param falign    Physical alignment of the block.
  *
  * @return Address of the allocated block or NULL on not enough memory.
  *
  */
-static void *malloc_area(heap_area_t *area, heap_block_head_t *first_block,
-    heap_block_head_t *final_block, size_t real_size, size_t falign)
+static void *bins_alloc(size_t real_size, size_t falign)
 {
-	area_check((void *) area);
-	malloc_assert((void *) first_block >= (void *) AREA_FIRST_BLOCK_HEAD(area));
-	malloc_assert((void *) first_block < area->end);
+	size_t bin = bin_index(real_size);
+	unsigned tries = BIN_TRIES;
 
-	for (heap_block_head_t *cur = first_block; (void *) cur < area->end;
-	    cur = (heap_block_head_t *) (((void *) cur) + cur->size)) {
-		block_check(cur);
+	/*
+	 * Blocks in the first list can be smaller than needed. In the next
+	 * ones it is possible only if the alignment is not usual.
+	 */
+	while (bin < BIN_COUNT) {
+		uint32_t used = bins_used[bin / 32] >> (bin % 32);
 
-		/* Finish searching on the final block */
-		if ((final_block != NULL) && (cur == final_block))
-			break;
-
-		/* Try to find a block that is free and large enough. */
-		if ((cur->free) && (cur->size >= real_size)) {
-			/*
-			 * We have found a suitable block.
-			 * Check for alignment properties.
-			 */
-			void *addr = (void *)
-			    ((uintptr_t) cur + sizeof(heap_block_head_t));
-			void *aligned = (void *)
-			    ALIGN_UP((uintptr_t) addr, falign);
-
-			if (addr == aligned) {
-				/* Exact block start including alignment. */
-				split_mark(cur, real_size);
-
-				next_fit = cur;
-				return addr;
-			} else {
-				/* Block start has to be aligned */
-				size_t excess = (size_t) (aligned - addr);
-
-				if (cur->size >= real_size + excess) {
-					/*
-					 * The current block is large enough to fit
-					 * data in (including alignment).
-					 */
-					if ((void *) cur > (void *) AREA_FIRST_BLOCK_HEAD(area)) {
-						/*
-						 * There is a block before the current block.
-						 * This previous block can be enlarged to
-						 * compensate for the alignment excess.
-						 */
-						heap_block_foot_t *prev_foot = (heap_block_foot_t *)
-						    ((void *) cur - sizeof(heap_block_foot_t));
-
-						heap_block_head_t *prev_head = (heap_block_head_t *)
-						    ((void *) cur - prev_foot->size);
-
-						block_check(prev_head);
-
-						size_t reduced_size = cur->size - excess;
-						heap_block_head_t *next_head = ((void *) cur) + excess;
-
-						if ((!prev_head->free) &&
-						    (excess >= STRUCT_OVERHEAD)) {
-							/*
-							 * The previous block is not free and there
-							 * is enough free space left to fill in
-							 * a new free block between the previous
-							 * and current block.
-							 */
-							block_init(cur, excess, true, area);
-						} else {
-							/*
-							 * The previous block is free (thus there
-							 * is no need to induce additional
-							 * fragmentation to the heap) or the
-							 * excess is small. Therefore just enlarge
-							 * the previous block.
-							 */
-							block_init(prev_head, prev_head->size + excess,
-							    prev_head->free, area);
-						}
-
-						block_init(next_head, reduced_size, true, area);
-						split_mark(next_head, real_size);
-
-						next_fit = next_head;
-						return aligned;
-					} else {
-						/*
-						 * The current block is the first block
-						 * in the heap area. We have to make sure
-						 * that the alignment excess is large enough
-						 * to fit a new free block just before the
-						 * current block.
-						 */
-						while (excess < STRUCT_OVERHEAD) {
-							aligned += falign;
-							excess += falign;
-						}
-
-						/* Check for current block size again */
-						if (cur->size >= real_size + excess) {
-							size_t reduced_size = cur->size - excess;
-							cur = (heap_block_head_t *)
-							    (AREA_FIRST_BLOCK_HEAD(area) + excess);
-
-							block_init((void *) AREA_FIRST_BLOCK_HEAD(area),
-							    excess, true, area);
-							block_init(cur, reduced_size, true, area);
-							split_mark(cur, real_size);
-
-							next_fit = cur;
-							return aligned;
-						}
-					}
-				}
-			}
+		if (used == 0) {
+			bin = (bin / 32 + 1) * 32;
+			continue;
 		}
+		while ((used & 1) == 0) {
+			used >>= 1;
+			bin++;
+		}
+
+		for (free_block_t *block = bins[bin]; block != NULL &&
+		    tries > 0; block = block->next) {
+			void *addr = block_take((heap_block_head_t *)
+			    ((void *) block - sizeof(heap_block_head_t)),
+			    real_size, falign);
+
+			if (addr != NULL)
+				return addr;
+			tries--;
+		}
+		/* The next list has bigger blocks, so it deserves tries too */
+		tries = BIN_TRIES;
+		bin++;
 	}
 
 	return NULL;
@@ -725,28 +786,26 @@ static void *heap_grow_and_alloc(size_t size, size_t align)
 	if (size == 0)
 		return NULL;
 
-	/* First try to enlarge some existing area */
-	for (heap_area_t *area = first_heap_area; area != NULL;
-	    area = area->next) {
+	/* First try to enlarge the last area, others often have no space */
+	heap_area_t *area = last_heap_area;
+	size_t extra = max(size + STRUCT_OVERHEAD + 2 * align,
+	    GROW_GRANULARITY);
 
-		if (area_grow(area, size + align)) {
-			heap_block_head_t *first =
-			    (heap_block_head_t *) AREA_LAST_BLOCK_HEAD(area);
+	if (area != NULL && (area_grow(area, extra) ||
+	    area_grow(area, size + STRUCT_OVERHEAD + 2 * align))) {
+		void *addr = block_take((heap_block_head_t *)
+		    AREA_LAST_BLOCK_HEAD(area), size, align);
 
-			void *addr =
-			    malloc_area(area, first, NULL, size, align);
-			malloc_assert(addr != NULL);
-			return addr;
-		}
+		malloc_assert(addr != NULL);
+		return addr;
 	}
 
 	/* Eventually try to create a new area */
-	if (area_create(AREA_OVERHEAD(size + align))) {
-		heap_block_head_t *first =
-		    (heap_block_head_t *) AREA_FIRST_BLOCK_HEAD(last_heap_area);
+	if (area_create(AREA_OVERHEAD(extra)) ||
+	    area_create(AREA_OVERHEAD(size + STRUCT_OVERHEAD + 2 * align))) {
+		void *addr = block_take((heap_block_head_t *)
+		    AREA_FIRST_BLOCK_HEAD(last_heap_area), size, align);
 
-		void *addr =
-		    malloc_area(last_heap_area, first, NULL, size, align);
 		malloc_assert(addr != NULL);
 		return addr;
 	}
@@ -788,29 +847,14 @@ static void *malloc_internal(size_t size, size_t align)
 	 */
 	size_t gross_size = GROSS_SIZE(ALIGN_UP(size, BASE_ALIGN));
 
-	/* Try the next fit approach */
-	heap_block_head_t *split = next_fit;
+	if (gross_size < size)
+		return NULL;
 
-	if (split != NULL) {
-		void *addr = malloc_area(split->area, split, NULL, gross_size,
-		    falign);
+	/* Try blocks which are free */
+	void *addr = bins_alloc(gross_size, falign);
 
-		if (addr != NULL)
-			return addr;
-	}
-
-	/* Search the entire heap */
-	for (heap_area_t *area = first_heap_area; area != NULL;
-	    area = area->next) {
-		heap_block_head_t *first = (heap_block_head_t *)
-		    AREA_FIRST_BLOCK_HEAD(area);
-
-		void *addr = malloc_area(area, first, split, gross_size,
-		    falign);
-
-		if (addr != NULL)
-			return addr;
-	}
+	if (addr != NULL)
+		return addr;
 
 	/* Finally, try to grow heap space and allocate in the new area. */
 	return heap_grow_and_alloc(gross_size, falign);
@@ -948,12 +992,12 @@ void *realloc(void *const addr, size_t size)
 		if (have_next && (head->size + next_head->size >= real_size) &&
 		    next_head->free) {
 			block_check(next_head);
+			block_unlink(next_head);
 			block_init(head, head->size + next_head->size, false,
 			    area);
 			split_mark(head, real_size);
 
 			ptr = ((void *) head) + sizeof(heap_block_head_t);
-			next_fit = NULL;
 		} else {
 			reloc = true;
 		}
@@ -1016,8 +1060,7 @@ void free(void *const addr)
 	malloc_assert((void *) head >= (void *) AREA_FIRST_BLOCK_HEAD(area));
 	malloc_assert((void *) head < area->end);
 
-	/* Mark the block itself as free. */
-	head->free = true;
+	size_t size = head->size;
 
 	/* Look at the next block. If it is free, merge the two. */
 	heap_block_head_t *next_head =
@@ -1025,9 +1068,14 @@ void free(void *const addr)
 
 	if ((void *) next_head < area->end) {
 		block_check(next_head);
-		if (next_head->free)
-			block_init(head, head->size + next_head->size, true, area);
+		if (next_head->free) {
+			block_unlink(next_head);
+			size += next_head->size;
+		}
 	}
+
+	/* A block that is merged with the previous one must not look as used */
+	head->free = true;
 
 	/* Look at the previous block. If it is free, merge the two. */
 	if ((void *) head > (void *) AREA_FIRST_BLOCK_HEAD(area)) {
@@ -1039,10 +1087,14 @@ void free(void *const addr)
 
 		block_check(prev_head);
 
-		if (prev_head->free)
-			block_init(prev_head, prev_head->size + head->size, true,
-			    area);
+		if (prev_head->free) {
+			block_unlink(prev_head);
+			size += prev_head->size;
+			head = prev_head;
+		}
 	}
+
+	block_init(head, size, true, area);
 
 	heap_shrink(area);
 
