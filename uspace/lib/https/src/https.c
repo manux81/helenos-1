@@ -73,6 +73,25 @@ static mbedtls_x509_crt system_ca;
 static bool system_ca_ready;
 static FIBRIL_MUTEX_INITIALIZE(system_ca_lock);
 
+/** Session of TLS, the next connection to the server can continue it.
+ *
+ * The certificate was verified when it was made. It is several times faster
+ * than a new one.
+ */
+typedef struct {
+	char *host;
+	uint16_t port;
+	mbedtls_ssl_session session;
+	unsigned used;
+} saved_t;
+
+enum {
+	max_saved = 16
+};
+
+static saved_t saved[max_saved];
+static unsigned saved_clock;
+
 struct https {
 	https_params_t params;
 	tcp_t *tcp;
@@ -462,6 +481,48 @@ static errno_t tls_setup(https_t *https)
 	return EOK;
 }
 
+static saved_t *find_saved(const https_params_t *params)
+{
+	for (size_t i = 0; i < max_saved; i++) {
+		if (saved[i].host != NULL && saved[i].port == params->port &&
+		    str_cmp(saved[i].host, params->host) == 0)
+			return &saved[i];
+	}
+	return NULL;
+}
+
+static void forget_saved(saved_t *item)
+{
+	free(item->host);
+	item->host = NULL;
+	mbedtls_ssl_session_free(&item->session);
+}
+
+/** Remember the session for next connections. */
+static void save_session(https_t *https)
+{
+	saved_t *item = find_saved(&https->params);
+
+	if (item == NULL) {
+		item = &saved[0];
+		for (size_t i = 1; i < max_saved; i++) {
+			if (saved[i].used < item->used)
+				item = &saved[i];
+		}
+	}
+	if (item->host != NULL)
+		forget_saved(item);
+	mbedtls_ssl_session_init(&item->session);
+	if (mbedtls_ssl_get_session(&https->ssl, &item->session) != 0) {
+		mbedtls_ssl_session_free(&item->session);
+		item->used = 0;
+		return;
+	}
+	item->host = str_dup(https->params.host);
+	item->port = https->params.port;
+	item->used = ++saved_clock;
+}
+
 static errno_t https_open(https_t *https)
 {
 	const char *host = https->params.host;
@@ -498,10 +559,25 @@ static errno_t https_open(https_t *https)
 	if (https->params.plain)
 		return EOK;
 
+	/* Another file with certificates can have other opinion */
+	if (https->params.ca_file == NULL) {
+		saved_t *item = find_saved(&https->params);
+
+		if (item != NULL)
+			(void) mbedtls_ssl_set_session(&https->ssl,
+			    &item->session);
+	}
 	ret = mbedtls_ssl_handshake(&https->ssl);
-	if (ret != 0)
+	if (ret != 0) {
+		saved_t *item = find_saved(&https->params);
+
+		if (item != NULL)
+			forget_saved(item);
 		return set_tls_error(https, "Cannot make secure connection",
 		    ret);
+	}
+	if (https->params.ca_file == NULL)
+		save_session(https);
 	return EOK;
 }
 
