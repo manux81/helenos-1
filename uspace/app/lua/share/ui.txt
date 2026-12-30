@@ -253,8 +253,7 @@ Use other programs by the module helenos.port:
     port.list()                      { { number, name }, ... }
     port.describe("Shopping List")   its commands, a line for each one
     port.call("Shopping List", "add_item", { name = "Bread", price = 2 })
-Functions return the answer, or nil and an explanation. In the terminal it is
-the command rx, see rx --help.
+Functions return the answer, or nil and an explanation.
 
 
 STATE

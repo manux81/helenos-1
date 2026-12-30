@@ -32,9 +32,8 @@
 /**
  * @file Commands which applications offer to other programs
  *
- * Every application with a window has a port. Agents, scripts and the command
- * rx use it to find out what the application can do and to do it, without
- * moving the mouse. The idea is from ARexx on Amiga.
+ * Every application with a window has a port. Agents and scripts use it to find
+ * out what the application can do and to do it, without moving the mouse. The idea is from ARexx on Amiga.
  *
  * A command has a name and arguments, which are texts with names. The answer
  * is a text too. Every port has the command "describe". Its answer has a line
