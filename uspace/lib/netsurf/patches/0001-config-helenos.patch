@@ -1,0 +1,77 @@
+--- a/netsurf/utils/config.h	2026-12-30 23:54:24.554846602 +0100
++++ b/netsurf/utils/config.h	2026-12-30 23:54:24.556147028 +0100
+@@ -40,6 +40,7 @@
+      !defined(__APPLE__) || \
+      defined(__amigaos4__) || \
+      defined(__HAIKU__) || \
++     defined(__helenos__) || \
+      (defined(_POSIX_C_SOURCE) && ((_POSIX_C_SOURCE - 0) >= 200809L)) && \
+      !defined(__riscos__))
+ #define HAVE_STRNDUP
+@@ -70,6 +71,7 @@
+      defined(__BEOS__) ||     \
+      defined(__amigaos4__) || \
+      defined(__AMIGA__) ||    \
++     defined(__helenos__) ||  \
+      defined(__MINT__))
+ #undef HAVE_STRPTIME
+ #undef HAVE_STRFTIME
+@@ -124,7 +126,7 @@
+ #endif
+ 
+ #define HAVE_REALPATH
+-#if (defined(_WIN32))
++#if (defined(_WIN32) || defined(__helenos__))
+ #undef HAVE_REALPATH
+ char *realpath(const char *path, char *resolved_path);
+ #endif
+@@ -135,7 +137,7 @@
+ #endif
+ 
+ #define HAVE_SIGPIPE
+-#if (defined(_WIN32))
++#if (defined(_WIN32) || defined(__helenos__))
+ #undef HAVE_SIGPIPE
+ #endif
+ 
+@@ -145,12 +147,13 @@
+ #endif
+ 
+ #define HAVE_MMAP
+-#if (defined(_WIN32) || defined(__riscos__) || defined(__HAIKU__) || defined(__BEOS__) || defined(__amigaos4__) || defined(__AMIGA__) || defined(__MINT__))
++#if (defined(_WIN32) || defined(__helenos__) || defined(__riscos__) || defined(__HAIKU__) || defined(__BEOS__) || defined(__amigaos4__) || defined(__AMIGA__) || defined(__MINT__))
+ #undef HAVE_MMAP
+ #endif
+ 
+ #define HAVE_SCANDIR
+ #if (defined(_WIN32) ||				\
++     defined(__helenos__) ||			\
+      defined(__serenity__))
+ #undef HAVE_SCANDIR
+ #endif
+@@ -158,14 +161,14 @@
+ #define HAVE_DIRFD
+ #define HAVE_UNLINKAT
+ #define HAVE_FSTATAT
+-#if (defined(_WIN32) || defined(__riscos__) || defined(__HAIKU__) || defined(__BEOS__) || defined(__amigaos4__) || defined(__AMIGA__) || defined(__MINT__))
++#if (defined(_WIN32) || defined(__helenos__) || defined(__riscos__) || defined(__HAIKU__) || defined(__BEOS__) || defined(__amigaos4__) || defined(__AMIGA__) || defined(__MINT__))
+ #undef HAVE_DIRFD
+ #undef HAVE_UNLINKAT
+ #undef HAVE_FSTATAT
+ #endif
+ 
+ #define HAVE_REGEX
+-#if (defined(__serenity__))
++#if (defined(__helenos__) || defined(__serenity__))
+ #undef HAVE_REGEX
+ #endif
+ 
+@@ -185,6 +188,8 @@
+ #if defined(riscos)
+     /* Theme auto-install */
+     #define WITH_THEME_INSTALL
++#elif defined(__helenos__)
++    /* there is no mmap() */
+ #elif defined(__HAIKU__) || defined(__BEOS__)
+     /* for intptr_t */
+     #include <inttypes.h>

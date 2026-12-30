@@ -1,0 +1,20 @@
+--- a/netsurf/utils/time.c	2026-12-30 23:54:24.554945019 +0100
++++ b/netsurf/utils/time.c	2026-12-30 23:54:24.556293922 +0100
+@@ -710,7 +710,7 @@
+ 	l = *len + ascii_count_digit_or_colon(str + *len);
+ 	if (l == 8) {
+ 		int h, m, s, count;
+-		count = sscanf(str, "%02d:%02d:%02d", &h, &m, &s);
++		count = sscanf(str, "%2d:%2d:%2d", &h, &m, &s);
+ 		if (count == 3) {
+ 			ctx->hours = h;
+ 			ctx->mins  = m;
+@@ -721,7 +721,7 @@
+ 		}
+ 	} else if (l == 5) {
+ 		int h, m, count;
+-		count = sscanf(str, "%02d:%02d", &h, &m);
++		count = sscanf(str, "%2d:%2d", &h, &m);
+ 		if (count == 2) {
+ 			ctx->hours = h;
+ 			ctx->mins  = m;
