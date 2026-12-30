@@ -36,6 +36,15 @@ MISSING
   CORS and Content Security Policy, scripts cannot make requests at all
 
 
+LIMITS
+  Timers of pages run at least 40 ms after each other and rest longer after
+  slow work, so that a page cannot take the whole processor
+  Pictures are decoded when they are drawn, 24 MB of them are kept
+  Addresses in trackers.txt are not loaded unless this is turned off
+  Sessions of TLS are continued if the server allows it, this has not been
+  tried with a real server yet
+
+
 SECURITY
   Pages run in the process websrv, which is one for every session of an
   application. Tabs of one session are in the same process, sites are not

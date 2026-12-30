@@ -50,6 +50,8 @@
 #include <sys/utsname.h>
 #include <netsurf_port.h>
 #include "content/fetchers/file/file.h"
+#include "desktop/gui_internal.h"
+#include "netsurf/misc.h"
 
 /** Convert a decimal number.
  *
@@ -172,6 +174,14 @@ nsuerror nsu_getmonotonic_ms(uint64_t *current)
 }
 
 nserror (*port_file_fetcher)(void);
+nserror (*port_script_timer)(int, void (*)(void *), void *);
+
+/** Schedule a timer of a page, it can be less important than others. */
+nserror port_schedule_script(int ms, void (*func)(void *), void *arg)
+{
+	return port_script_timer != NULL ? port_script_timer(ms, func, arg) :
+	    guit->misc->schedule(ms, func, arg);
+}
 
 /** Register the reader of files, the application has its own. */
 nserror fetch_file_register(void)

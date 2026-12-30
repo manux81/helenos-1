@@ -42,6 +42,7 @@
 #include <fibril.h>
 #include <fibril_synch.h>
 #include <ipc/webview.h>
+#include <macros.h>
 #include <mem.h>
 #include <netsurf_port.h>
 #include <stdio.h>
@@ -67,7 +68,11 @@
 enum {
 	max_resource = 1024 * 1024,
 	/** Cookies are saved so often if they are used, in milliseconds */
-	save_time = 60 * 1000
+	save_time = 60 * 1000,
+	/** Shortest timer of a page in milliseconds */
+	min_timer = 40,
+	/** Others can work after a longer job, in microseconds */
+	slow_job = 2000
 };
 
 /** Function to be called later */
@@ -76,6 +81,8 @@ typedef struct job {
 	void (*func)(void *);
 	void *arg;
 	usec_t at;
+	/** Timer of a page */
+	bool script;
 } job_t;
 
 setup_t setup;
@@ -87,6 +94,8 @@ static FIBRIL_MUTEX_INITIALIZE(lock);
 static FIBRIL_CONDVAR_INITIALIZE(wake_cv);
 static job_t *jobs;
 static bool woken;
+/** Timers of pages wait until this time */
+static usec_t scripts_at;
 
 static usec_t now(void)
 {
@@ -146,6 +155,27 @@ nserror engine_schedule(int ms, void (*func)(void *), void *arg)
 	return NSERROR_OK;
 }
 
+/** Schedule a timer of a page.
+ *
+ * Pages use them for animations. Without limits they would take the whole
+ * processor, also when nothing can be seen.
+ */
+static nserror schedule_script(int ms, void (*func)(void *), void *arg)
+{
+	nserror ret = engine_schedule(ms < 0 ? ms : max(ms, min_timer), func,
+	    arg);
+
+	/* The new one is the first */
+	if (ms >= 0 && ret == NSERROR_OK)
+		jobs->script = true;
+	return ret;
+}
+
+static usec_t job_time(const job_t *job)
+{
+	return job->script ? max(job->at, scripts_at) : job->at;
+}
+
 /** Call what is due.
  *
  * @return Microseconds to the next call or -1 if there is none
@@ -159,22 +189,35 @@ static usec_t run_jobs(void)
 	while (true) {
 		job_t **due = NULL;
 		job_t *job;
+		usec_t start;
 
 		for (job_t **link = &jobs; *link != NULL;
 		    link = &(*link)->next) {
-			if ((*link)->at <= limit && (due == NULL ||
-			    (*link)->at < (*due)->at))
+			if (job_time(*link) <= limit && (due == NULL ||
+			    job_time(*link) < job_time(*due)))
 				due = link;
 		}
 		if (due == NULL)
 			break;
 		job = *due;
 		*due = job->next;
+		start = now();
 		job->func(job->arg);
+		start = now() - start;
+		/* Leave the most of the time for others */
+		if (job->script)
+			scripts_at = now() + min(start * 4,
+			    SEC2USEC((usec_t) 3));
 		free(job);
+		/* The application should not wait for all of them */
+		if (start > slow_job) {
+			engine_unlock();
+			fibril_yield();
+			engine_lock();
+		}
 	}
 	for (job_t *job = jobs; job != NULL; job = job->next) {
-		usec_t left = job->at - now();
+		usec_t left = job_time(job) - now();
 
 		if (left < 0)
 			left = 0;
@@ -396,6 +439,7 @@ errno_t engine_start(void)
 	fid_t fibril;
 
 	port_file_fetcher = file_register;
+	port_script_timer = schedule_script;
 	if (netsurf_register(&table) != NSERROR_OK)
 		return EINVAL;
 	if (nsoption_init(set_options, &nsoptions, &nsoptions_default) !=
@@ -409,9 +453,12 @@ errno_t engine_start(void)
 	nsoption_set_bool(prefer_dark_mode,
 	    (setup.flags & WEBVIEW_DARK) != 0);
 	nsoption_set_bool(foreground_new, true);
-	nsoption_set_int(memory_cache_size, 48 * 1024 * 1024);
-	nsoption_set_int(max_fetchers, 12);
-	nsoption_set_int(max_fetchers_per_host, 4);
+	nsoption_set_int(memory_cache_size, 24 * 1024 * 1024);
+	nsoption_set_int(max_fetchers, 8);
+	/* Each connection costs a lot, they are used again */
+	nsoption_set_int(max_fetchers_per_host, 3);
+	/* Do not compute the layout again after every picture */
+	nsoption_set_uint(min_reflow_period, 100);
 	/* 16 pixels like in other browsers */
 	nsoption_set_int(font_size, 120);
 

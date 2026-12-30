@@ -77,7 +77,8 @@ enum {
 	max_idle = 8,
 	/** Seconds for which a connection is kept for next requests */
 	idle_time = 20,
-	block_size = 32768
+	block_size = 32768,
+	max_trackers = 16384
 };
 
 typedef struct block {
@@ -780,9 +781,60 @@ static bool http_initialise(lwc_string *scheme)
 	return true;
 }
 
+/** Determine if the server only collects data about users.
+ *
+ * Names in the list stand also for all servers below them.
+ */
+static bool is_tracker(const char *host)
+{
+	static char *list;
+	static bool loaded;
+	size_t size = str_size(host);
+
+	if (!loaded) {
+		FILE *f = fopen("/usr/share/websrv/trackers.txt", "rb");
+		size_t n;
+
+		loaded = true;
+		list = calloc(1, max_trackers + 2);
+		if (f != NULL && list != NULL) {
+			n = fread(list + 1, 1, max_trackers, f);
+			list[0] = '\n';
+			list[n + 1] = '\0';
+		}
+		if (f != NULL)
+			fclose(f);
+	}
+	if (list == NULL)
+		return false;
+	for (const char *p = host; p != NULL; p = strchr(p, '.')) {
+		const char *found = list;
+
+		if (*p == '.')
+			p++;
+		size = str_size(p);
+		while ((found = strstr(found, p)) != NULL) {
+			if (found[-1] == '\n' && (found[size] == '\n' ||
+			    found[size] == '\0'))
+				return true;
+			found += size;
+		}
+	}
+	return false;
+}
+
 static bool http_acceptable(const nsurl *url)
 {
-	return nsurl_has_component(url, NSURL_HOST);
+	lwc_string *part = nsurl_get_component(url, NSURL_HOST);
+	char host[256];
+
+	if (part == NULL)
+		return false;
+	snprintf(host, sizeof(host), "%.*s", (int) lwc_string_length(part),
+	    lwc_string_data(part));
+	lwc_string_unref(part);
+	return (setup.flags & WEBVIEW_BLOCK_TRACKERS) == 0 ||
+	    !is_tracker(host);
 }
 
 static void http_finalise(lwc_string *scheme)

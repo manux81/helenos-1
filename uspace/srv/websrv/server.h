@@ -36,6 +36,7 @@
 #ifndef SERVER_H
 #define SERVER_H
 
+#include <adt/list.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -198,11 +199,21 @@ extern void plot_end(plot_target_t *);
 
 /* picture.c */
 struct bitmap {
+	link_t link;
+	/** Pixels or @c NULL if they are not decoded now */
 	uint32_t *pixels;
+	/** Size for the page */
 	int width;
 	int height;
+	/** Size of pixels in the memory, it can be smaller */
+	int stored_width;
+	int stored_height;
 	bool opaque;
+	/** File which can be decoded again or @c NULL */
+	struct content *source;
+	bool failed;
 };
+extern bool picture_prepare(struct bitmap *, int, int);
 extern struct gui_bitmap_table picture_table;
 extern nserror picture_init(void);
 

@@ -46,6 +46,9 @@ cd "$up/netsurf"
 "$up/host/bin/nsgenbind" -I content/handlers/javascript/WebIDL \
     content/handlers/javascript/duktape/netsurf.bnd "$js" >/dev/null 2>&1
 rm -f "$js"/Makefile "$js"/*.dot
+# Timers of pages can be slowed down
+sed -i 's/guit->misc->schedule(/port_schedule_script(/;1i #include <netsurf_port.h>' \
+    "$js/window.c"
 for f in generics polyfill; do
 	{
 		echo "unsigned char ${f}_js[] = {"

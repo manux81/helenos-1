@@ -39,6 +39,9 @@
 #include "utils/errors.h"
 
 extern nserror (*port_file_fetcher)(void);
+/** Schedule a timer of a page, NULL uses the same function as others */
+extern nserror (*port_script_timer)(int, void (*)(void *), void *);
+extern nserror port_schedule_script(int, void (*)(void *), void *);
 
 #endif
 

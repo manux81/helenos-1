@@ -64,7 +64,9 @@ typedef enum {
 	/** Pages can open more views, the client has to show them */
 	WEBVIEW_POPUPS = 16,
 	/** Prefer dark pages if they have such style */
-	WEBVIEW_DARK = 32
+	WEBVIEW_DARK = 32,
+	/** Do not load scripts which only watch the user */
+	WEBVIEW_BLOCK_TRACKERS = 64
 } webview_flags_t;
 
 typedef enum {

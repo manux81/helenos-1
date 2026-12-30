@@ -38,6 +38,7 @@
  * cache, forgets the pixels when they are not used and asks for them again.
  */
 
+#include <adt/list.h>
 #include <errno.h>
 #include <gfximage/image.h>
 #include <macros.h>
@@ -55,8 +56,118 @@
 
 enum {
 	/** Greatest number of pixels of one picture */
-	max_pixels = 64 * 1024 * 1024
+	max_pixels = 64 * 1024 * 1024,
+	/** Bytes of pixels of all pictures, the oldest ones are freed */
+	max_memory = 24 * 1024 * 1024
 };
+
+/** Pictures with pixels, the last used one is the first */
+static LIST_INITIALIZE(used);
+static size_t used_memory;
+
+static void forget_pixels(struct bitmap *b)
+{
+	if (b->source != NULL && b->pixels != NULL) {
+		used_memory -= (size_t) b->stored_width * b->stored_height *
+		    sizeof(uint32_t);
+		list_remove(&b->link);
+	}
+	free(b->pixels);
+	b->pixels = NULL;
+}
+
+/** Make a smaller picture, every pixel is an average of the original ones. */
+static uint32_t *shrink(const uint32_t *pixels, int width, int height, int w,
+    int h)
+{
+	uint32_t *out = malloc((size_t) w * h * sizeof(uint32_t));
+
+	if (out == NULL)
+		return NULL;
+	for (int y = 0; y < h; y++) {
+		int y0 = (int64_t) y * height / h;
+		int y1 = max((int) ((int64_t) (y + 1) * height / h), y0 + 1);
+
+		for (int x = 0; x < w; x++) {
+			int x0 = (int64_t) x * width / w;
+			int x1 = max((int) ((int64_t) (x + 1) * width / w),
+			    x0 + 1);
+			uint32_t a = 0, r = 0, g = 0, b = 0;
+			uint32_t n = (x1 - x0) * (y1 - y0);
+
+			for (int sy = y0; sy < y1; sy++) {
+				const uint32_t *p = pixels +
+				    (size_t) sy * width;
+
+				for (int sx = x0; sx < x1; sx++) {
+					a += p[sx] >> 24;
+					r += p[sx] >> 16 & 255;
+					g += p[sx] >> 8 & 255;
+					b += p[sx] & 255;
+				}
+			}
+			out[(size_t) y * w + x] = (a / n) << 24 |
+			    (r / n) << 16 | (g / n) << 8 | b / n;
+		}
+	}
+	return out;
+}
+
+/** Decode a picture when it is really drawn.
+ *
+ * Only pixels for the given size are kept. Photos are usually several times
+ * larger than their place on the page.
+ *
+ * @return @c false if there is nothing to draw
+ */
+bool picture_prepare(struct bitmap *b, int width, int height)
+{
+	gfximage_info_t info;
+	gfximage_t image;
+	const uint8_t *data;
+	size_t size;
+
+	if (b->source == NULL)
+		return b->pixels != NULL;
+	width = min(width, b->width);
+	height = min(height, b->height);
+	if (b->pixels != NULL && b->stored_width >= width &&
+	    b->stored_height >= height) {
+		list_remove(&b->link);
+		list_prepend(&b->link, &used);
+		return true;
+	}
+	if (b->failed)
+		return false;
+	forget_pixels(b);
+	data = content__get_source_data(b->source, &size);
+	if (data == NULL || size == 0 || gfximage_decode_small(data, size,
+	    width, height, &image, &info) != EOK) {
+		b->failed = true;
+		return false;
+	}
+	b->opaque = !info.alpha;
+	if (image.width > width * 5 / 4 && image.height > height) {
+		uint32_t *pixels = shrink(image.pixels, image.width,
+		    image.height, width, height);
+
+		if (pixels != NULL) {
+			gfximage_fini(&image);
+			image.pixels = pixels;
+			image.width = width;
+			image.height = height;
+		}
+	}
+	b->pixels = image.pixels;
+	b->stored_width = image.width;
+	b->stored_height = image.height;
+	list_prepend(&b->link, &used);
+	used_memory += (size_t) image.width * image.height * sizeof(uint32_t);
+	while (used_memory > max_memory && list_last(&used) != &b->link)
+		forget_pixels(list_get_instance(list_last(&used),
+		    struct bitmap, link));
+	return true;
+}
 
 static void *picture_create(int width, int height, enum gui_bitmap_flags flags)
 {
@@ -72,8 +183,8 @@ static void *picture_create(int width, int height, enum gui_bitmap_flags flags)
 		free(b);
 		return NULL;
 	}
-	b->width = width;
-	b->height = height;
+	b->width = b->stored_width = width;
+	b->height = b->stored_height = height;
 	b->opaque = (flags & BITMAP_OPAQUE) != 0;
 	return b;
 }
@@ -82,7 +193,7 @@ static void picture_destroy(void *arg)
 {
 	struct bitmap *b = arg;
 
-	free(b->pixels);
+	forget_pixels(b);
 	free(b);
 }
 
@@ -104,6 +215,7 @@ static unsigned char *picture_get_buffer(void *arg)
 {
 	struct bitmap *b = arg;
 
+	(void) picture_prepare(b, b->width, b->height);
 	return (unsigned char *) b->pixels;
 }
 
@@ -166,28 +278,31 @@ struct gui_bitmap_table picture_table = {
 	.render = picture_render
 };
 
-/** Decode the picture from its file. */
-static struct bitmap *decode(struct content *c)
+/** Create a picture whose pixels are decoded later. */
+static struct bitmap *create_later(struct content *c)
 {
-	gfximage_info_t info;
-	gfximage_t image;
 	struct bitmap *b;
 	const uint8_t *data;
 	size_t size;
 
 	data = content__get_source_data(c, &size);
-	if (data == NULL || size == 0 ||
-	    gfximage_decode(data, size, 0, &image, &info) != EOK)
+	if (data == NULL || size == 0)
 		return NULL;
 	b = calloc(1, sizeof(struct bitmap));
-	if (b == NULL) {
-		gfximage_fini(&image);
+	if (b == NULL)
 		return NULL;
+	b->source = c;
+	if (gfximage_size(data, size, &b->width, &b->height) != EOK) {
+		gfximage_t image;
+
+		if (gfximage_decode(data, size, 0, &image, NULL) != EOK) {
+			free(b);
+			return NULL;
+		}
+		b->width = image.width;
+		b->height = image.height;
+		gfximage_fini(&image);
 	}
-	b->pixels = image.pixels;
-	b->width = image.width;
-	b->height = image.height;
-	b->opaque = !info.alpha;
 	return b;
 }
 
@@ -212,7 +327,7 @@ static nserror content_create(const content_handler *handler,
 
 static bool content_complete(struct content *c)
 {
-	struct bitmap *b = decode(c);
+	struct bitmap *b = create_later(c);
 
 	if (b == NULL) {
 		content_broadcast_error(c, NSERROR_INVALID,
@@ -221,8 +336,7 @@ static bool content_complete(struct content *c)
 	}
 	c->width = b->width;
 	c->height = b->height;
-	c->size += (size_t) b->width * b->height * sizeof(uint32_t);
-	if (image_cache_add(c, b, decode) != NSERROR_OK) {
+	if (image_cache_add(c, b, create_later) != NSERROR_OK) {
 		picture_destroy(b);
 		return false;
 	}

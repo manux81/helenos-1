@@ -737,10 +737,10 @@ static void put_picture(plot_target_t *t, const struct bitmap *b, int x,
 	int x1 = min(x + width, t->clip.x1);
 	int y1 = min(y + height, t->clip.y1);
 
-	if (width == b->width && height == b->height) {
+	if (width == b->stored_width && height == b->stored_height) {
 		for (int row = y0; row < y1; row++) {
 			const uint32_t *from = b->pixels +
-			    (size_t) (row - y) * b->width - x;
+			    (size_t) (row - y) * b->stored_width - x;
 			uint32_t *to = t->pixels + (size_t) row * t->width;
 
 			for (int col = x0; col < x1; col++) {
@@ -752,7 +752,8 @@ static void put_picture(plot_target_t *t, const struct bitmap *b, int x,
 		}
 	} else if (x0 < x1 && y0 < y1) {
 		const vgfx_image_t image = {
-			b->pixels, b->width, b->height, b->width
+			b->pixels, b->stored_width, b->stored_height,
+			b->stored_width
 		};
 
 		(void) vgfx_draw_image(use_context(t), &image, whole(x),
@@ -771,7 +772,13 @@ static nserror plot_bitmap(const struct redraw_context *ctx,
 	int y1 = t->clip.y1;
 
 	(void) bg;
-	if (b == NULL || b->pixels == NULL || width <= 0 || height <= 0)
+	if (b == NULL || width <= 0 || height <= 0)
+		return NSERROR_OK;
+	/* Do not decode what is not visible */
+	if ((!repeat_x && (x >= x1 || x + width <= t->clip.x0)) ||
+	    (!repeat_y && (y >= y1 || y + height <= t->clip.y0)))
+		return NSERROR_OK;
+	if (!picture_prepare(b, width, height))
 		return NSERROR_OK;
 	/* Go to the first copy that can be visible */
 	if (repeat_x) {
@@ -796,7 +803,8 @@ static nserror plot_bitmap(const struct redraw_context *ctx,
 				put_picture(t, b, px, py, width, height);
 			} else {
 				const vgfx_image_t image = {
-					b->pixels, b->width, b->height, b->width
+					b->pixels, b->stored_width, b->stored_height,
+			b->stored_width
 				};
 
 				(void) vgfx_draw_image(use_context(t), &image,
