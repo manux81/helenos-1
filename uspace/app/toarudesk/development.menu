@@ -16,6 +16,7 @@ terminal /app/top,utilities-terminal,Top
 /app/uidemo,applications-generic,UI Demo
 :lua
 /app/lua -g /usr/share/lua/examples/hello.lua,applications-generic,Hello
+/app/lua -g /usr/share/lua/examples/filters.lua,image,Filters
 /app/lua -g /usr/share/lua/examples/calculator.lua,calculator,Calculator
 /app/lua -g /usr/share/lua/examples/clock.lua,clock,Clock
 /app/lua -g /usr/share/lua/examples/notepad.lua,file,Notepad

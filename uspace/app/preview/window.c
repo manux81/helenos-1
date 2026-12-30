@@ -82,6 +82,7 @@ static const item_t file_items[] = {
 	{ "~S~ave", "Ctrl-S", cmd_save },
 	{ "Save ~A~s...", "Ctrl-Shift-S", cmd_save_as },
 	{ "~E~xport...", "Ctrl-E", cmd_export },
+	{ "Edit in ~I~mage Lab", "", cmd_edit },
 	{ "", NULL, 0 },
 	{ "~P~rint...", "Ctrl-P", cmd_print },
 	{ "", NULL, 0 },

@@ -13,6 +13,7 @@ terminal /app/bdsh,utilities-terminal,Terminal
 terminal /app/nav,folder,Navigator
 /app/toaru/font-preview /usr/share/fonts/default/sans-serif,font,Font Preview
 :graphics
+/app/lua -g /usr/share/lua/image-lab.lua,image,Image Lab
 /app/preview,image,Preview
 /app/toaru/julia,julia,Julia Fractals
 /app/toaru/polygons,polygons,Polygons

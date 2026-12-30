@@ -1,0 +1,139 @@
+PICTURES FOR PROGRAMS IN LUA
+============================
+
+    local image = require "image"
+
+    local photo = image.open("/vol/DATA/My Pictures/photo.jpg")
+    local result = photo
+        :exposure(0.3)
+        :contrast(1.2)
+        :saturation(0.85)
+        :sharpen(0.4)
+        :resize(1920, 0)
+    result:save("/vol/DATA/My Pictures/result.png")
+
+A picture never changes. Each filter returns new picture which only remembers
+what should be done, pixels are computed when they are drawn or saved. So it is
+cheap to make long chains and to make them again after each change.
+
+image.open(path)      picture from PNG, JPEG, BMP, GIF, TIFF or TGA, or nil and
+                      a message
+image.from(picture)   the same from ui.image() or from a rendered picture
+image.filters(what)   table with descriptions of all filters, of a category
+                      (color, blur, geometry, composite, effect) or of one
+
+
+FILTERS
+
+All filters are methods. Parameters are a table with names, or values in the
+order from the description:
+
+    photo:gaussian_blur { radius = 4 }
+    photo:gaussian_blur(4)
+    photo:blend { image = logo, x = 20, y = 20, opacity = 0.7 }
+    photo:curves { curve = { 0, 0,  0.5, 0.6,  1, 1 } }
+
+Do not guess names and ranges. The command which prints them:
+
+    lua -e "print(require('image').describe())"
+
+or in a program:
+
+    for _, filter in ipairs(image.filters()) do
+        print(filter.id, filter.name, filter.category, filter.description)
+        for _, p in ipairs(filter.parameters) do
+            print("  ", p.name, p.type, p.default, p.min, p.max, p.unit)
+        end
+    end
+
+Types of parameters: float, int, bool, choice (a text from p.choices), color
+("#rrggbb" or a number), points (x, y, x, y, ... from 0 to 1), numbers and
+image (another picture). Wrong names and values are errors, use pcall if they
+are from the user. photo:apply(id, parameters) uses a filter by its name.
+Pixels in parameters are always those of the full picture, also in previews.
+
+
+RESULTS
+
+img:size()                    width and height, known without computing
+img:info()                    path, format, depth, alpha, dpi, source_width...
+img:pixel(x, y)               red, green, blue, alpha from 0 to 255, from (0, 0)
+img:histogram()               { red, green, blue, light }, 256 counts in each
+img:source()                  the picture without filters
+img:save(path, quality)       PNG, JPEG, BMP or TIFF by the end of the name,
+                              quality 1 to 100 is for JPEG. True, or nil and a
+                              message
+img:render(request)           pixels which can be drawn by g:image()
+
+The request is a table, all fields are optional: width and height where the
+picture should fit (it is never enlarged), or scale up to 1, and x, y, w, h of
+the needed part in that scale. Only that part is computed. Always give the
+size, a picture from a camera is large.
+
+These functions wait. In a window use those which do not:
+
+    local job = img:start_save(path)      start_render, start_histogram too
+    job:done()  job:progress()  job:cancel()
+    job:result()                          what the other function returns
+
+image.start_open(path) returns a job too, its picture is image.opened(job).
+image.histogram(picture) counts a rendered picture, it is fast.
+
+
+PICTURES IN A WINDOW
+
+image.view() computes pictures in the background, only the last request is
+finished. It is right for sliders:
+
+    local picture
+    local view = image.view(function(result, request, seconds)
+        picture = result or picture       -- result is nil after an error
+    end)
+    local canvas = win:canvas { x = 14, y = 14, w = -14, h = -80,
+        own_colors = true,
+        on_draw = function(g, w, h)
+            if picture then g:image(picture, 0, 0) end
+        end }
+    local function update()
+        local _, _, w, h = canvas:place()
+        view:show(photo:gaussian_blur(radius.value), { width = w, height = h })
+    end
+    radius.on_change = update
+
+An example is in /usr/share/lua/examples/filters.lua.
+
+
+PIPELINES
+
+A list of filters which can be edited, saved and used for more pictures:
+
+    local pipeline = image.pipeline()
+    pipeline:add("exposure", { value = 0.5 })
+    pipeline:add("vignette", { intensity = 0.3 }, 1)    before the first one
+    local output = pipeline:apply(photo)
+
+pipeline:count()                     pipeline:get(i)   { id, name, enabled,
+                                                         parameters }
+pipeline:set(i, name, value)         pipeline:enable(i, true or false)
+pipeline:move(from, to)              pipeline:remove(i)
+pipeline:undo(), pipeline:redo()     pipeline:can_undo(), pipeline:can_redo()
+pipeline:commit()                    changes of one value which follow each
+                                     other are one step of undo until this
+pipeline:apply(img, n)               only the first n filters
+pipeline:text()                      JSON, for ui.save or a file
+image.pipeline(text)                 from JSON, or nil and a message
+
+JSON is an array of { "id", "enabled", "parameters" }. Other pictures are
+in it as paths.
+
+When one filter of a long list is being changed, keep the picture before it:
+    view:show(pipeline:apply(photo), { width = w, height = h,
+        keep = pipeline:apply(photo, i - 1) })
+
+
+LIMITS
+
+Pictures can have 64 million pixels. Colors are computed in 32-bit floating
+point numbers, files are read and written with 8 bits per channel and as sRGB,
+color profiles in files are ignored. From GIF and TIFF only the first picture
+is used.

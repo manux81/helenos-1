@@ -44,6 +44,7 @@
 #include <tinput.h>
 #include "core.h"
 #include "settings.h"
+#include "luaimage.h"
 #include "luaport.h"
 #include "tcp.h"
 
@@ -131,6 +132,8 @@ static lua_State *create_state(void)
 	lua_setfield(L, -2, "helenos.preview");
 	lua_pushcfunction(L, settings_module_open);
 	lua_setfield(L, -2, "helenos.settings");
+	lua_pushcfunction(L, image_module_open);
+	lua_setfield(L, -2, "helenos.imagefx");
 	lua_pushcfunction(L, port_module_open);
 	lua_setfield(L, -2, "helenos.port");
 	lua_pushcfunction(L, tcp_module_open);

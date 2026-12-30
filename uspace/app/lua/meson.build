@@ -1,6 +1,6 @@
 # Lua interpreter with windows
 
-deps = [ 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
+deps = [ 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
     'deskcfg', 'inet', 'settings', 'ssh', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
@@ -14,6 +14,7 @@ src = files(
 	'settings.c',
 	'style.c',
 	'system.c',
+	'luaimage.c',
 	'luaport.c',
 	'tcp.c',
 )
@@ -56,6 +57,9 @@ installed_data += [
 	{ 'src': 'share/settings/privacy.lua', 'name': 'privacy.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/system.lua', 'name': 'system.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/view.lua', 'name': 'view.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/image.lua', 'name': 'image.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/image-lab.lua', 'name': 'image-lab.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/image.txt', 'name': 'image.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/widgets/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/widgets' },
 	{ 'src': 'share/widgets/monitor.lua', 'name': 'monitor.lua', 'dir': '/usr/share/lua/widgets' },
@@ -63,6 +67,7 @@ installed_data += [
 	{ 'src': 'share/widgets/weather.lua', 'name': 'weather.lua', 'dir': '/usr/share/lua/widgets' },
 	{ 'src': 'share/examples/calculator.lua', 'name': 'calculator.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/examples' },
+	{ 'src': 'share/examples/filters.lua', 'name': 'filters.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/hello.lua', 'name': 'hello.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/notepad.lua', 'name': 'notepad.lua', 'dir': '/usr/share/lua/examples' },
 	{ 'src': 'share/examples/paint.lua', 'name': 'paint.lua', 'dir': '/usr/share/lua/examples' },

@@ -2249,6 +2249,10 @@ end
 
 -- Where documents for the user belong. Every application has its directory
 -- there, it stays when the application is deleted.
+function ui.pictures_dir()
+	return find_dir("My Pictures")
+end
+
 function ui.documents_dir()
 	local dir = find_dir("Documents")
 	local name = dir and program_dir() and program_dir():match("[^/]+$")
@@ -2464,6 +2468,75 @@ function ui.prompt(title, text, value, password)
 		on_click = function() w:close() end }
 	w:button { x = -104, y = -44, w = 90, text = "OK", primary = true,
 		on_click = accept }
+	run_modal(w)
+	return answer
+end
+
+-- Choose an existing file, returns its path or nil. Table types has endings of
+-- names, for example { "png", "jpg" }. The directory is optional.
+function ui.open_file(title, types, dir)
+	local w = ui.window { title = title, width = 560, height = 430,
+		icon = "open", resizable = true }
+	local allowed, answer = nil, nil
+	if types then
+		allowed = {}
+		for _, t in ipairs(types) do allowed[t:lower()] = true end
+	end
+	local path, list
+	local function show(where)
+		local files = core.list_dir(where == "" and "/" or where)
+		if not files then return end
+		dir = where
+		local items = {}
+		for _, f in ipairs(files) do
+			local ending = f.name:match("%.([^.]+)$") or ""
+			if f.dir or not allowed or allowed[ending:lower()] then
+				items[#items + 1] = { text = f.name, dir = f.dir,
+					icon = f.dir and "folder" or "file" }
+			end
+		end
+		table.sort(items, function(a, b)
+			if a.dir ~= b.dir then return a.dir end
+			return a.text:lower() < b.text:lower()
+		end)
+		if dir ~= "" then
+			table.insert(items, 1, { text = "..", dir = true, icon = "up" })
+		end
+		list.items, list.selected, list.top = items, nil, 0
+		path.text = dir .. "/"
+		path.cursor = #path.text + 1
+		touch()
+	end
+	local function open()
+		local text = path.text:gsub("(.)/+$", "%1")
+		if core.list_dir(text) then return show(text == "/" and "" or text) end
+		answer = text
+		w:close()
+	end
+	local function choose(_, _, item)
+		if item.text == ".." then
+			return show(dir:match("^(.*)/[^/]*$") or "")
+		elseif item.dir then
+			return show(dir .. "/" .. item.text)
+		end
+		open()
+	end
+	list = w:list { x = 14, y = 14, w = -14, h = -100,
+		on_open = choose,
+		on_select = function(_, _, item)
+			if item.text ~= ".." then
+				path.text = dir .. "/" .. item.text
+				path.cursor = #path.text + 1
+			end
+		end }
+	path = w:field { x = 14, y = -90, w = -14, name = "Path", on_enter = open }
+	w:button { x = -204, y = -44, w = 90, text = "Cancel",
+		on_click = function() w:close() end }
+	w:button { x = -104, y = -44, w = 90, text = "Open", primary = true,
+		on_click = open }
+	local start = (dir or "/vol"):gsub("/+$", "")
+	show("")
+	show(start)
 	run_modal(w)
 	return answer
 end

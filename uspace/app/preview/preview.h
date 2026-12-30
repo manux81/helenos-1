@@ -285,6 +285,7 @@ typedef enum {
 	cmd_save,
 	cmd_save_as,
 	cmd_export,
+	cmd_edit,
 	cmd_print,
 	cmd_quit,
 	cmd_undo,

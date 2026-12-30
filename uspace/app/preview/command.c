@@ -42,10 +42,14 @@
 #include <stdlib.h>
 #include <str.h>
 #include <str_error.h>
+#include <task.h>
 #include <ui/list.h>
 #include <vfs/vfs.h>
 #include <vgfx/fix.h>
 #include "preview.h"
+
+#define LUA "/app/lua"
+#define IMAGE_LAB "/usr/share/lua/image-lab.lua"
 
 enum {
 	/** Resolution of exported pages */
@@ -749,6 +753,8 @@ bool command_enabled(const app_t *app, command_t cmd)
 	case cmd_page_delete:
 	case cmd_extract:
 		return more;
+	case cmd_edit:
+		return ready && !pdf && !more && document->path != NULL;
 	case cmd_crop:
 		return ready && !pdf && !more && document->area_selected;
 	case cmd_uncrop:
@@ -1086,6 +1092,10 @@ void command(app_t *app, command_t cmd)
 		new_name(document, "", extension(document->kind, ask_export),
 		    path, sizeof(path));
 		ask_for(app, ask_export, document, path);
+		break;
+	case cmd_edit:
+		(void) task_spawnl(NULL, NULL, LUA, LUA, "-g", IMAGE_LAB,
+		    document->path, NULL);
 		break;
 	case cmd_print:
 	{

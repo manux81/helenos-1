@@ -29,6 +29,8 @@ ui.after(seconds, func)       call func once
 ui.message(title, text)       show a message and wait
 ui.ask(title, text)           question, returns true or false
 ui.prompt(title, text, value) ask for a text, returns nil if it was cancelled
+ui.open_file(title, types, dir)       choose a file, returns its path or nil,
+                              types are endings: { "png", "jpg" }
 ui.image(path)                load PNG, JPEG or BMP, or return nil and a message
 ui.clipboard(text)            put a text to the clipboard, without text get it
 ui.text_width(text, size, font)
@@ -38,6 +40,7 @@ ui.save(name, table)          keep data of the program on the disk
 ui.load(name, default)        get them back, or the default
 ui.data_dir()                 directory for other files of the program
 ui.documents_dir()            directory for documents of the user
+ui.pictures_dir()             directory for pictures of the user
 ui.list_dir(path)             table of { name, dir, size }
 ui.make_dir(path)             create a directory
 ui.apps_dir()                 where applications are installed, or nil
@@ -277,6 +280,13 @@ The first line says the name and the icon:
 Install in the Lua Editor does it. App.ai opens, edits and removes them and
 goes back to older versions. See
 /usr/share/lua/examples/shopping.lua for a complete application.
+
+
+PICTURES
+
+Module image opens, changes and saves pictures: 44 filters for colors, blur,
+size, compositing and effects, see /usr/share/lua/image.txt. Do not write
+filters again and do not count pixels in Lua, it would be slow.
 
 
 PRINTING
