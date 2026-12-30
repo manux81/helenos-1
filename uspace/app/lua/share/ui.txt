@@ -169,7 +169,7 @@ g:circle(x, y, radius, color)            filled
 g:circle(x, y, radius, color, width)     only its outline
 g:text(x, y, text, color, size, font, width)
 g:icon(name, x, y, size, color)
-g:image(image, x, y, w, h)
+g:image(image, x, y, w, h, sharp)        sharp = true keeps pixels as squares
 g:part(x, y, w, h)                       canvas for a part, clips drawing
 
 Icons: folder file code calculator image clock star config home help lock check
@@ -280,6 +280,40 @@ The first line says the name and the icon:
 Install in the Lua Editor does it. App.ai opens, edits and removes them and
 goes back to older versions. See
 /usr/share/lua/examples/shopping.lua for a complete application.
+
+
+SCREEN
+
+Programs can read what is on the screen, for example a color meter, a magnifier
+or screenshots. The user has to allow it once for each program:
+
+    local access = ui.screen_access("Shows the color under the mouse")
+
+It is "allowed", "denied" (do not ask again, it can be changed in Settings,
+Privacy & Security) or "asked": the system asks in its own window, call it again
+later, for example from a timer. The answer is kept for the next start.
+
+ui.screen_size()                    width and height
+ui.mouse_position()                 x and y on the whole screen, always allowed
+ui.screen_pixel(x, y)               red, green, blue from 0 to 255
+ui.screen_capture(x, y, w, h)       picture without the mouse pointer. Pixels
+                                    out of the screen are transparent
+
+The last two return nil and a message if it is not allowed. The picture has
+picture:pixel(x, y), from (0, 0), returns red, green, blue, alpha, and
+picture:size(). It can be drawn by g:image() and changed or saved after
+image.from(picture), see image.txt. Read only the part which is needed, it is
+fast enough for a timer with 1 / 30 s:
+
+    ui.timer(1 / 30, function()
+        local x, y = ui.mouse_position()
+        lens = ui.screen_capture(x - 8, y - 8, 17, 17)
+    end)
+    -- in on_draw of a canvas with own_colors = true
+    if lens then g:image(lens, 0, 0, 170, 170, true) end
+
+Only keys and clicks in windows of the program are its events. To keep a color
+use a key while its window is active, or a button.
 
 
 PICTURES

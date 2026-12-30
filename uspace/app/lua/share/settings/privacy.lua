@@ -2,6 +2,7 @@
 
 local ui = require "ui"
 local desktop = require "helenos.desktop"
+local screen = require "helenos.screen"
 local settings = require "helenos.settings"
 local try = require("settings.view").try
 
@@ -89,7 +90,7 @@ local ssh_page = { name = "SSH", live = true, build = function(p)
 end }
 
 return { name = "Privacy & Security", icon = "shield", live = true,
-	keywords = "permissions remote access ssh telnet history recent",
+	keywords = "permissions screen capture remote access ssh telnet history recent",
 	build = function(p)
 		p:group("Remote Access")
 		p:link { title = "SSH", icon = "lock", page = ssh_page,
@@ -110,6 +111,23 @@ return { name = "Privacy & Security", icon = "shield", live = true,
 			"Applications ask you first, see Startup Applications in Apps",
 			value = waiting > 0 and waiting .. " waiting" or
 				allowed .. " allowed" }
+
+		for _, program in ipairs(screen.list() or {}) do
+			p:menu { title = program.path:match("([^/]*)%.lua$") or
+				program.path, icon = "image", text = program.allowed and
+				"Can read the whole screen" or "Cannot read the screen",
+				items = {
+					{ text = program.allowed and "Do Not Allow" or "Allow",
+						icon = program.allowed and "close" or "check",
+						on_click = function()
+							try(screen.set(program.path,
+								not program.allowed))
+						end },
+					{ text = "Ask Again", icon = "help",
+						on_click = function()
+							try(screen.set(program.path))
+						end } } }
+		end
 
 		p:group("History")
 		local files = recent_files()

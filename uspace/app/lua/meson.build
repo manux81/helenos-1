@@ -6,6 +6,7 @@ deps = [ 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 c_args += [ '-DHELENOS_RELEASE=' + HELENOS_RELEASE, '-DHELENOS_COPYRIGHT=' + HELENOS_COPYRIGHT, '-DHELENOS_CODENAME=' + HELENOS_CODENAME ]
 src = files(
+	'capture.c',
 	'core.c',
 	'desktop.c',
 	'drawlist.c',
@@ -17,6 +18,7 @@ src = files(
 	'system.c',
 	'luaimage.c',
 	'luaport.c',
+	'luascreen.c',
 	'tcp.c',
 )
 
@@ -41,6 +43,7 @@ installed_data += [
 	{ 'src': 'share/system-report.lua', 'name': 'system-report.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/startup-ask.lua', 'name': 'startup-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings.lua', 'name': 'settings.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/screen-ask.lua', 'name': 'screen-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings-ask.lua', 'name': 'settings-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings.txt', 'name': 'settings.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings/network.lua', 'name': 'network.lua', 'dir': '/usr/share/lua/settings' },

@@ -76,6 +76,18 @@ typedef struct {
 /** It is disabled after so many failures */
 #define STARTUP_FAILURES 3
 
+/** Decision of the user about a program */
+typedef struct {
+	char path[256];
+	/** It can read pixels of the whole screen */
+	bool allowed;
+} screen_access_t;
+
+extern errno_t screen_access_load(screen_access_t **, size_t *);
+extern errno_t screen_access_find(const char *, bool *);
+extern errno_t screen_access_put(const char *, bool);
+extern errno_t screen_access_remove(const char *);
+
 extern errno_t deskcfg_open_dir(void);
 extern errno_t deskcfg_set_dir(const char *);
 extern const char *deskcfg_get_dir(void);

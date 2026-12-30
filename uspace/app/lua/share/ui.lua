@@ -4,6 +4,7 @@
 
 local core = require "helenos.core"
 local port = require "helenos.port"
+local screen = require "helenos.screen"
 
 local desktop = require "helenos.desktop"
 
@@ -2249,6 +2250,21 @@ end
 
 -- Where documents for the user belong. Every application has its directory
 -- there, it stays when the application is deleted.
+-- Screen: the user has to allow it, screen_access() asks him. It returns
+-- "allowed", "denied" or "asked", which means that there is no answer yet.
+ui.screen_access = screen.request
+ui.screen_capture = screen.capture
+ui.mouse_position = screen.pointer
+ui.screen_size = core.screen
+
+function ui.screen_pixel(x, y)
+	local picture, message = screen.capture(x, y, 1, 1)
+	if not picture then return nil, message end
+	local r, g, b, a = picture:pixel(0, 0)
+	if a == 0 then return nil, "it is not on the screen" end
+	return r, g, b
+end
+
 function ui.pictures_dir()
 	return find_dir("My Pictures")
 end

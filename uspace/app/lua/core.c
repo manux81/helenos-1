@@ -1094,7 +1094,7 @@ static int canvas_icon(lua_State *L)
 	return 1;
 }
 
-/** image(image, x, y, w, h) */
+/** image(image, x, y, w, h, sharp): sharp keeps pixels as squares */
 static int canvas_image(lua_State *L)
 {
 	static uint64_t last_number;
@@ -1117,6 +1117,7 @@ static int canvas_image(lua_State *L)
 	command.v[1] = y;
 	command.v[2] = w;
 	command.v[3] = h;
+	command.v[4] = lua_toboolean(L, 7);
 	add_command(L, c, &command, x, y, x + w, y + h, NULL, 0);
 
 	/* It must not be freed before the window is painted */
@@ -1184,8 +1185,35 @@ static int image_size(lua_State *L)
 	return 2;
 }
 
+/** pixel(x, y): red, green, blue and alpha from 0 to 255 */
+static int image_pixel(lua_State *L)
+{
+	core_image_t *image = luaL_checkudata(L, 1, CORE_IMAGE);
+	lua_Integer x = luaL_checkinteger(L, 2);
+	lua_Integer y = luaL_checkinteger(L, 3);
+	uint32_t pixel;
+	uint32_t a;
+
+	luaL_argcheck(L, x >= 0 && x < image->sprite.width, 2,
+	    "it is not in the picture");
+	luaL_argcheck(L, y >= 0 && y < image->sprite.height, 3,
+	    "it is not in the picture");
+	pixel = image->sprite.bitmap[y * image->sprite.width + x];
+	a = image->sprite.alpha == ALPHA_OPAQUE ? 255 : pixel >> 24;
+	for (int shift = 16; shift >= 0; shift -= 8) {
+		uint32_t c = pixel >> shift & 0xff;
+
+		/* Colors are multiplied by alpha */
+		lua_pushinteger(L, a == 0 ? 0 : a == 255 || c * 255 / a > 255 ?
+		    c : c * 255 / a);
+	}
+	lua_pushinteger(L, a);
+	return 4;
+}
+
 static const luaL_Reg image_methods[] = {
 	{ "size", image_size },
+	{ "pixel", image_pixel },
 	{ NULL, NULL }
 };
 

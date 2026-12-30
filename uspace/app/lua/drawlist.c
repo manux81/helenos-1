@@ -334,6 +334,30 @@ static void paint_path(const draw_command_t *command, const double *points,
 	vgfx_context_destroy(vector);
 }
 
+/** Paint a picture of another size without smoothing. */
+static void paint_squares(const sprite_t *sprite, gfx_context_t *ctx, int x,
+    int y, int w, int h)
+{
+	area_t part = { x, y, x + w, y + h };
+	area_t whole = { 0, 0, ctx->width, ctx->height };
+
+	part = area_common(&part, &whole);
+	for (int j = part.top; j < part.bottom; j++) {
+		const uint32_t *src = sprite->bitmap + (size_t) sprite->width *
+		    ((int64_t) (j - y) * sprite->height / h);
+		uint32_t *row = &GFX(ctx, 0, j);
+
+		for (int i = part.left; i < part.right; i++) {
+			uint32_t pixel = src[(int64_t) (i - x) * sprite->width /
+			    w];
+
+			row[i] = sprite->alpha == ALPHA_OPAQUE ?
+			    THEME_OPAQUE(pixel) : alpha_blend_rgba(row[i],
+			    pixel);
+		}
+	}
+}
+
 /** Paint one command.
  *
  * @param command Command
@@ -399,6 +423,9 @@ static void paint(const draw_command_t *command, const char *data,
 		if (v[2] == command->sprite->width &&
 		    v[3] == command->sprite->height) {
 			draw_sprite(ctx, command->sprite, x + v[0], y + v[1]);
+		} else if (v[4] != 0) {
+			paint_squares(command->sprite, ctx, x + v[0], y + v[1],
+			    v[2], v[3]);
 		} else {
 			draw_sprite_scaled(ctx, command->sprite, x + v[0],
 			    y + v[1], v[2], v[3]);
