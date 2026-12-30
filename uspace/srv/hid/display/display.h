@@ -107,6 +107,7 @@ extern void ds_display_crop_floating(gfx_rect_t *, gfx_rect_t *);
 extern gfx_context_t *ds_display_get_gc(ds_display_t *);
 extern errno_t ds_display_paint_bg(ds_display_t *, gfx_rect_t *);
 extern errno_t ds_display_paint(ds_display_t *, gfx_rect_t *);
+extern errno_t ds_display_capture(ds_display_t *, gfx_rect_t *, uint32_t *);
 
 #endif
 

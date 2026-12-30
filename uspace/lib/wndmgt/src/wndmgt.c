@@ -41,6 +41,7 @@
 #include <ipc/wndmgt.h>
 #include <ipc/services.h>
 #include <loc.h>
+#include <macros.h>
 #include <mem.h>
 #include <stdlib.h>
 #include "../private/wndmgt.h"
@@ -450,6 +451,28 @@ errno_t wndmgt_arrange_windows(wndmgt_t *wndmgt)
 
 	exch = async_exchange_begin(wndmgt->sess);
 	rc = async_req_0_0(exch, WNDMGT_ARRANGE_WINDOWS);
+	async_exchange_end(exch);
+	return rc;
+}
+
+/** Allow a task to read pixels of the whole display.
+ *
+ * Only programs which have asked the user should do it. The task has to be
+ * connected to the display server.
+ *
+ * @param wndmgt Window management session
+ * @param task Task or zero for all of them
+ * @param allow @c false takes the permission back
+ * @return EOK on success, ENOENT if there is no such task or an error code
+ */
+errno_t wndmgt_allow_capture(wndmgt_t *wndmgt, task_id_t task, bool allow)
+{
+	async_exch_t *exch;
+	errno_t rc;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	rc = async_req_3_0(exch, WNDMGT_ALLOW_CAPTURE, LOWER32(task),
+	    UPPER32(task), allow);
 	async_exchange_end(exch);
 	return rc;
 }

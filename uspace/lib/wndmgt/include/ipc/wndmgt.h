@@ -50,6 +50,7 @@ typedef enum {
 	WNDMGT_GET_WINDOW_MENU,
 	WNDMGT_SELECT_MENU,
 	WNDMGT_ARRANGE_WINDOWS,
+	WNDMGT_ALLOW_CAPTURE
 } wndmgt_request_t;
 
 typedef enum {

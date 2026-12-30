@@ -56,6 +56,8 @@ typedef struct ds_client {
 	void *cb_arg;
 	/** Task to which the client belongs or zero */
 	task_id_t task_id;
+	/** It can read pixels of the whole display */
+	bool capture;
 	/** Link to @c display->clients */
 	link_t lclients;
 	/** Windows (of ds_window_t) */

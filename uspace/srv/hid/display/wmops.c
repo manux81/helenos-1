@@ -55,6 +55,7 @@ static errno_t dispwm_show_menus(void *, bool);
 static errno_t dispwm_get_window_menu(void *, sysarg_t, char **);
 static errno_t dispwm_select_menu(void *, sysarg_t, unsigned);
 static errno_t dispwm_arrange_windows(void *);
+static errno_t dispwm_allow_capture(void *, task_id_t, bool);
 
 wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_list = dispwm_get_window_list,
@@ -68,6 +69,7 @@ wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_menu = dispwm_get_window_menu,
 	.select_menu = dispwm_select_menu,
 	.arrange_windows = dispwm_arrange_windows,
+	.allow_capture = dispwm_allow_capture
 };
 
 /** Get window list.
@@ -375,6 +377,37 @@ static errno_t dispwm_get_event(void *arg, wndmgt_ev_t *ev)
 
 	ds_display_lock(wmclient->display);
 	rc = ds_wmclient_get_event(wmclient, ev);
+	ds_display_unlock(wmclient->display);
+	return rc;
+}
+
+/** Allow a task to read pixels of the display.
+ *
+ * @param arg Argument (WM client)
+ * @param task Task or zero for all of them
+ * @param allow @c false takes the permission back
+ * @return EOK on success or ENOENT if the task does not use this display
+ */
+static errno_t dispwm_allow_capture(void *arg, task_id_t task, bool allow)
+{
+	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
+	ds_client_t *client;
+	errno_t rc = task == 0 ? EOK : ENOENT;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_allow_capture()");
+
+	/* It would not be known who can do it */
+	if (task == 0 && allow)
+		return EINVAL;
+	ds_display_lock(wmclient->display);
+	client = ds_display_first_client(wmclient->display);
+	while (client != NULL) {
+		if (task == 0 || client->task_id == task) {
+			client->capture = allow;
+			rc = EOK;
+		}
+		client = ds_display_next_client(client);
+	}
 	ds_display_unlock(wmclient->display);
 	return rc;
 }

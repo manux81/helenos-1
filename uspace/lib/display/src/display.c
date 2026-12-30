@@ -975,5 +975,69 @@ static errno_t display_get_window(display_t *display, sysarg_t wnd_id,
 	return ENOENT;
 }
 
+/** Get position of the pointer on the display.
+ *
+ * @param display Display
+ * @param pos Place to store it
+ * @return EOK on success or an error code
+ */
+errno_t display_get_pointer(display_t *display, gfx_coord2_t *pos)
+{
+	async_exch_t *exch;
+	sysarg_t x, y;
+	errno_t rc;
+
+	exch = async_exchange_begin(display->sess);
+	rc = async_req_0_2(exch, DISPLAY_GET_POINTER, &x, &y);
+	async_exchange_end(exch);
+	if (rc == EOK) {
+		pos->x = (int) x;
+		pos->y = (int) y;
+	}
+	return rc;
+}
+
+/** Get pixels of the display without the pointer.
+ *
+ * Only tasks chosen by wndmgt_allow_capture() can do it. Large rectangles are
+ * transferred by parts, windows can change between them.
+ *
+ * @param display Display
+ * @param rect Rectangle, it can be partially outside of the display
+ * @param pixels Place for pixels 0xAARRGGBB, those outside are zero
+ * @return EOK on success, EPERM if it is not allowed or an error code
+ */
+errno_t display_capture(display_t *display, gfx_rect_t *rect, uint32_t *pixels)
+{
+	size_t width = rect->p1.x - rect->p0.x;
+	size_t max = DATA_XFER_LIMIT / sizeof(uint32_t) / width;
+
+	if (rect->p1.x <= rect->p0.x || rect->p1.y <= rect->p0.y || max == 0)
+		return EINVAL;
+	for (gfx_coord_t y = rect->p0.y; y < rect->p1.y;) {
+		size_t rows = rect->p1.y - y;
+		async_exch_t *exch;
+		errno_t rc, retval;
+		aid_t req;
+
+		if (rows > max)
+			rows = max;
+		exch = async_exchange_begin(display->sess);
+		req = async_send_4(exch, DISPLAY_CAPTURE, rect->p0.x, y, width,
+		    rows, NULL);
+		rc = async_data_read_start(exch, pixels, width * rows *
+		    sizeof(uint32_t));
+		async_exchange_end(exch);
+		async_wait_for(req, &retval);
+		if (retval != EOK)
+			return retval;
+		if (rc != EOK)
+			return rc;
+		pixels += width * rows;
+		y += rows;
+	}
+	return EOK;
+}
+
 /** @}
  */

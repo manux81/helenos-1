@@ -38,6 +38,7 @@
 #include <errno.h>
 #include <io/log.h>
 #include <ipc/wndmgt.h>
+#include <macros.h>
 #include <mem.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -280,6 +281,19 @@ static void wndmgt_arrange_windows_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void wndmgt_allow_capture_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	task_id_t task = MERGE_LOUP32(ipc_get_arg1(icall),
+	    ipc_get_arg2(icall));
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->allow_capture != NULL) {
+		rc = srv->ops->allow_capture(srv->arg, task,
+		    ipc_get_arg3(icall) != 0);
+	}
+	async_answer_0(icall, rc);
+}
+
 static void wndmgt_get_window_menu_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 {
 	ipc_call_t call;
@@ -412,6 +426,9 @@ void wndmgt_conn(ipc_call_t *icall, wndmgt_srv_t *srv)
 			break;
 		case WNDMGT_ARRANGE_WINDOWS:
 			wndmgt_arrange_windows_srv(srv, &call);
+			break;
+		case WNDMGT_ALLOW_CAPTURE:
+			wndmgt_allow_capture_srv(srv, &call);
 			break;
 		case WNDMGT_GET_EVENT:
 			wndmgt_get_event_srv(srv, &call);

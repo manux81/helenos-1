@@ -66,6 +66,8 @@ static errno_t disp_window_drop(void *, sysarg_t, gfx_coord2_t *,
 static errno_t disp_window_get_drop(void *, sysarg_t, char **);
 static errno_t disp_set_appearance(void *, uint32_t);
 static errno_t disp_window_set_menu(void *, sysarg_t, const char *);
+static errno_t disp_get_pointer(void *, gfx_coord2_t *);
+static errno_t disp_capture(void *, gfx_rect_t *, uint32_t *);
 
 display_ops_t display_srv_ops = {
 	.window_create = disp_window_create,
@@ -86,7 +88,9 @@ display_ops_t display_srv_ops = {
 	.window_drop = disp_window_drop,
 	.window_get_drop = disp_window_get_drop,
 	.set_appearance = disp_set_appearance,
-	.window_set_menu = disp_window_set_menu
+	.window_set_menu = disp_window_set_menu,
+	.get_pointer = disp_get_pointer,
+	.capture = disp_capture
 };
 
 static errno_t disp_window_create(void *arg, display_wnd_params_t *params,
@@ -456,6 +460,31 @@ static errno_t disp_get_info(void *arg, display_info_t *info)
 	ds_display_get_info(client->display, info);
 	ds_display_unlock(client->display);
 	return EOK;
+}
+
+static errno_t disp_get_pointer(void *arg, gfx_coord2_t *pos)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+	ds_seat_t *seat;
+
+	ds_display_lock(client->display);
+	seat = ds_display_default_seat(client->display);
+	if (seat != NULL)
+		*pos = seat->pntpos;
+	ds_display_unlock(client->display);
+	return seat != NULL ? EOK : ENOENT;
+}
+
+static errno_t disp_capture(void *arg, gfx_rect_t *rect, uint32_t *pixels)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+	errno_t rc = EPERM;
+
+	ds_display_lock(client->display);
+	if (client->capture)
+		rc = ds_display_capture(client->display, rect, pixels);
+	ds_display_unlock(client->display);
+	return rc;
 }
 
 /** @}

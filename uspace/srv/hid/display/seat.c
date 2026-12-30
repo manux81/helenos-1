@@ -49,7 +49,6 @@
 #include "window.h"
 #include "wmclient.h"
 
-static void ds_seat_get_pointer_rect(ds_seat_t *, gfx_rect_t *);
 static errno_t ds_seat_repaint_pointer(ds_seat_t *, gfx_rect_t *);
 
 /** Create seat.

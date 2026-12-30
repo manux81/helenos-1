@@ -38,6 +38,7 @@
 #include <gfx/context.h>
 #include <gfx/render.h>
 #include <io/log.h>
+#include <mem.h>
 #include <memgfx/memgc.h>
 #include <stdlib.h>
 #include <str.h>
@@ -1372,16 +1373,15 @@ static errno_t ds_display_update(ds_display_t *disp)
 	return EOK;
 }
 
-/** Paint display.
+/** Paint display without pointers to the back buffer.
  *
  * @param display Display
  * @param rect Bounding rectangle or @c NULL to repaint entire display
  */
-errno_t ds_display_paint(ds_display_t *disp, gfx_rect_t *rect)
+static errno_t ds_display_paint_windows(ds_display_t *disp, gfx_rect_t *rect)
 {
 	errno_t rc;
 	ds_window_t *wnd;
-	ds_seat_t *seat;
 
 	/* Paint background */
 	rc = ds_display_paint_bg(disp, rect);
@@ -1408,6 +1408,23 @@ errno_t ds_display_paint(ds_display_t *disp, gfx_rect_t *rect)
 		wnd = ds_display_prev_window(wnd);
 	}
 
+	return EOK;
+}
+
+/** Paint display.
+ *
+ * @param display Display
+ * @param rect Bounding rectangle or @c NULL to repaint entire display
+ */
+errno_t ds_display_paint(ds_display_t *disp, gfx_rect_t *rect)
+{
+	errno_t rc;
+	ds_seat_t *seat;
+
+	rc = ds_display_paint_windows(disp, rect);
+	if (rc != EOK)
+		return rc;
+
 	/* Paint pointers */
 	seat = ds_display_first_seat(disp);
 	while (seat != NULL) {
@@ -1419,6 +1436,75 @@ errno_t ds_display_paint(ds_display_t *disp, gfx_rect_t *rect)
 	}
 
 	return ds_display_update(disp);
+}
+
+/** Paint what is below pointers in a rectangle or paint them again.
+ *
+ * @param disp Display
+ * @param rect Rectangle
+ * @param show @c true to paint pointers
+ */
+static errno_t ds_display_show_pointers(ds_display_t *disp, gfx_rect_t *rect,
+    bool show)
+{
+	ds_seat_t *seat;
+	gfx_rect_t pointer;
+	gfx_rect_t common;
+	errno_t rc = EOK;
+
+	seat = ds_display_first_seat(disp);
+	while (seat != NULL && rc == EOK) {
+		ds_seat_get_pointer_rect(seat, &pointer);
+		gfx_rect_clip(&pointer, rect, &common);
+		if (!gfx_rect_is_empty(&common)) {
+			rc = show ? ds_display_paint(disp, &common) :
+			    ds_display_paint_windows(disp, &common);
+		}
+		seat = ds_display_next_seat(seat);
+	}
+	return rc;
+}
+
+/** Copy pixels of the display, without pointers.
+ *
+ * @param disp Display
+ * @param rect Rectangle, it can be partially outside of the display
+ * @param pixels Place for pixels 0xAARRGGBB, those outside are zero
+ * @return EOK on success, ENOTSUP if there is no back buffer or an error code
+ */
+errno_t ds_display_capture(ds_display_t *disp, gfx_rect_t *rect,
+    uint32_t *pixels)
+{
+	gfx_coord_t width = rect->p1.x - rect->p0.x;
+	gfx_coord_t height = rect->p1.y - rect->p0.y;
+	gfx_bitmap_alloc_t alloc;
+	gfx_rect_t common;
+	errno_t rc;
+
+	if (disp->backbuf == NULL)
+		return ENOTSUP;
+	rc = gfx_bitmap_get_alloc(disp->backbuf, &alloc);
+	if (rc != EOK)
+		return rc;
+	memset(pixels, 0, (size_t) width * height * sizeof(uint32_t));
+	gfx_rect_clip(rect, &disp->rect, &common);
+	if (gfx_rect_is_empty(&common))
+		return EOK;
+
+	/* The front buffer does not change, nobody can see it */
+	rc = ds_display_show_pointers(disp, &common, false);
+	for (gfx_coord_t y = common.p0.y; y < common.p1.y && rc == EOK; y++) {
+		const uint32_t *src = (const uint32_t *) ((uint8_t *)
+		    alloc.pixels + (y - disp->rect.p0.y) * alloc.pitch);
+		uint32_t *dst = pixels + (size_t) width * (y - rect->p0.y);
+
+		for (gfx_coord_t x = common.p0.x; x < common.p1.x; x++) {
+			dst[x - rect->p0.x] = 0xff000000 |
+			    src[x - disp->rect.p0.x];
+		}
+	}
+	(void) ds_display_show_pointers(disp, &common, true);
+	return rc;
 }
 
 /** Display invalidate callback.

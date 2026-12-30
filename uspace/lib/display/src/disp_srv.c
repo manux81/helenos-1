@@ -567,6 +567,54 @@ static void display_window_get_drop_srv(display_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void display_get_pointer_srv(display_srv_t *srv, ipc_call_t *icall)
+{
+	gfx_coord2_t pos = { 0, 0 };
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->get_pointer != NULL)
+		rc = srv->ops->get_pointer(srv->arg, &pos);
+	async_answer_2(icall, rc, pos.x, pos.y);
+}
+
+static void display_capture_srv(display_srv_t *srv, ipc_call_t *icall)
+{
+	uint32_t *pixels = NULL;
+	gfx_rect_t rect;
+	ipc_call_t call;
+	sysarg_t width = ipc_get_arg3(icall);
+	sysarg_t height = ipc_get_arg4(icall);
+	size_t size;
+	errno_t rc = EOK;
+
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+	if (width == 0 || height == 0 || width > DATA_XFER_LIMIT ||
+	    height > DATA_XFER_LIMIT || size > DATA_XFER_LIMIT ||
+	    size != width * height * sizeof(uint32_t))
+		rc = EINVAL;
+	else if (srv->ops->capture == NULL)
+		rc = ENOTSUP;
+	else if ((pixels = malloc(size)) == NULL)
+		rc = ENOMEM;
+	if (rc == EOK) {
+		rect.p0.x = (int) ipc_get_arg1(icall);
+		rect.p0.y = (int) ipc_get_arg2(icall);
+		rect.p1.x = rect.p0.x + (int) width;
+		rect.p1.y = rect.p0.y + (int) height;
+		rc = srv->ops->capture(srv->arg, &rect, pixels);
+	}
+	if (rc != EOK)
+		async_answer_0(&call, rc);
+	else
+		rc = async_data_read_finalize(&call, pixels, size);
+	free(pixels);
+	async_answer_0(icall, rc);
+}
+
 static void display_set_appearance_srv(display_srv_t *srv, ipc_call_t *icall)
 {
 	errno_t rc = ENOTSUP;
@@ -749,6 +797,12 @@ void display_conn(ipc_call_t *icall, display_srv_t *srv)
 			break;
 		case DISPLAY_WINDOW_DROP:
 			display_window_drop_srv(srv, &call);
+			break;
+		case DISPLAY_GET_POINTER:
+			display_get_pointer_srv(srv, &call);
+			break;
+		case DISPLAY_CAPTURE:
+			display_capture_srv(srv, &call);
 			break;
 		case DISPLAY_SET_APPEARANCE:
 			display_set_appearance_srv(srv, &call);
