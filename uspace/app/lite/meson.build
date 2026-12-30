@@ -35,7 +35,6 @@ src = files(
 	'main.c',
 	'port.c',
 	'project.c',
-	'restart.c',
 	'settings.c',
 	'syntax.c',
 	'view.c',

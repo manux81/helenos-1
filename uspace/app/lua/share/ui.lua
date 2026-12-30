@@ -860,22 +860,6 @@ function Editor:get_text()
 	return table.concat(self.lines, "\n")
 end
 
--- What has to be kept for ui.keep_state(), the text only if it is not in a file
-function Editor:get_state()
-	return { text = self.modified and self:get_text() or nil,
-		line = self.line, col = self.col, top = self.top }
-end
-
-function Editor:set_state(state)
-	if state.text then
-		self:set_text(state.text)
-		self.modified = true
-	end
-	self:move(state.line or 1, state.col or 1)
-	self.top = state.top or 0
-	call(self.on_change, self)
-end
-
 function Editor:row()
 	return math.ceil(self.size * LINE)
 end
@@ -2324,32 +2308,6 @@ function ui.load(name, default)
 	return default
 end
 
--- Keep the state of the program for the case that the workspace is restored,
--- for example after the start of the system. The function returns a table or
--- another value, it is called every few seconds.
-function ui.keep_state(func)
-	assert(type(func) == "function", "function expected")
-	local kept, last
-	ui.timer(2, function()
-		local ok, value = pcall(func)
-		if not ok then return end
-		local text = "return " .. serialize(value, 0) .. "\n"
-		-- Wait until the user stops writing
-		if text == last and text ~= kept then
-			kept = text
-			core.remember(text)
-		end
-		last = text
-	end).quiet = true
-end
-
--- State from the last time, or nil if the program was opened by the user
-function ui.last_state()
-	local f = package.state_file and loadfile(package.state_file, "t", {})
-	local ok, value = pcall(f or error)
-	return ok and value or nil
-end
-
 ------------------------------------------------------------------------------
 -- Checking of the layout, for those who cannot see the window
 ------------------------------------------------------------------------------
@@ -2403,6 +2361,11 @@ local function check_layout(w)
 end
 
 ui.check_layout = check_layout
+
+-- Programs made for older versions call these functions. The system does not
+-- open windows from the last time any more.
+function ui.keep_state() end
+function ui.last_state() end
 
 ------------------------------------------------------------------------------
 -- Dialogs, they wait for the user

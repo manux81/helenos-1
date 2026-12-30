@@ -83,7 +83,7 @@ static errno_t show_text(const char *path)
 
 /** Create window in this process. */
 static int run(const char *const *paths, size_t count, size_t page,
-    const char *display, bool again)
+    const char *display)
 {
 	errno_t rc;
 
@@ -110,16 +110,14 @@ static int run(const char *const *paths, size_t count, size_t page,
 		return 1;
 	}
 	ui_lock(app.ui);
-	if (again)
-		restart_open(&app, paths, count);
-	for (size_t i = 0; !again && i < count; i++) {
+	for (size_t i = 0; i < count; i++) {
 		char *path = vfs_absolutize(paths[i], NULL);
 
 		if (path != NULL)
 			command_open(&app, path, i == 0 ? page : SIZE_MAX);
 		free(path);
 	}
-	if (!again && count > 1) {
+	if (count > 1) {
 		app.current = list_get_instance(list_first(&app.documents),
 		    document_t, link);
 		window_caption(&app);
@@ -127,7 +125,6 @@ static int run(const char *const *paths, size_t count, size_t page,
 	}
 	ui_unlock(app.ui);
 	(void) remote_start(&app);
-	restart_start(&app);
 	ui_run(app.ui);
 	/* Processes of documents end when the connections do */
 	return 0;
@@ -181,15 +178,11 @@ int main(int argc, char *argv[])
 		rc = option == 's' ? ENOENT : preview_connect(false, &preview);
 		if (rc != EOK)
 			return run((const char *const *) argv + first, argc -
-			    first, page, display, false);
+			    first, page, display);
 		rc = preview_open_files(preview, (const char *const *) argv +
 		    first, argc - first, page);
 		preview_disconnect(preview);
 		return rc != EOK ? fail(argv[first], rc) : 0;
-	case 'R':
-		/* The workspace is being restored */
-		return run((const char *const *) argv + 2, argc - 2, SIZE_MAX,
-		    display, true);
 	case 't':
 		if (arg == NULL)
 			break;

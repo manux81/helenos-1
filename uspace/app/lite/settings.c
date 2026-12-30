@@ -117,8 +117,8 @@ void settings_load(settings_t *settings)
 	char path[max_path];
 	char *line;
 	char *next;
-	void *data;
-	size_t size;
+	document_t *doc;
+	char *data;
 
 	*settings = (settings_t) {
 		.width = 900,
@@ -131,8 +131,10 @@ void settings_load(settings_t *settings)
 		.highlight = true
 	};
 	if (settings_path(path, sizeof(path)) != EOK ||
-	    session_read(path, &data, &size) != EOK)
+	    document_load(path, &doc) != EOK)
 		return;
+	data = str_ndup(doc->text, doc->size);
+	document_destroy(doc);
 	for (line = data; line != NULL; line = next) {
 		next = str_chr(line, '\n');
 		if (next != NULL)
@@ -161,6 +163,20 @@ static const char *flag(bool value)
 	return value ? "true" : "false";
 }
 
+static errno_t write_settings(const char *path, const char *text)
+{
+	document_t *doc;
+	errno_t rc = document_new(&doc);
+
+	if (rc != EOK)
+		return rc;
+	rc = document_init_text(doc, text, str_size(text));
+	if (rc == EOK)
+		rc = document_save(doc, path, false);
+	document_destroy(doc);
+	return rc;
+}
+
 /** Open the file with settings, it is created if it does not exist. */
 errno_t settings_open(editor_t *ed)
 {
@@ -183,7 +199,7 @@ errno_t settings_open(editor_t *ed)
 		    flag(s->indent), flag(s->highlight), flag(s->crlf),
 		    flag(s->bom), flag(s->extension)) < 0)
 			return ENOMEM;
-		rc = session_write_file(path, text, str_size(text));
+		rc = write_settings(path, text);
 		free(text);
 		if (rc != EOK)
 			return rc;

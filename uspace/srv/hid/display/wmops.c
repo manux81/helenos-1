@@ -55,10 +55,6 @@ static errno_t dispwm_show_menus(void *, bool);
 static errno_t dispwm_get_window_menu(void *, sysarg_t, char **);
 static errno_t dispwm_select_menu(void *, sysarg_t, unsigned);
 static errno_t dispwm_arrange_windows(void *);
-static errno_t dispwm_get_window_restart(void *, sysarg_t, gfx_rect_t *,
-    char **);
-static errno_t dispwm_place_window(void *, sysarg_t, gfx_rect_t *);
-static errno_t dispwm_maximize_window(void *, sysarg_t);
 
 wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_list = dispwm_get_window_list,
@@ -72,9 +68,6 @@ wndmgt_ops_t wndmgt_srv_ops = {
 	.get_window_menu = dispwm_get_window_menu,
 	.select_menu = dispwm_select_menu,
 	.arrange_windows = dispwm_arrange_windows,
-	.get_window_restart = dispwm_get_window_restart,
-	.place_window = dispwm_place_window,
-	.maximize_window = dispwm_maximize_window
 };
 
 /** Get window list.
@@ -363,102 +356,6 @@ static errno_t dispwm_arrange_windows(void *arg)
 
 	ds_display_lock(wmclient->display);
 	rc = ds_display_arrange_windows(wmclient->display);
-	ds_display_unlock(wmclient->display);
-	return rc;
-}
-
-/** Get what is needed to open a window again.
- *
- * @param arg Argument (WM client)
- * @param wnd_id Window ID
- * @param rect Place to store rectangle of the window which is not maximized
- * @param rtext Place to store pointer to new string
- * @return EOK on success, ENOENT if it cannot be opened or an error code
- */
-static errno_t dispwm_get_window_restart(void *arg, sysarg_t wnd_id,
-    gfx_rect_t *rect, char **rtext)
-{
-	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
-	errno_t rc = ENOENT;
-	ds_window_t *wnd;
-
-	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_get_window_restart()");
-
-	ds_display_lock(wmclient->display);
-	wnd = ds_display_find_window(wmclient->display, wnd_id);
-	if (wnd != NULL && wnd->client->restart != NULL &&
-	    wnd->client->restart[0] != '\0') {
-		if ((wnd->flags & wndf_maximized) != 0) {
-			gfx_rect_translate(&wnd->normal_dpos,
-			    &wnd->normal_rect, rect);
-		} else {
-			gfx_rect_translate(&wnd->dpos, &wnd->rect, rect);
-		}
-		*rtext = ds_text_dup(wnd->client->restart);
-		rc = *rtext != NULL ? EOK : ENOMEM;
-	}
-	ds_display_unlock(wmclient->display);
-	return rc;
-}
-
-/** Set position and size of a window.
- *
- * @param arg Argument (WM client)
- * @param wnd_id Window ID
- * @param rect Rectangle on the display
- * @return EOK on success, EAGAIN if it was only moved because it was not drawn
- *         yet or an error code
- */
-static errno_t dispwm_place_window(void *arg, sysarg_t wnd_id,
-    gfx_rect_t *rect)
-{
-	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
-	errno_t rc = ENOENT;
-	ds_window_t *wnd;
-	gfx_coord2_t pos;
-
-	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_place_window()");
-
-	ds_display_lock(wmclient->display);
-	wnd = ds_display_find_window(wmclient->display, wnd_id);
-	if (wnd != NULL && !wnd->presented && wnd->bitmap != NULL) {
-		/* It can appear there, but the program cannot resize it yet */
-		pos.x = rect->p0.x - wnd->rect.p0.x;
-		pos.y = rect->p0.y - wnd->rect.p0.y;
-		ds_window_limit_pos(wnd, &pos);
-		ds_window_move(wnd, &pos);
-		rc = EAGAIN;
-	} else if (wnd != NULL) {
-		rc = ds_window_place(wnd, rect);
-		/* The display can be smaller than it was */
-		pos = wnd->dpos;
-		ds_window_limit_pos(wnd, &pos);
-		if (pos.x != wnd->dpos.x || pos.y != wnd->dpos.y)
-			ds_window_move(wnd, &pos);
-	}
-	ds_display_unlock(wmclient->display);
-	return rc;
-}
-
-/** Maximize window.
- *
- * @param arg Argument (WM client)
- * @param wnd_id Window ID
- * @return EOK on success or an error code
- */
-static errno_t dispwm_maximize_window(void *arg, sysarg_t wnd_id)
-{
-	ds_wmclient_t *wmclient = (ds_wmclient_t *)arg;
-	errno_t rc = ENOENT;
-	ds_window_t *wnd;
-
-	log_msg(LOG_DEFAULT, LVL_DEBUG, "dispwm_maximize_window()");
-
-	/* The program has to draw a picture of the new size */
-	ds_display_lock(wmclient->display);
-	wnd = ds_display_find_window(wmclient->display, wnd_id);
-	if (wnd != NULL)
-		rc = ds_client_post_maximize_event(wnd->client, wnd);
 	ds_display_unlock(wmclient->display);
 	return rc;
 }

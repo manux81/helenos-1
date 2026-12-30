@@ -125,14 +125,6 @@ typedef struct {
 
 	task_wait_t wait;
 	fid_t wfid;
-
-	/** How to start the program in this terminal again or @c NULL */
-	char *restart;
-	/** Text above the prompt of the shell or @c NULL */
-	void *saved_text;
-	size_t saved_size;
-	/** Changed since the server was told about it */
-	bool restart_changed;
 } terminal_t;
 
 /** Terminal event */
@@ -144,7 +136,7 @@ typedef struct {
 } terminal_event_t;
 
 extern errno_t terminal_create(const char *, sysarg_t, sysarg_t,
-    terminal_flags_t, const char *const *, const char *, terminal_t **);
+    terminal_flags_t, const char *, const char *, terminal_t **);
 extern void terminal_destroy(terminal_t *);
 
 #endif

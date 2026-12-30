@@ -219,17 +219,6 @@ static errno_t set_panel_menus(const setting_value_t *value)
 	    value->number != 0 ? "true" : "false");
 }
 
-static errno_t get_reopen(setting_value_t *value)
-{
-	value->number = load_flag(SESSION_SETTING, true);
-	return EOK;
-}
-
-static errno_t set_reopen(const setting_value_t *value)
-{
-	return save(SESSION_SETTING, value->number ? "true" : "false");
-}
-
 /** Get the whole configuration of the desktop. */
 void settings_desktop(settings_desktop_t *config)
 {
@@ -310,15 +299,6 @@ const setting_t settings_desktop_items[] = {
 		.type = setting_bool,
 		.get = get_clock_seconds,
 		.set = set_clock_seconds
-	},
-	{
-		.key = "desktop.reopen",
-		.name = "Reopen windows after start",
-		.text = "Remember open windows with their contents and open "
-		    "them again when the desktop starts",
-		.type = setting_bool,
-		.get = get_reopen,
-		.set = set_reopen
 	},
 	{
 		.key = "multitasking.panel_menus",

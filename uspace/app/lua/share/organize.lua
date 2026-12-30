@@ -297,7 +297,7 @@ if #moved > 0 or not read_file(LOG) then
 	write_file(LOG, table.concat(lines))
 end
 
--- Workspaces and the last searches have paths of applications
+-- The last searches and documents have paths of applications
 local function correct(path)
 	local text = read_file(path)
 	if not text then return end
@@ -311,15 +311,6 @@ local function correct(path)
 	if new ~= text then write_file(path, new) end
 end
 
-local desktop = disk .. "/AppData/Desktop"
-local places = { desktop .. "/Session" }
-for _, f in ipairs(files(desktop .. "/Workspaces")) do
-	places[#places + 1] = desktop .. "/Workspaces/" .. f.name
-end
-for _, dir in ipairs(places) do
-	correct(dir .. "/workspace.txt")
-	correct(dir .. "/workspace.bak")
-end
 correct(disk .. "/agents/recent.txt")
 correct(disk .. "/Preview/recent.txt")
 

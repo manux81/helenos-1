@@ -62,8 +62,6 @@ typedef struct ds_client {
 	list_t windows;
 	/** Event queue (of ds_window_ev_t) */
 	list_t events;
-	/** How to start the program again or @c NULL */
-	char *restart;
 } ds_client_t;
 
 #endif

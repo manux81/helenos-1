@@ -218,15 +218,6 @@ static void cb_menu(void *arg, unsigned item)
 	event_put(&ev);
 }
 
-static void cb_maximize(void *arg)
-{
-	hw_event_t ev = {
-		.type = hwe_maximize,
-		.arg = ((hw_win_t *)arg)->arg
-	};
-	event_put(&ev);
-}
-
 static display_wnd_cb_t wnd_cb = {
 	.close_event = cb_close,
 	.focus_event = cb_focus,
@@ -235,8 +226,7 @@ static display_wnd_cb_t wnd_cb = {
 	.resize_event = cb_resize,
 	.unfocus_event = cb_unfocus,
 	.appearance_event = cb_appearance,
-	.menu_event = cb_menu,
-	.maximize_event = cb_maximize
+	.menu_event = cb_menu
 };
 
 bool hw_init(int *w, int *h)
@@ -576,12 +566,6 @@ void hw_wake(void)
 	hw_event_t ev = { .type = hwe_wake };
 
 	event_put(&ev);
-}
-
-void hw_set_restart(const char *text)
-{
-	if (display != NULL)
-		(void) display_set_restart(display, text);
 }
 
 void hw_set_menu(hw_win_t *win, const char *text)

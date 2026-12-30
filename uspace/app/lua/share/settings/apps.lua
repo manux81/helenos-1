@@ -225,12 +225,6 @@ function M.build(p)
 	p:group()
 	p:link { title = "Startup Applications", icon = "power",
 		text = "What starts with the desktop", page = startup_page }
-	p:setting("desktop.reopen")
-	p:link { title = "Workspaces", icon = "windows",
-		text = "Save open windows and open them again",
-		on_click = function()
-			ui.run_program("/app/lua -g /usr/share/lua/workspaces.lua")
-		end }
 	p:link { title = "Widgets", icon = "widgets",
 		text = "What lies on the desktop", page = widgets_page }
 	p:link { title = "App.ai", icon = "star",

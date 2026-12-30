@@ -913,9 +913,6 @@ static void panel_open(void)
 	    42);
 	yutani_window_advertise_icon(yctx, panel.window, (char *) "Agents",
 	    (char *) "star");
-	/* Only the panel is opened again with the workspace */
-	toaru_set_restart(NULL, (const char *const []) {
-	    "/app/agents", "-w", NULL });
 	panel.ctx = init_graphics_yutani_double_buffer(panel.window);
 	panel.hover = -1;
 }
@@ -924,7 +921,6 @@ static void panel_close(void)
 {
 	yutani_close(yctx, panel.window);
 	release_graphics_yutani(panel.ctx);
-	toaru_set_restart(NULL, NULL);
 	panel.window = NULL;
 	panel.ctx = NULL;
 	login_stop();

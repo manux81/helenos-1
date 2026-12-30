@@ -61,9 +61,6 @@ struct wndmgt_ops {
 	errno_t (*get_window_menu)(void *, sysarg_t, char **);
 	errno_t (*select_menu)(void *, sysarg_t, unsigned);
 	errno_t (*arrange_windows)(void *);
-	errno_t (*get_window_restart)(void *, sysarg_t, gfx_rect_t *, char **);
-	errno_t (*place_window)(void *, sysarg_t, gfx_rect_t *);
-	errno_t (*maximize_window)(void *, sysarg_t);
 };
 
 extern void wndmgt_conn(ipc_call_t *, wndmgt_srv_t *);

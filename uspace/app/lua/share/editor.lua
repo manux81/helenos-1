@@ -105,8 +105,6 @@ end
 -- Window ----------------------------------------------------------------------
 
 local path = ...
-local state = ui.last_state()
-if state then path = state.path end
 local win = ui.window { title = "Lua Editor", width = 760, height = 540,
 	resizable = true, icon = "code" }
 local editor = win:editor { x = 0, y = 46, h = -132, square = true,
@@ -340,10 +338,5 @@ else
 	editor:set_text(template)
 	update()
 end
--- After the workspace is restored continue where the user was
-if state then editor:set_state(state.editor) end
-ui.keep_state(function()
-	return { path = path, editor = editor:get_state() }
-end)
 ui.run()
 os.remove(OUTPUT)

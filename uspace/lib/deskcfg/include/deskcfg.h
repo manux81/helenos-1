@@ -97,17 +97,6 @@ extern errno_t startup_save_state(const startup_entry_t *);
 extern unsigned startup_load_unfinished(void);
 extern errno_t startup_save_unfinished(unsigned);
 
-/** Name of the value which turns off restoring of the workspace */
-#define SESSION_SETTING "desktop.reopen"
-/** Directory with state of running programs */
-#define SESSION_DIR "Session"
-
-extern bool session_enabled(void);
-extern errno_t session_dir(const char *, char *, size_t);
-extern errno_t session_write_file(const char *, const void *, size_t);
-extern errno_t session_write(const char *, const void *, size_t, char **);
-extern errno_t session_read(const char *, void **, size_t *);
-
 #endif
 
 /** @}

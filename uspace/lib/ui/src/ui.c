@@ -44,7 +44,6 @@
 #include <gfx/render.h>
 #include <io/console.h>
 #include <stdbool.h>
-#include <restart.h>
 #include <stdlib.h>
 #include <str.h>
 #include <task.h>
@@ -352,32 +351,6 @@ void ui_destroy(ui_t *ui)
 	}
 
 	free(ui);
-}
-
-/** Say how to start this program again when the workspace is restored.
- *
- * Programs with a window which do not call it are started with the same
- * arguments.
- *
- * @param ui User interface
- * @param cwd Directory or @c NULL if it does not matter
- * @param argv Program and its arguments, the last one is @c NULL
- * @return EOK on success, ENOTSUP if there is nobody who would do it or
- *         an error code
- */
-errno_t ui_set_restart(ui_t *ui, const char *cwd, const char *const *argv)
-{
-	char *text = restart_format(cwd, argv);
-	errno_t rc = ENOTSUP;
-
-	if (text == NULL)
-		return ENOMEM;
-	if (ui->display != NULL)
-		rc = display_set_restart(ui->display, text);
-	else if (ui->console != NULL)
-		rc = console_set_restart(ui->console, text);
-	free(text);
-	return rc;
 }
 
 /** Resize UI after screen size change.

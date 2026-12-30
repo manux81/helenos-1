@@ -38,7 +38,6 @@
 #include <loc.h>
 #include <macros.h>
 #include <port.h>
-#include <restart.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
@@ -68,30 +67,19 @@ const char *port_get(const port_request_t *request, const char *name)
 static errno_t run(char **answer)
 {
 	port_arg_t args[port_max_args];
-	port_request_t request = { .args = args };
-	restart_t *text;
-	char *data;
+	port_request_t request;
+	char *text;
 	errno_t rc;
 
 	free(*answer);
 	*answer = NULL;
-	rc = async_data_write_accept((void **) &data, true, 0,
+	rc = async_data_write_accept((void **) &text, true, 0,
 	    DATA_XFER_LIMIT, 0, NULL);
 	if (rc != EOK)
 		return rc;
-	/* It is written in the same way as arguments of programs */
-	rc = restart_parse(data, &text);
-	free(data);
-	if (rc != EOK)
-		return rc;
-	request.command = text->cwd;
-	for (size_t i = 1; i + 1 < text->argc && request.nargs <
-	    port_max_args; i += 2) {
-		args[request.nargs].name = text->argv[i];
-		args[request.nargs++].value = text->argv[i + 1];
-	}
+	port_parse(text, args, &request);
 	rc = port_handler(port_arg, &request, answer);
-	restart_free(text);
+	free(text);
 	return rc;
 }
 

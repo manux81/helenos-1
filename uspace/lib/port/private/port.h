@@ -37,6 +37,7 @@
 #define LIBPORT_PRIVATE_PORT_H
 
 #include <ipc/common.h>
+#include <port.h>
 
 /** Name of the service, the number is ID of the task */
 #define PORT_SERVICE "port/%" PRIu64
@@ -47,6 +48,9 @@ typedef enum {
 	/** Get data of the answer from a position */
 	PORT_ANSWER
 } port_method_t;
+
+extern char *port_format(const port_request_t *);
+extern void port_parse(char *, port_arg_t *, port_request_t *);
 
 #endif
 

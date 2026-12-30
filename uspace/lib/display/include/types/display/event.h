@@ -59,9 +59,7 @@ typedef enum {
 	/** Appearance of the desktop has changed */
 	wev_appearance,
 	/** Menu entry was selected outside of the window */
-	wev_menu,
-	/** Request to maximize window */
-	wev_maximize
+	wev_menu
 } display_wnd_ev_type_t;
 
 /** Display window focus event */

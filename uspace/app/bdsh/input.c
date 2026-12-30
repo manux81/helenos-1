@@ -38,8 +38,6 @@
 #include <macros.h>
 #include <errno.h>
 #include <stdbool.h>
-#include <loader/pcb.h>
-#include <restart.h>
 #include <tinput.h>
 #include <adt/odict.h>
 
@@ -321,28 +319,9 @@ void input_clear(void)
 	}
 }
 
-/** Tell the terminal in which directory the shell should be started again. */
-static void set_restart(const cliuser_t *usr)
-{
-	static bool supported = true;
-	char *text;
-
-	if (!supported)
-		return;
-	text = restart_format(usr->cwd, (const char *const *) __pcb->argv);
-	if (text == NULL)
-		return;
-	(void) fflush(stdout);
-	console_flush(console);
-	supported = console_set_restart(console, text) != ENOTSUP;
-	free(text);
-}
-
 void get_input(cliuser_t *usr)
 {
 	char *str;
-
-	set_restart(usr);
 	tinput_set_highlighter(tinput, usr->lasterr == EOK ? prompt_color :
 	    COLOR_RED, input_colors() ? highlight : NULL);
 	errno_t rc = tinput_set_prompt(tinput, usr->prompt);

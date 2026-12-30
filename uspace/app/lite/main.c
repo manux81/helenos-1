@@ -363,15 +363,13 @@ void editor_file_command(editor_t *ed, command_t cmd)
 	}
 }
 
-static void start(editor_t *ed, int argc, char **argv, bool again)
+static void start(editor_t *ed, int argc, char **argv)
 {
 	view_t *v = &ed->view;
 	char *root;
 	int i;
 
-	if (again)
-		restart_open(ed, argc, argv);
-	for (i = 0; !again && i < argc && ed->ask == ask_none; i++) {
+	for (i = 0; i < argc && ed->ask == ask_none; i++) {
 		char *path = vfs_absolutize(argv[i], NULL);
 
 		if (path != NULL)
@@ -392,10 +390,8 @@ static void start(editor_t *ed, int argc, char **argv, bool again)
 		    document_t, link);
 
 		close_document(ed, blank);
-		if (!again) {
-			v->doc = list_get_instance(list_first(&v->documents),
-			    document_t, link);
-		}
+		v->doc = list_get_instance(list_first(&v->documents),
+		    document_t, link);
 	}
 	window_update(ed, true);
 }
@@ -405,17 +401,12 @@ int main(int argc, char **argv)
 	static editor_t ed;
 	const char *display = UI_DISPLAY_DEFAULT;
 	view_t *v = &ed.view;
-	bool again = false;
 	int first = 1;
 	errno_t rc;
 
 	if (argc > 2 && str_cmp(argv[1], "-d") == 0) {
 		display = argv[2];
 		first = 3;
-	} else if (argc > 1 && str_cmp(argv[1], "-R") == 0) {
-		/* The workspace is being restored */
-		again = true;
-		first = 2;
 	} else if (argc > 1 && argv[1][0] == '-') {
 		printf("Usage: lite [-d display] [directory] [file ...]\n");
 		return 1;
@@ -439,11 +430,10 @@ int main(int argc, char **argv)
 	if (rc == EOK)
 		rc = window_create(&ed);
 	if (rc == EOK)
-		start(&ed, argc - first, argv + first, again);
+		start(&ed, argc - first, argv + first);
 	ui_unlock(ed.ui);
 	if (rc == EOK) {
 		port_commands(&ed);
-		restart_start(&ed);
 		ui_run(ed.ui);
 	} else {
 		printf(NAME ": %s.\n", str_error(rc));

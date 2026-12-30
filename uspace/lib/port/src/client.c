@@ -38,25 +38,10 @@
 #include <loc.h>
 #include <macros.h>
 #include <port.h>
-#include <restart.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
 #include "../private/port.h"
-
-/** Write a command as text. */
-static char *format(const port_request_t *request)
-{
-	const char *args[2 * port_max_args + 2] = { "" };
-	size_t count = 1;
-
-	for (size_t i = 0; i < request->nargs && i < port_max_args; i++) {
-		args[count++] = request->args[i].name;
-		args[count++] = request->args[i].value;
-	}
-	args[count] = NULL;
-	return restart_format(request->command, args);
-}
 
 /** Get the whole answer.
  *
@@ -119,7 +104,7 @@ errno_t port_call(task_id_t task, const port_request_t *request, char **answer)
 	rc = loc_service_get_id(name, &sid, 0);
 	if (rc != EOK)
 		return rc;
-	text = format(request);
+	text = port_format(request);
 	if (text == NULL)
 		return ENOMEM;
 	if (str_size(text) > DATA_XFER_LIMIT) {

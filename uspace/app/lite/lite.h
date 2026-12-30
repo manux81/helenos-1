@@ -134,8 +134,6 @@ extern void settings_load(settings_t *);
 extern errno_t settings_open(editor_t *);
 extern void settings_saved(editor_t *, const char *);
 extern void port_commands(editor_t *);
-extern void restart_start(editor_t *);
-extern void restart_open(editor_t *, int, char **);
 
 #endif
 

@@ -10,7 +10,6 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
-#include <restart.h>
 #include <string.h>
 #include <toaru/helenos.h>
 #include <toaru/theme.h>
@@ -102,12 +101,6 @@ bool toaru_set_appearance(uint32_t appearance) {
 	return hw_set_appearance(appearance);
 }
 
-void toaru_set_restart(const char * cwd, const char * const * argv) {
-	char * text = argv ? restart_format(cwd, argv) : strdup("");
-	if (text) hw_set_restart(text);
-	free(text);
-}
-
 bool toaru_window_set_menu(uint32_t wid, const char * text) {
 	struct swin * w = find(wid);
 	if (!w || !hw_has_menus()) return false;
@@ -146,23 +139,6 @@ static void offer(struct swin * w, int width, int height) {
 	yutani_msg_buildx_window_resize(m, YUTANI_MSG_RESIZE_OFFER, w->wid, width, height, 0,
 		(w->maximized || w->tiled) ? YUTANI_RESIZE_TILED : 0);
 	post(m);
-}
-
-static void toggle_maximized(struct swin * w) {
-	/* The display server moves the window, the new size is up to us */
-	int mx = 0, my = 0, mw = w->w, mh = w->h;
-	w->maximized = !w->maximized;
-	if (w->maximized) {
-		w->nw = w->w;
-		w->nh = w->h;
-		hw_get_max_rect(w->hw, &mx, &my, &mw, &mh);
-	} else {
-		mw = w->nw;
-		mh = w->nh;
-	}
-	hw_maximize(w->hw, w->maximized);
-	w->pend_dx = w->pend_dy = 0;
-	offer(w, mw, mh);
 }
 
 static void post_close(struct swin * w) {
@@ -293,9 +269,6 @@ static void translate(hw_event_t * ev) {
 			post(m);
 			break;
 		}
-		case hwe_maximize:
-			if (!w->maximized && !w->tiled) toggle_maximized(w);
-			break;
 		case hwe_resize:
 			w->pend_dx = ev->x;
 			w->pend_dy = ev->y;
@@ -564,7 +537,20 @@ int yserver_send(yutani_msg_t * msg) {
 					w->tiled = 0;
 					set_rect(w, w->nx, w->ny, w->nw, w->nh);
 				} else {
-					toggle_maximized(w);
+					/* The display server moves the window, the new size is up to us */
+					int mx = 0, my = 0, mw = w->w, mh = w->h;
+					w->maximized = !w->maximized;
+					if (w->maximized) {
+						w->nw = w->w;
+						w->nh = w->h;
+						hw_get_max_rect(w->hw, &mx, &my, &mw, &mh);
+					} else {
+						mw = w->nw;
+						mh = w->nh;
+					}
+					hw_maximize(w->hw, w->maximized);
+					w->pend_dx = w->pend_dy = 0;
+					offer(w, mw, mh);
 				}
 			} else if (s->request == YUTANI_SPECIAL_REQUEST_MINIMIZE) {
 				hw_minimize(w->hw);

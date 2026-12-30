@@ -36,7 +36,6 @@
 #include <ipcgfx/client.h>
 #include <loc.h>
 #include <mem.h>
-#include <restart.h>
 #include <stdlib.h>
 #include <str.h>
 #include "../private/display.h"
@@ -45,7 +44,6 @@
 static errno_t display_callback_create(display_t *);
 static void display_cb_conn(ipc_call_t *, void *);
 static errno_t display_get_window(display_t *, sysarg_t, display_window_t **);
-static void display_set_default_restart(display_t *);
 
 /** Open display service.
  *
@@ -240,9 +238,6 @@ errno_t display_window_create(display_t *display, display_wnd_params_t *params,
 	window->cb_arg = cb_arg;
 
 	list_append(&window->lwindows, &display->windows);
-	if (!display->restart_set && (params->flags & (wndf_popup |
-	    wndf_nofocus | wndf_system | wndf_bottom)) == 0)
-		display_set_default_restart(display);
 	*rwindow = window;
 	return EOK;
 }
@@ -679,42 +674,6 @@ errno_t display_window_set_menu(display_window_t *window, const char *text)
 	return rc != EOK ? rc : retval;
 }
 
-/** Tell the server how to start this program again.
- *
- * It is used when the workspace is restored. If the program does not say
- * anything, it is started with the same arguments as now.
- *
- * @param display Display
- * @param text Result of restart_format() or an empty string if the program
- *             should not be started
- * @return EOK on success or an error code
- */
-errno_t display_set_restart(display_t *display, const char *text)
-{
-	async_exch_t *exch;
-	aid_t req;
-	errno_t rc;
-	errno_t retval;
-
-	exch = async_exchange_begin(display->sess);
-	req = async_send_0(exch, DISPLAY_SET_RESTART, NULL);
-	rc = async_data_write_start(exch, text, str_size(text));
-	async_exchange_end(exch);
-	async_wait_for(req, &retval);
-	display->restart_set = true;
-	return rc != EOK ? rc : retval;
-}
-
-/** Tell the server that this program can be started as it was started. */
-static void display_set_default_restart(display_t *display)
-{
-	char *text = restart_format_self();
-
-	if (text != NULL)
-		(void) display_set_restart(display, text);
-	free(text);
-}
-
 /** Drop text to the window of another program.
  *
  * It is called by the window from which something was dragged, usually files.
@@ -945,11 +904,6 @@ static void display_ev_pending(display_t *display, ipc_call_t *icall)
 				window->cb->menu_event(window->cb_arg,
 				    event.ev.menu.item);
 			}
-			break;
-		case wev_maximize:
-			if (window->cb != NULL &&
-			    window->cb->maximize_event != NULL)
-				window->cb->maximize_event(window->cb_arg);
 			break;
 		}
 	}

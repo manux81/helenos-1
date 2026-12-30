@@ -86,7 +86,6 @@ struct con_ops {
 	void (*set_cursor_visibility)(con_srv_t *, bool);
 	errno_t (*set_caption)(con_srv_t *, const char *);
 	errno_t (*set_menu)(con_srv_t *, const char *);
-	errno_t (*set_restart)(con_srv_t *, const char *);
 	errno_t (*get_event)(con_srv_t *, cons_event_t *);
 	errno_t (*map)(con_srv_t *, sysarg_t, sysarg_t, charfield_t **);
 	void (*unmap)(con_srv_t *);

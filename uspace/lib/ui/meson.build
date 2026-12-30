@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'restart', 'port', 'clipboard', 'toaru', 'vgfx' ]
+deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'port', 'clipboard', 'toaru', 'vgfx' ]
 src = files(
 	'src/accel.c',
 	'src/checkbox.c',

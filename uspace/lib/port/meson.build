@@ -26,9 +26,10 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'display', 'restart', 'wndmgt' ]
+deps = [ 'display', 'wndmgt' ]
 src = files(
 	'src/apps.c',
 	'src/client.c',
 	'src/server.c',
+	'src/text.c',
 )

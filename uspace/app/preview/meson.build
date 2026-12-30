@@ -36,7 +36,6 @@ src = files(
 	'main.c',
 	'recent.c',
 	'remote.c',
-	'restart.c',
 	'search.c',
 	'side.c',
 	'view.c',

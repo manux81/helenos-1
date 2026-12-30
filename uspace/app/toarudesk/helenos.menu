@@ -3,6 +3,5 @@
 /app/lite /usr/share/licenses.txt,file,Licenses
 -
 /app/lua -g /usr/share/lua/settings.lua,config,Settings
-/app/lua -g /usr/share/lua/workspaces.lua,windows,Workspaces
 -
 /app/shutdown-dlg,exit,Shut Down...

@@ -38,8 +38,6 @@ ui.save(name, table)          keep data of the program on the disk
 ui.load(name, default)        get them back, or the default
 ui.data_dir()                 directory for other files of the program
 ui.documents_dir()            directory for documents of the user
-ui.keep_state(func)           keep what func returns, see STATE
-ui.last_state()               get it after the workspace was restored
 ui.list_dir(path)             table of { name, dir, size }
 ui.make_dir(path)             create a directory
 ui.apps_dir()                 where applications are installed, or nil
@@ -109,8 +107,7 @@ win:table { columns, rows, editable, deletable, hint, selected,
     the rest. A click on a selected row edits the cell, on_change is called
     after that and also after a row was deleted by the key Delete.
 win:editor { text, readonly, numbers, size, font = "sans" | "mono", on_change }
-    editor:get_text(), editor:set_text(text), editor.modified,
-    editor:get_state(), editor:set_state(state)
+    editor:get_text(), editor:set_text(text), editor.modified
 win:canvas { on_draw(g, w, h), on_mouse(event), on_key(event) }
     When the mouse has only moved and nothing should be drawn again,
     on_mouse can return false.
@@ -254,29 +251,6 @@ Use other programs by the module helenos.port:
     port.describe("Shopping List")   its commands, a line for each one
     port.call("Shopping List", "add_item", { name = "Bread", price = 2 })
 Functions return the answer, or nil and an explanation.
-
-
-STATE
-
-Windows which were open when the system stopped are opened again with the same
-position and size. A program is started with the same arguments. If it should also
-look the same, it gives a function which returns everything important, for
-example the open file, the selected page and texts which were not saved. The
-function is called every few seconds, so it has to be fast. Never keep passwords
-there.
-
-    local state = ui.last_state()       -- nil if the user has opened it
-    if state then
-        path = state.path
-        editor:set_state(state.editor)
-    end
-    ui.keep_state(function()
-        return { path = path, editor = editor:get_state() }
-    end)
-
-editor:get_state() and editor:set_state() are for win:editor, with the text only
-if it was modified. For other controls keep field.text, check.checked,
-list.selected and so on. Data which should be there always belong to ui.save().
 
 
 DATA FROM THE INTERNET

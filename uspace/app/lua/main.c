@@ -53,7 +53,6 @@
 #define MODULES "/usr/share/lua/?.lua;./?.lua"
 
 const char *core_script = "";
-const char *const *core_args;
 bool core_is_system;
 
 /** Remember which script is running, some functions are only for the system. */
@@ -247,7 +246,6 @@ int main(int argc, char *argv[])
 {
 	const char *code = NULL;
 	const char *output = NULL;
-	const char *state = NULL;
 	const char *name = "=(command)";
 	bool window = false;
 	bool layout = false;
@@ -268,8 +266,6 @@ int main(int argc, char *argv[])
 			code = argv[++arg];
 		} else if (strcmp(argv[arg], "-o") == 0 && arg + 1 < argc) {
 			output = argv[++arg];
-		} else if (strcmp(argv[arg], "-r") == 0 && arg + 1 < argc) {
-			state = argv[++arg];
 		} else {
 			print_usage();
 			return strcmp(argv[arg], "-h") == 0 ? 0 : 1;
@@ -290,8 +286,6 @@ int main(int argc, char *argv[])
 	lua_setfield(L, -2, "check_layout");
 	lua_pushboolean(L, widget);
 	lua_setfield(L, -2, "open_widget");
-	lua_pushstring(L, state);
-	lua_setfield(L, -2, "state_file");
 	lua_pop(L, 1);
 
 	/* Arguments of the script */
@@ -313,7 +307,6 @@ int main(int argc, char *argv[])
 	} else {
 		name = argv[arg];
 		set_script(name);
-		core_args = (const char *const *) argv + arg;
 		rc = luaL_loadfile(L, name);
 	}
 	if (rc == LUA_OK) {

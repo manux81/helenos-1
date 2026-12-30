@@ -27,7 +27,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'clui', 'fmtutil', 'restart' ]
+deps = [ 'clui', 'fmtutil' ]
 includes += include_directories('.', 'cmds', 'cmds/builtins', 'cmds/modules')
 src = files(
 	'cmds/builtin_cmds.c',
