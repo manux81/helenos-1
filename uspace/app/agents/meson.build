@@ -1,4 +1,4 @@
-deps = [ 'json', 'port', 'clipboard', 'https', 'inet', 'lua', 'math', 'toaru', 'pdf',
+deps = [ 'imagefx', 'json', 'port', 'clipboard', 'https', 'inet', 'lua', 'math', 'toaru', 'pdf',
     'preview', 'deskcfg', 'settings' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
@@ -11,6 +11,7 @@ src = files(
 	'document.c',
 	'login.c',
 	'main.c',
+	'picture.c',
 	'search.c',
 	'service.c',
 	'settings.c',

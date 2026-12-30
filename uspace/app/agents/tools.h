@@ -55,6 +55,7 @@ typedef struct {
 	strbuf_t detail;
 } tool_plan_t;
 
+extern char *tool_check_path(const char *, strbuf_t *);
 extern void file_sync(const char *);
 extern errno_t file_store(const char *, const char *, size_t);
 extern void tools_describe(proto_t, strbuf_t *);

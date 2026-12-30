@@ -48,8 +48,8 @@
 #include <vfs/vfs.h>
 #include "accounts.h"
 #include "api.h"
-#include "json.h"
-#include "strbuf.h"
+#include <json.h>
+#include <strbuf.h>
 #include "tools.h"
 
 #define VOLUMES "/vol"

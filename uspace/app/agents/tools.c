@@ -53,6 +53,7 @@
 #include "desktop.h"
 #include "apps.h"
 #include "document.h"
+#include "picture.h"
 #include "settings.h"
 #include "tools.h"
 
@@ -86,6 +87,8 @@ static const struct {
 	{ "files", "/app/toaru/file-browser", true, false },
 	{ "preview", "/app/preview", true, false },
 	{ "text_editor", "/app/lite", true, false },
+	{ "image_lab", "/app/lua", true, false,
+	    "/usr/share/lua/image-lab.lua" },
 	{ "terminal", "/app/bdsh", false, true },
 	{ "settings", "/app/lua", false, false, "/usr/share/lua/settings.lua" },
 	{ "display_settings", "/app/display-cfg", false, false },
@@ -199,6 +202,28 @@ static const struct {
 		    "\"required\":[\"name\",\"value\"],"
 		    "\"additionalProperties\":false}}",
 		"\"action\",\"app\",\"command\",\"arguments\""
+	},
+	{
+		"edit_image",
+		"Change pictures by filters: colors, blur, sharpening, size, "
+		    "rotation, compositing, effects. Action filters returns "
+		    "descriptions of filters with parameters and ranges, "
+		    "argument filters can be a category (color, blur, "
+		    "geometry, composite, effect), an ID or empty for all. "
+		    "Action info looks at the source. Action apply reads the "
+		    "source, applies filters in their order and saves the "
+		    "target (PNG, JPEG, BMP or TIFF by the end of the name). "
+		    "Never guess filters, look at them first. The user is "
+		    "asked to allow saving.",
+		"\"action\":{\"type\":\"string\",\"enum\":[\"filters\","
+		    "\"info\",\"apply\"]},\"source\":{\"type\":\"string\","
+		    "\"description\":\"Absolute path or empty\"},"
+		    "\"target\":{\"type\":\"string\",\"description\":"
+		    "\"Absolute path or empty\"},\"filters\":{\"type\":"
+		    "\"string\",\"description\":\"For apply an array in "
+		    "JSON: [{\\\"id\\\":\\\"exposure\\\","
+		    "\\\"parameters\\\":{\\\"value\\\":0.5}}]\"}",
+		"\"action\",\"source\",\"target\",\"filters\""
 	},
 	{
 		"open_installed_app",
@@ -356,7 +381,7 @@ void tools_describe(proto_t proto, strbuf_t *sb)
  * @param out Message for the agent if the path cannot be used
  * @return New string or @c NULL
  */
-static char *check_path(const char *path, strbuf_t *out)
+char *tool_check_path(const char *path, strbuf_t *out)
 {
 	size_t size;
 	size_t len;
@@ -584,7 +609,7 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 
 	memset(plan, 0, sizeof(*plan));
 	if (json_get(args, "path") != NULL) {
-		path = check_path(given, out);
+		path = tool_check_path(given, out);
 		if (path == NULL)
 			return false;
 	}
@@ -702,6 +727,8 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 		ok = settings_plan(args, plan, out);
 	} else if (str_cmp(name, "control_app") == 0) {
 		ok = control_plan(args, plan, out);
+	} else if (str_cmp(name, "edit_image") == 0) {
+		ok = picture_plan(args, plan, out);
 	} else if (str_cmp(name, "run_command") == 0) {
 		plan->ask = true;
 		plan->always_ask = str_str(json_str(args, "command"),
@@ -1071,7 +1098,7 @@ static bool open_app(const char *name, const char *file, strbuf_t *out)
 				strbuf_add(out, "It cannot open files.");
 				return false;
 			}
-			path = check_path(file, out);
+			path = tool_check_path(file, out);
 			if (path == NULL)
 				return false;
 		}
@@ -1138,10 +1165,12 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 		return settings_run(args, out);
 	if (str_cmp(name, "control_app") == 0)
 		return control_run(args, out);
+	if (str_cmp(name, "edit_image") == 0)
+		return picture_run(args, cancel, out);
 	if (str_cmp(name, "run_command") == 0)
 		return run_command(json_str(args, "command"), cancel, out);
 
-	path = check_path(json_str(args, "path"), out);
+	path = tool_check_path(json_str(args, "path"), out);
 	if (path == NULL)
 		return false;
 	if (str_cmp(name, "list_dir") == 0) {
