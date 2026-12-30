@@ -109,6 +109,7 @@ libs = [
 	'gfxfont',
 	'gfximage',
 	'json',
+	'imagefx',
 	'hound',
 	'ipcgfx',
 	'memgfx',
