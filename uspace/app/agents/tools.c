@@ -49,6 +49,7 @@
 #include <time.h>
 #include <vfs/vfs.h>
 #include "accounts.h"
+#include "control.h"
 #include "desktop.h"
 #include "apps.h"
 #include "document.h"
@@ -177,6 +178,27 @@ static const struct {
 		    "\"test_arguments\":{\"type\":\"string\",\"description\":"
 		    "\"May be empty\"}",
 		"\"change\",\"name\",\"code\",\"test_arguments\""
+	},
+	{
+		"control_app",
+		"Use applications which are running by commands that they "
+		    "offer, without mouse and keyboard. Actions: list shows "
+		    "running applications, describe shows commands of one of "
+		    "them. Each line is read or change, name, arguments and "
+		    "explanation. Call does a command. Command state returns "
+		    "what is in windows. The user is asked to allow commands "
+		    "which change something.",
+		"\"action\":{\"type\":\"string\",\"enum\":[\"list\","
+		    "\"describe\",\"call\"]},\"app\":{\"type\":\"string\","
+		    "\"description\":\"Number or name from list, empty for "
+		    "list\"},\"command\":{\"type\":\"string\","
+		    "\"description\":\"For call, otherwise empty\"},"
+		    "\"arguments\":{\"type\":\"array\",\"items\":{\"type\":"
+		    "\"object\",\"properties\":{\"name\":{\"type\":"
+		    "\"string\"},\"value\":{\"type\":\"string\"}},"
+		    "\"required\":[\"name\",\"value\"],"
+		    "\"additionalProperties\":false}}",
+		"\"action\",\"app\",\"command\",\"arguments\""
 	},
 	{
 		"open_installed_app",
@@ -678,6 +700,8 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 		ok = desktop_plan(args, plan, out);
 	} else if (str_cmp(name, "settings") == 0) {
 		ok = settings_plan(args, plan, out);
+	} else if (str_cmp(name, "control_app") == 0) {
+		ok = control_plan(args, plan, out);
 	} else if (str_cmp(name, "run_command") == 0) {
 		plan->ask = true;
 		plan->always_ask = str_str(json_str(args, "command"),
@@ -1112,6 +1136,8 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 		return desktop_run(args, out);
 	if (str_cmp(name, "settings") == 0)
 		return settings_run(args, out);
+	if (str_cmp(name, "control_app") == 0)
+		return control_run(args, out);
 	if (str_cmp(name, "run_command") == 0)
 		return run_command(json_str(args, "command"), cancel, out);
 

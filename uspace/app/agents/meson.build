@@ -1,4 +1,4 @@
-deps = [ 'clipboard', 'https', 'inet', 'lua', 'math', 'toaru', 'pdf',
+deps = [ 'port', 'clipboard', 'https', 'inet', 'lua', 'math', 'toaru', 'pdf',
     'preview', 'deskcfg', 'settings' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 src = files(
@@ -6,6 +6,7 @@ src = files(
 	'api.c',
 	'apps.c',
 	'chat.c',
+	'control.c',
 	'desktop.c',
 	'document.c',
 	'json.c',

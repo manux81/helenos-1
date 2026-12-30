@@ -37,6 +37,7 @@
  */
 
 #include <ctype.h>
+#include <port.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1342,6 +1343,8 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	/* An agent must not allow something to itself */
+	(void) port_refuse();
 	service_start();
 	accounts_load();
 	(void) toaru_wm_open();
