@@ -80,6 +80,9 @@ extern gfximage_format_t gfximage_identify(const void *, size_t);
 extern const char *gfximage_format_name(gfximage_format_t);
 extern errno_t gfximage_decode(const void *, size_t, unsigned, gfximage_t *,
     gfximage_info_t *);
+extern errno_t gfximage_decode_small(const void *, size_t, int, int,
+    gfximage_t *, gfximage_info_t *);
+extern errno_t gfximage_size(const void *, size_t, int *, int *);
 extern errno_t gfximage_load(const char *, unsigned, gfximage_t *,
     gfximage_info_t *);
 extern errno_t gfximage_encode(const gfximage_t *, gfximage_format_t,

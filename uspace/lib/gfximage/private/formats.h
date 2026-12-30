@@ -76,6 +76,9 @@ extern errno_t png_decode(const uint8_t *, size_t, unsigned, gfximage_t *,
     gfximage_info_t *);
 extern errno_t jpeg_decode(const uint8_t *, size_t, unsigned, gfximage_t *,
     gfximage_info_t *);
+extern errno_t jpeg_decode_small(const uint8_t *, size_t, int, int,
+    gfximage_t *, gfximage_info_t *);
+extern errno_t jpeg_size(const uint8_t *, size_t, int *, int *);
 extern errno_t bmp_decode(const uint8_t *, size_t, unsigned, gfximage_t *,
     gfximage_info_t *);
 extern errno_t gif_decode(const uint8_t *, size_t, unsigned, gfximage_t *,

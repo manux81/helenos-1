@@ -91,6 +91,8 @@ typedef struct {
 
 	int width;
 	int height;
+	/** Samples made from a block in each direction: 1, 2, 4 or 8 */
+	int block;
 	bool progressive;
 	component_t comps[max_components];
 	int ncomps;
@@ -759,13 +761,55 @@ static inline void transform(const int *in, int step, int *out, int out_step,
 	}
 }
 
+/** Transform a block to fewer samples, only slow changes are needed.
+ *
+ * @param in Coefficients, the first @a n in each direction are used
+ * @param n Samples in each direction: 1, 2 or 4
+ */
+static void transform_small(const int *in, int n, uint8_t *dest, size_t stride)
+{
+	/* cos((2 * x + 1) * u * pi / (2 * n)) / 2 with 13 bits */
+	static const int two[2][2] = { { c4, c4 }, { c4, -c4 } };
+	static const int four[4][4] = {
+		{ c4, c2, c4, c6 }, { c4, c6, -c4, -c2 },
+		{ c4, -c6, -c4, c2 }, { c4, -c2, c4, -c6 }
+	};
+	int half[4][4];
+
+	if (n == 1) {
+		dest[0] = clamp(((in[0] + 4) >> 3) + 128);
+		return;
+	}
+	for (int y = 0; y < n; y++) {
+		for (int u = 0; u < n; u++) {
+			int sum = 0;
+
+			for (int v = 0; v < n; v++)
+				sum += in[v * 8 + u] * (n == 2 ? two[y][v] :
+				    four[y][v]);
+			half[y][u] = sum >> 10;
+		}
+	}
+	for (int y = 0; y < n; y++) {
+		for (int x = 0; x < n; x++) {
+			int sum = 1 << 15;
+
+			for (int u = 0; u < n; u++)
+				sum += half[y][u] * (n == 2 ? two[x][u] :
+				    four[x][u]);
+			dest[y * stride + x] = clamp((sum >> 16) + 128);
+		}
+	}
+}
+
 /** Compute samples of a component from its coefficients. */
 static bool make_samples(jpeg_t *jpeg, component_t *comp)
 {
 	const uint16_t *quant = jpeg->quant[comp->quant];
-	size_t stride = (size_t) comp->width * 8;
+	const int n = jpeg->block;
+	size_t stride = (size_t) comp->width * n;
 
-	comp->samples = malloc(stride * comp->height * 8);
+	comp->samples = malloc(stride * comp->height * n);
 	if (comp->samples == NULL)
 		return false;
 
@@ -773,8 +817,8 @@ static bool make_samples(jpeg_t *jpeg, component_t *comp)
 		for (int bx = 0; bx < comp->width; bx++) {
 			const int16_t *block = comp->coefs +
 			    ((size_t) by * comp->width + bx) * 64;
-			uint8_t *dest = comp->samples + by * 8 * stride +
-			    bx * 8;
+			uint8_t *dest = comp->samples + by * n * stride +
+			    bx * n;
 			int in[64];
 			int half[64];
 			int out[64];
@@ -788,6 +832,10 @@ static bool make_samples(jpeg_t *jpeg, component_t *comp)
 				    -2048 : v;
 				if (i > 0)
 					any |= v;
+			}
+			if (n < 8) {
+				transform_small(in, n, dest, stride);
+				continue;
 			}
 			if (any == 0) {
 				uint8_t v = clamp(((in[0] + 4) >> 3) + 128);
@@ -822,7 +870,7 @@ static bool make_samples(jpeg_t *jpeg, component_t *comp)
  */
 static void get_row(jpeg_t *jpeg, const component_t *comp, int y, uint8_t *row)
 {
-	const size_t stride = (size_t) comp->width * 8;
+	const size_t stride = (size_t) comp->width * jpeg->block;
 	/* Size without the rest of blocks */
 	const int w = round_up(jpeg->width * comp->h, jpeg->hmax);
 	const int h = round_up(jpeg->height * comp->v, jpeg->vmax);
@@ -959,8 +1007,13 @@ static void jpeg_destroy(jpeg_t *jpeg)
 	free(jpeg);
 }
 
-/** Decode everything except for colors. */
-static errno_t jpeg_create(const uint8_t *data, size_t size, jpeg_t **rjpeg)
+/** Decode everything except for colors.
+ *
+ * @param width Width that is enough or zero for the full size
+ * @param height Height that is enough
+ */
+static errno_t jpeg_create(const uint8_t *data, size_t size, int width,
+    int height, jpeg_t **rjpeg)
 {
 	jpeg_t *jpeg = calloc(1, sizeof(jpeg_t));
 	bool ok;
@@ -970,13 +1023,28 @@ static errno_t jpeg_create(const uint8_t *data, size_t size, jpeg_t **rjpeg)
 	jpeg->data = data;
 	jpeg->size = size;
 	jpeg->adobe = -1;
+	jpeg->block = 8;
 	ok = read_all(jpeg);
+	if (ok && width > 0 && height > 0) {
+		if (jpeg->orientation >= 5) {
+			int swap = width;
+
+			width = height;
+			height = swap;
+		}
+		while (jpeg->block > 1 &&
+		    jpeg->width * (jpeg->block / 2) / 8 >= width &&
+		    jpeg->height * (jpeg->block / 2) / 8 >= height)
+			jpeg->block /= 2;
+	}
 	for (int i = 0; ok && i < jpeg->ncomps; i++)
 		ok = make_samples(jpeg, &jpeg->comps[i]);
 	if (!ok) {
 		jpeg_destroy(jpeg);
 		return EINVAL;
 	}
+	jpeg->width = (jpeg->width * jpeg->block + 7) / 8;
+	jpeg->height = (jpeg->height * jpeg->block + 7) / 8;
 	*rjpeg = jpeg;
 	return EOK;
 }
@@ -1002,7 +1070,7 @@ errno_t gfximage_jpeg_samples(const void *data, size_t size, int transform,
 	bool ycc;
 	errno_t rc;
 
-	rc = jpeg_create(data, size, &jpeg);
+	rc = jpeg_create(data, size, 0, 0, &jpeg);
 	if (rc != EOK)
 		return rc;
 
@@ -1074,16 +1142,21 @@ static errno_t orient(gfximage_t *image, int orientation)
 	return EOK;
 }
 
-/** Read a picture in the JPEG format. */
-errno_t jpeg_decode(const uint8_t *data, size_t size, unsigned frame,
-    gfximage_t *image, gfximage_info_t *info)
+/** Read a picture in the JPEG format.
+ *
+ * Reading of a smaller picture is several times faster and needs less memory.
+ *
+ * @param width Width that is enough or zero for the full size
+ * @param height Height that is enough
+ */
+errno_t jpeg_decode_small(const uint8_t *data, size_t size, int width,
+    int height, gfximage_t *image, gfximage_info_t *info)
 {
 	uint32_t *pixels;
 	jpeg_t *jpeg;
 	errno_t rc;
 
-	(void) frame;
-	rc = jpeg_create(data, size, &jpeg);
+	rc = jpeg_create(data, size, width, height, &jpeg);
 	if (rc != EOK)
 		return rc;
 	pixels = malloc((size_t) jpeg->width * jpeg->height *
@@ -1101,6 +1174,57 @@ errno_t jpeg_decode(const uint8_t *data, size_t size, unsigned frame,
 	info->dpi_y = jpeg->dpi_y;
 	rc = orient(image, jpeg->orientation);
 	jpeg_destroy(jpeg);
+	return rc;
+}
+
+/** Read a picture in the JPEG format. */
+errno_t jpeg_decode(const uint8_t *data, size_t size, unsigned frame,
+    gfximage_t *image, gfximage_info_t *info)
+{
+	(void) frame;
+	return jpeg_decode_small(data, size, 0, 0, image, info);
+}
+
+/** Get size of a picture without decoding it. */
+errno_t jpeg_size(const uint8_t *data, size_t size, int *width, int *height)
+{
+	jpeg_t *jpeg = calloc(1, sizeof(jpeg_t));
+	errno_t rc = EINVAL;
+	int marker;
+
+	if (jpeg == NULL)
+		return ENOMEM;
+	jpeg->data = data;
+	jpeg->size = size;
+	while (rc != EOK && (marker = next_marker(jpeg)) != 0 &&
+	    marker != 0xd9 && marker != 0xda) {
+		const uint8_t *p = data + jpeg->pos;
+		size_t len;
+
+		if (marker == 0x01 || (marker >= 0xd0 && marker <= 0xd8))
+			continue;
+		if (size - jpeg->pos < 2)
+			break;
+		len = p[0] << 8 | p[1];
+		if (len < 2 || len > size - jpeg->pos)
+			break;
+		jpeg->pos += len;
+		if (marker == 0xe1 && len >= 16 &&
+		    memcmp(p + 2, "Exif", 5) == 0) {
+			read_exif(jpeg, p + 8, len - 8);
+		} else if (marker >= 0xc0 && marker <= 0xc2 && len >= 8) {
+			*height = p[3] << 8 | p[4];
+			*width = p[5] << 8 | p[6];
+			rc = EOK;
+		}
+	}
+	if (rc == EOK && jpeg->orientation >= 5) {
+		int swap = *width;
+
+		*width = *height;
+		*height = swap;
+	}
+	free(jpeg);
 	return rc;
 }
 

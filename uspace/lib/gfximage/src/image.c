@@ -236,6 +236,62 @@ errno_t gfximage_decode(const void *data, size_t size, unsigned frame,
 	return rc;
 }
 
+/** Read a picture that will be displayed smaller.
+ *
+ * The result has the same proportions, but it can have fewer pixels if the
+ * format allows it. It is never smaller than the given size, unless the
+ * original is.
+ */
+errno_t gfximage_decode_small(const void *data, size_t size, int width,
+    int height, gfximage_t *image, gfximage_info_t *info)
+{
+	gfximage_info_t found = { .frames = 1, .format = gfximage_jpeg };
+	errno_t rc;
+
+	if (gfximage_identify(data, size) != gfximage_jpeg)
+		return gfximage_decode(data, size, 0, image, info);
+	memset(image, 0, sizeof(*image));
+	rc = jpeg_decode_small(data, size, width, height, image, &found);
+	if (rc == EOK && info != NULL)
+		*info = found;
+	return rc;
+}
+
+/** Get size of a picture from its header.
+ *
+ * @return EOK on success, ENOTSUP if the picture has to be decoded to know it
+ */
+errno_t gfximage_size(const void *data, size_t size, int *width, int *height)
+{
+	const uint8_t *p = data;
+
+	switch (gfximage_identify(data, size)) {
+	case gfximage_png:
+		if (size < 24)
+			return EINVAL;
+		*width = p[16] << 24 | p[17] << 16 | p[18] << 8 | p[19];
+		*height = p[20] << 24 | p[21] << 16 | p[22] << 8 | p[23];
+		break;
+	case gfximage_gif:
+		if (size < 10)
+			return EINVAL;
+		*width = le16(p + 6);
+		*height = le16(p + 8);
+		break;
+	case gfximage_jpeg:
+		if (jpeg_size(data, size, width, height) != EOK)
+			return EINVAL;
+		break;
+	default:
+		return ENOTSUP;
+	}
+	if (*width <= 0 || *height <= 0 || *width > UINT16_MAX ||
+	    *height > UINT16_MAX ||
+	    (unsigned) *width * (unsigned) *height > GFXIMAGE_MAX_PIXELS)
+		return ELIMIT;
+	return EOK;
+}
+
 /** Read picture from a file, see gfximage_decode(). */
 errno_t gfximage_load(const char *path, unsigned frame, gfximage_t *image,
     gfximage_info_t *info)
