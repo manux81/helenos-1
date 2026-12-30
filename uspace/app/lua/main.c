@@ -47,6 +47,7 @@
 #include "luaimage.h"
 #include "luaport.h"
 #include "luascreen.h"
+#include "luaweb.h"
 #include "tcp.h"
 
 #define NAME "lua"
@@ -141,6 +142,8 @@ static lua_State *create_state(void)
 	lua_setfield(L, -2, "helenos.port");
 	lua_pushcfunction(L, tcp_module_open);
 	lua_setfield(L, -2, "helenos.tcp");
+	lua_pushcfunction(L, web_module_open);
+	lua_setfield(L, -2, "helenos.web");
 	lua_settop(L, 0);
 	return L;
 }

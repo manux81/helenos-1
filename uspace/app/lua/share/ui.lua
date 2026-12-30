@@ -1164,6 +1164,251 @@ function Canvas:key(e)
 	return false
 end
 
+-- Web page ---------------------------------------------------------------------
+
+-- Views are in the process of the web engine. The control keeps the state of
+-- its page in self.state and draws the picture that has come from there.
+local WebView = class(Control)
+local webviews = {}
+
+-- Session for all controls which do not have their own
+local web_session
+
+local function web_open(self)
+	local web = require "web"
+	local session = self.session
+	if not session then
+		if not web_session or web_session:failed() then
+			web_session = web.session { popups = false }
+		end
+		session = web_session
+	end
+	if not session then return nil end
+	self.session = session
+	if self.adopt then
+		self.view = session:adopt(self.adopt)
+		self.adopt = nil
+	else
+		self.view = session:view(100, 100)
+	end
+	return self.view
+end
+
+function WebView:init()
+	self.can_focus = true
+	self.state = {}
+	self.copies = 0
+	webviews[self] = true
+	if not web_open(self) then
+		self.failed = true
+	elseif self.html then
+		self.view:load_html(self.html)
+	elseif self.url then
+		self.view:load(self.url)
+	end
+end
+
+function WebView:remove()
+	webviews[self] = nil
+	if self.view then self.view:close() end
+	Control.remove(self)
+end
+
+function WebView:load(url)
+	if self.view then return self.view:load(url) end
+end
+
+function WebView:load_html(html)
+	if self.view then return self.view:load_html(html) end
+end
+
+-- Get news from the engine
+function WebView:refresh()
+	if self.failed then return end
+	if self.session:failed() then
+		self.failed = true
+		self.picture = nil
+		touch()
+		call(self.on_fail, self)
+		return
+	end
+	local state = self.view:state()
+	if not state then return end
+	self.state = state
+	if self.view and state.copies ~= self.copies then
+		self.copies = state.copies
+		if self.window.focus == self then
+			core.clipboard(self.view:get("clipboard") or "")
+		end
+	end
+	if state.menu and not self.menu_shown then
+		self.menu_shown = true
+		self:choose(state.menu)
+	elseif not state.menu then
+		self.menu_shown = false
+	end
+	if state.choose_file and not self.choosing then
+		self.choosing = true
+		ui.after(0.01, function()
+			local path = ui.open_file("Choose File")
+			self.view:action("choose_file", 0, 0, 0, path or "")
+			self.choosing = false
+		end)
+	end
+	self.stale = true
+	touch()
+	call(self.on_change, self, state)
+end
+
+-- Show options of a list in the page
+function WebView:choose(menu)
+	local items = {}
+	local x, y = self:place()
+	for i, item in ipairs(menu.items) do
+		if i > 40 then break end
+		items[i] = { text = (item.selected and "✓ " or "   ") .. item.text,
+			on_click = function()
+				self.view:action("choose", i - 1)
+			end }
+	end
+	if #items == 0 then return end
+	self.window:popup(items, x + menu.x, y + menu.y)
+end
+
+function WebView:draw(g, w, h)
+	if self.failed or not self.view then
+		g:rect(0, 0, w, h, colors.face)
+		g:text(24, 24, "The page has stopped", colors.text, 20)
+		g:text(24, 56, "The rest of the program works. Load the page " ..
+			"again to continue.", colors.dim)
+		return
+	end
+	if w ~= self.shown_w or h ~= self.shown_h then
+		if self.view:resize(w, h) then
+			self.shown_w, self.shown_h = w, h
+			self.stale = true
+		end
+	end
+	if self.stale or not self.picture then
+		self.picture = self.view:draw() or self.picture
+		self.stale = false
+	end
+	if self.picture then g:image(self.picture, 0, 0) end
+	-- The page is longer than the view
+	local s = self.state
+	if s.page_height and s.page_height > h + 8 then
+		local size = math.max(h * h // s.page_height, 30)
+		local top = (h - size) * s.y // math.max(s.page_height - h, 1)
+		self.thumb = { top = top, size = size }
+		g:box(w - 9, top + 2, 6, size - 4, 3,
+			self.scrolling and colors.accent or "#80808090")
+	else
+		self.thumb = nil
+	end
+	if self.on_overlay then self.on_overlay(g, w, h) end
+end
+
+local function web_flags(e)
+	return (e.shift and 4 or 0) + (e.ctrl and 8 or 0)
+end
+
+function WebView:mouse(e)
+	if self.failed or not self.view then return end
+	local _, _, w, h = self:place()
+	if e.scroll then
+		self.view:action("wheel", e.x, e.y, e.scroll > 0 and 1 or 0)
+		return
+	end
+	if e.kind == "down" then
+		self:grab_focus()
+		if e.left and self.thumb and e.x >= w - 12 then
+			self.scrolling = e.y - self.thumb.top
+			if self.scrolling < 0 or self.scrolling > self.thumb.size then
+				self.scrolling = self.thumb.size // 2
+			end
+		elseif e.right then
+			call(self.on_menu, self, e.x, e.y)
+			return
+		elseif e.left or e.middle then
+			self.button = e.left and 1 or 2
+			self.view:action("mouse_down", e.x, e.y,
+				self.button + web_flags(e))
+		end
+	end
+	if self.scrolling then
+		if e.kind == "up" or e.kind == "click" then
+			self.scrolling = nil
+			touch()
+		elseif self.thumb and h > self.thumb.size then
+			self.view:scroll_to(self.state.x, (e.y - self.scrolling) *
+				(self.state.page_height - h) // (h - self.thumb.size))
+		end
+		return
+	end
+	if e.kind == "up" or e.kind == "click" then
+		if self.button then
+			self.view:action("mouse_up", e.x, e.y,
+				self.button + web_flags(e))
+			self.button = nil
+		end
+	elseif e.kind == "leave" then
+		self.view:action("mouse_leave", e.x, e.y)
+	elseif e.kind == "move" or e.kind == "drag" then
+		self.view:action("mouse_move", e.x, e.y, web_flags(e))
+	end
+	-- The engine says what to draw
+	return false
+end
+
+local web_ctrl_keys = { c = "copy", x = "cut", a = "select_all", z = "undo",
+	y = "redo", left = "word_left", right = "word_right", home = "top",
+	["end"] = "bottom" }
+
+function WebView:key(e)
+	if self.failed or not self.view then return false end
+	if e.alt then return false end
+	if e.ctrl then
+		if e.key == "v" then
+			self.view:paste(core.clipboard() or "")
+		elseif web_ctrl_keys[e.key] then
+			self.view:press(web_ctrl_keys[e.key])
+		else
+			return false
+		end
+		return true
+	end
+	local key = e.key
+	if key == "tab" and e.shift then key = "back_tab" end
+	if require("web").keys[key] then
+		self.view:press(key)
+	elseif e.text then
+		self.view:write(e.text)
+	else
+		return false
+	end
+	return true
+end
+
+-- Ask engines what is new, called from the main loop
+local function web_poll()
+	local changed = {}
+	for control in pairs(webviews) do
+		local session = control.session
+		if session and not control.failed then
+			if changed[session] == nil then
+				changed[session] = session:poll() or session:failed()
+			end
+			if changed[session] or not control.known then
+				control.known = true
+				control:refresh()
+			end
+		end
+	end
+	for session, yes in pairs(changed) do
+		if yes and session.on_change then call(session.on_change, session) end
+	end
+end
+
 ------------------------------------------------------------------------------
 -- Windows
 ------------------------------------------------------------------------------
@@ -1174,7 +1419,8 @@ Window.__index = Window
 local classes = {
 	label = Label, button = Button, check = Check, slider = Slider,
 	progress = Progress, field = Field, list = List, table = Table, editor = Editor,
-	canvas = Canvas
+	canvas = Canvas,
+	webview = WebView
 }
 
 for name, c in pairs(classes) do
@@ -1445,6 +1691,10 @@ function Window:refresh_now()
 	call(self.on_refresh, self)
 end
 
+function ui.webview(options)
+	return { kind = "webview", options = options }
+end
+
 function ui.window(options)
 	local w = setmetatable({}, Window)
 	for k, v in pairs(options or {}) do
@@ -1482,6 +1732,11 @@ end
 
 function Window:size()
 	return self.handle:size()
+end
+
+-- Add a control described by ui.webview { ... }
+function Window:add(control)
+	return self[control.kind](self, control.options)
 end
 
 function Window:popup(items, x, y)
@@ -1551,6 +1806,9 @@ function Window:close(force)
 	if not force and call(self.on_close, self) == false then return end
 	if self.closed then return end
 	self.closed = true
+	for _, c in ipairs({ table.unpack(self.controls) }) do
+		if webviews[c] then c:remove() end
+	end
 	self.handle:close()
 	for i, w in ipairs(windows) do
 		if w == self then
@@ -2105,6 +2363,7 @@ local function loop(done)
 			end
 			touch()
 		end
+		if next(webviews) then web_poll() end
 		for _, w in ipairs({ table.unpack(windows) }) do
 			if w.dirty and not w.closed then w:redraw() end
 		end

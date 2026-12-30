@@ -1,6 +1,6 @@
 # Lua interpreter with windows
 
-deps = [ 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
+deps = [ 'webview', 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
     'deskcfg', 'inet', 'settings', 'ssh', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
@@ -19,6 +19,7 @@ src = files(
 	'luaimage.c',
 	'luaport.c',
 	'luascreen.c',
+	'luaweb.c',
 	'tcp.c',
 )
 
@@ -64,6 +65,9 @@ installed_data += [
 	{ 'src': 'share/image.lua', 'name': 'image.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/image-lab.lua', 'name': 'image-lab.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/image.txt', 'name': 'image.txt', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/browser.lua', 'name': 'browser.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/web.lua', 'name': 'web.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/web.txt', 'name': 'web.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/widgets/clock.lua', 'name': 'clock.lua', 'dir': '/usr/share/lua/widgets' },
 	{ 'src': 'share/widgets/monitor.lua', 'name': 'monitor.lua', 'dir': '/usr/share/lua/widgets' },

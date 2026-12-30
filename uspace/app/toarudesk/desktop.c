@@ -101,6 +101,7 @@ static const struct {
 } pinned[] = {
 	{ "App.ai", "widgets", "App.ai",
 	    "/app/lua -g /usr/share/lua/app-ai.lua" },
+	{ "Browser", "network", " - Browser", "/app/lua -g /usr/share/lua/browser.lua" },
 	{ "Files", "folder", "File Browser", "/app/toaru/file-browser /" },
 	{ "Terminal", "utilities-terminal", "Terminal", TERMINAL },
 	{ "Editor", "code", "Text Editor", "/app/lite" },
