@@ -390,6 +390,32 @@ static void show_notice(void)
 	    "safe", NULL);
 }
 
+/** Find out if a program was removed.
+ *
+ * Nothing is known about programs on a disk which is not connected.
+ */
+static bool is_missing(const char *path)
+{
+	const char *end;
+	vfs_stat_t stat;
+	char *disk;
+	errno_t rc;
+
+	if (vfs_stat_path(path, &stat) != ENOENT)
+		return false;
+	if (str_lcmp(path, "/vol/", 5) != 0)
+		return true;
+	end = str_chr(path + 5, '/');
+	if (end == NULL)
+		return false;
+	disk = str_ndup(path, end - path);
+	if (disk == NULL)
+		return false;
+	rc = vfs_stat_path(disk, &stat);
+	free(disk);
+	return rc == EOK;
+}
+
 /** Load applications to start.
  *
  * @return EOK on success or an error code
@@ -409,8 +435,17 @@ static errno_t load_apps(void)
 		return ENOMEM;
 	}
 	for (size_t i = 0; i < count; i++) {
-		if (entries[i].enabled)
-			apps[app_count++].entry = entries[i];
+		if (!entries[i].enabled)
+			continue;
+		if (is_missing(entries[i].path)) {
+			/* It would only show an error after each start */
+			printf(NAME ": %s does not exist, it is disabled\n",
+			    entries[i].path);
+			entries[i].enabled = false;
+			(void) startup_put(&entries[i]);
+			continue;
+		}
+		apps[app_count++].entry = entries[i];
 	}
 	free(entries);
 	return EOK;
