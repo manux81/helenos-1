@@ -1,6 +1,6 @@
 # Lua interpreter with windows
 
-deps = [ 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
+deps = [ 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
     'deskcfg', 'inet', 'settings', 'ssh', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
@@ -14,6 +14,7 @@ src = files(
 	'settings.c',
 	'style.c',
 	'system.c',
+	'luaport.c',
 	'tcp.c',
 )
 

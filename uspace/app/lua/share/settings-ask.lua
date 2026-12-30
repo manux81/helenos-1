@@ -4,6 +4,9 @@
 local ui = require "ui"
 local settings = require "helenos.settings"
 
+-- The user allows something here, other programs must not do it instead
+ui.private()
+
 local ok, setting = pcall(settings.describe, arg[1])
 local value = ok and settings.parse(arg[1], arg[2] or "")
 if value == nil then return end

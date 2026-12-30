@@ -57,11 +57,18 @@ local name = win:field { x = 20, y = -100, w = -346, hint = "Product" }
 local quantity = win:field { x = -336, y = -100, w = 90, hint = "Quantity" }
 local price = win:field { x = -236, y = -100, w = 90, hint = "Price" }
 
+local function number(text)
+	return tonumber(((text or ""):gsub(",", ".")))
+end
+
+local function add_item(what, many, cost)
+	data.items[#data.items + 1] = { name = what, count = number(many) or 1,
+		price = number(cost) or 0 }
+end
+
 local function add()
 	if name.text == "" then return end
-	data.items[#data.items + 1] = { name = name.text,
-		count = tonumber((quantity.text:gsub(",", "."))) or 1,
-		price = tonumber((price.text:gsub(",", "."))) or 0 }
+	add_item(name.text, quantity.text, price.text)
 	name.text, quantity.text, price.text = "", "", ""
 	win:set_focus(name)
 	save()
@@ -108,6 +115,18 @@ win:button { x = -136, y = -44, w = -20, text = "Export CSV",
 		end
 		file:close()
 		update("Exported to " .. path)
+	end }
+
+-- What agents and other programs can do
+ui.command { name = "get_items", text = "Get everything in the list",
+	read = true, run = function() return data.items end }
+ui.command { name = "add_item", text = "Add a product, quantity and price " ..
+	"are numbers", args = { "name", "quantity", "price" }, optional = true,
+	run = function(args)
+		if (args.name or "") == "" then error("Name is missing.", 0) end
+		add_item(args.name, args.quantity, args.price)
+		save()
+		return count.text .. ", total " .. total.text
 	end }
 
 win:set_focus(name)

@@ -16,6 +16,7 @@ struct MenuList;
 extern int toaru_file_exists(const char * path);
 /** Wait for a message at most @a ms milliseconds. Nonzero if there is one. */
 extern int toaru_wait(int ms);
+extern void toaru_wake(void);
 extern void toaru_yield(void);
 /** Start a program, does not wait for it. Zero on success. */
 extern int toaru_spawn(char * const argv[]);

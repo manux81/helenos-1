@@ -8,6 +8,9 @@ local core = require "helenos.core"
 local ui = require "ui"
 local view_module = require "settings.view"
 
+-- Agents have their own way to change settings, which asks the user
+ui.private()
+
 local C = ui.colors
 local SIDE = 232
 local ROW = 36

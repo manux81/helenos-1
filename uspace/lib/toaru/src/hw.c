@@ -570,6 +570,14 @@ void hw_set_caption(hw_win_t *win, const char *caption)
 	(void) display_window_set_caption(win->dwindow, caption);
 }
 
+/** End waiting for an event. */
+void hw_wake(void)
+{
+	hw_event_t ev = { .type = hwe_wake };
+
+	event_put(&ev);
+}
+
 void hw_set_restart(const char *text)
 {
 	if (display != NULL)

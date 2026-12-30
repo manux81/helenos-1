@@ -222,6 +222,41 @@ again) or "asked" (nobody knows yet), or nil and a message.
 desktop.startup_remove() removes this program. Each program is started once.
 
 
+COMMANDS FOR OTHERS
+
+Agents and other programs can use each program with a window by commands, like
+ARexx on Amiga. These work without any code: state (what is in the windows),
+press (a button), set (a field, editor, slider or check), select (an item),
+enter (in a field) and menu (an item of the menu). Offer also what the program
+can really do, it is better than pressing buttons:
+
+    ui.command { name = "add_item", text = "Add an item to the list",
+        args = { "name", "price" },
+        run = function(args)
+            add(args.name, tonumber(args.price))
+            return "There are " .. #items .. " items"
+        end }
+    ui.command { name = "get_items", text = "Get all items", read = true,
+        run = function() return items end }
+
+Arguments are texts and all of them are needed, unless optional = true. The
+answer is a text, a number or a table. Report problems by error("text", 0).
+Say read = true only if the command changes nothing, it is done without asking
+the user. Do not wait in a command, functions of dialogs can be called.
+A control without its own text is known by the label next to it, or give it
+name = "Price". Passwords are never shown.
+
+ui.private() does not let others control the program.
+
+Use other programs by the module helenos.port:
+    local port = require "helenos.port"
+    port.list()                      { { number, name }, ... }
+    port.describe("Shopping List")   its commands, a line for each one
+    port.call("Shopping List", "add_item", { name = "Bread", price = 2 })
+Functions return the answer, or nil and an explanation. In the terminal it is
+the command rx, see rx --help.
+
+
 STATE
 
 Windows which were open when the system stopped are opened again with the same

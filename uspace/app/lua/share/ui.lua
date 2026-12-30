@@ -3,6 +3,7 @@
 -- Copyright (c) 2026 Manuele Conti, same license as the rest of HelenOS
 
 local core = require "helenos.core"
+local port = require "helenos.port"
 
 local desktop = require "helenos.desktop"
 
@@ -1694,6 +1695,335 @@ function Window:on_event_key(e)
 	end
 end
 
+local names = {}
+for name, c in pairs(classes) do names[c] = name end
+
+local function serialize(value, depth)
+	local kind = type(value)
+	if kind == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			return "nil"
+		end
+		return math.type(value) == "integer" and
+			(value == math.mininteger and "math.mininteger" or
+			string.format("%d", value)) or string.format("%.17g", value)
+	elseif kind == "string" then
+		return (string.format("%q", value):gsub("\\\n", "\\n"))
+	elseif kind == "boolean" then
+		return tostring(value)
+	elseif kind ~= "table" then
+		error("cannot save a " .. kind)
+	end
+	assert(depth < 20, "data are nested too deep")
+
+	local indent = ("\t"):rep(depth + 1)
+	local parts, count = {}, #value
+	for i = 1, count do
+		parts[i] = indent .. serialize(value[i], depth + 1)
+	end
+	for k, v in pairs(value) do
+		if not (math.type(k) == "integer" and k >= 1 and k <= count) then
+			parts[#parts + 1] = indent .. "[" .. serialize(k, depth + 1) ..
+				"] = " .. serialize(v, depth + 1)
+		end
+	end
+	return "{\n" .. table.concat(parts, ",\n") .. "\n" ..
+		("\t"):rep(depth) .. "}"
+end
+
+------------------------------------------------------------------------------
+-- Commands for agents and other programs
+------------------------------------------------------------------------------
+
+-- Each program with a window has them without any work: what is in its windows
+-- can be read and used. The program can add commands of its own.
+
+local commands, command_list = {}, {}
+local serving -- number of the command which is being done
+local port_open = false
+
+-- Name for people: the text, or the label on the left or above
+local function name_of(w, c)
+	local kind = names[getmetatable(c)]
+	if c.name then return tostring(c.name) end
+	if kind ~= "field" and kind ~= "editor" and type(c.text) == "string" and
+	    c.text ~= "" then
+		return c.text
+	end
+	if type(c.title) == "string" then return c.title end
+	if kind == "button" then return tostring(c.icon or "") end
+	if kind == "label" then return "" end
+	local x, y, _, h = c:place()
+	local best, distance = nil, 60
+	for _, o in ipairs(w.controls) do
+		if names[getmetatable(o)] == "label" and not o.hidden and
+		    tostring(o.text or "") ~= "" then
+			local ox, oy, ow, oh = o:place()
+			local d
+			if oy < y + h and y < oy + oh and ox < x then
+				d = math.max(x - ox - ow, 0) / 4
+			elseif oy + oh <= y + 6 and ox < x + 40 and ox + ow > x then
+				d = math.max(y - oy - oh, 0)
+			end
+			if d and d < distance then
+				best, distance = tostring(o.text), d
+			end
+		end
+	end
+	return best or type(c.hint) == "string" and c.hint or ""
+end
+
+-- Call func(control, kind and number, name, window) for each visible control
+local function each_control(func)
+	local numbers = {}
+	-- Others wait while a dialog is open
+	local dialog = modal and not modal.closed and modal
+	for _, w in ipairs({ table.unpack(windows) }) do
+		if not dialog or w == dialog then
+			for _, c in ipairs(w.controls) do
+				local kind = names[getmetatable(c)]
+				if not c.hidden and kind ~= "canvas" then
+					numbers[kind] = (numbers[kind] or 0) + 1
+					local result = func(c, kind .. " " .. numbers[kind],
+						name_of(w, c), w)
+					if result then return result end
+				end
+			end
+		end
+	end
+end
+
+local function item_text(item)
+	return tostring(type(item) == "table" and
+		(item.text or item.title or item.name) or item)
+end
+
+-- What a control contains
+local function contents(c, kind)
+	if kind == "field" then
+		return " = " .. (c.password and "(hidden)" or
+			string.format("%q", tostring(c.text)))
+	elseif kind == "check" then
+		return c.checked and " = on" or " = off"
+	elseif kind == "slider" then
+		return string.format(" = %g (%g to %g)", c.value, c.min, c.max)
+	elseif kind == "progress" then
+		return string.format(" = %d %%", (tonumber(c.value) or 0) * 100)
+	elseif kind == "button" then
+		return c.disabled and " (disabled)" or ""
+	elseif kind == "editor" then
+		return " = " .. string.format("%q", c:get_text())
+	elseif kind == "list" or kind == "table" then
+		local lines = { ":" }
+		local rows = kind == "list" and c.items or c.rows
+		if kind == "table" then
+			local titles = {}
+			for i, col in ipairs(c.columns) do
+				titles[i] = tostring(col.title or col.field or i)
+			end
+			lines[1] = " (" .. table.concat(titles, " | ") .. "):"
+		end
+		for i, row in ipairs(rows) do
+			if i > 200 then
+				lines[#lines + 1] = "    ... " .. #rows .. " rows"
+				break
+			end
+			local text
+			if kind == "list" then
+				text = item_text(row)
+			else
+				text = {}
+				for j in ipairs(c.columns) do
+					text[j] = tostring(c:cell_text(i, j) or "")
+				end
+				text = table.concat(text, " | ")
+			end
+			lines[#lines + 1] = "    " .. i .. ". " .. text ..
+				(c.selected == i and " (selected)" or "")
+		end
+		return table.concat(lines, "\n")
+	end
+	return ""
+end
+
+local function state()
+	local lines, last = {}, nil
+	each_control(function(c, id, name, w)
+		if w ~= last then
+			lines[#lines + 1] = string.format("Window %q", w.name)
+			last = w
+		end
+		lines[#lines + 1] = "  " .. id ..
+			(name ~= "" and string.format(" %q", name) or "") ..
+			contents(c, id:match("^%a+"))
+	end)
+	if #lines == 0 then
+		return "The windows do not contain any controls which can be read."
+	end
+	return table.concat(lines, "\n")
+end
+
+local function find_control(name, kinds)
+	name = tostring(name):lower()
+	return each_control(function(c, id, text)
+		if kinds:find(id:match("^%a+"), 1, true) and
+		    (id == name or text:lower() == name) then
+			return c
+		end
+	end) or error("There is no " .. name .. " in the windows, see command " ..
+		"state.", 0)
+end
+
+local automatic = {
+	{ name = "state", read = true, args = {},
+		text = "Get everything in windows of the application and values " ..
+			"of controls", run = state },
+	{ name = "press", args = { "button" },
+		text = "Press a button, by its name or for example button 2",
+		run = function(a)
+			local c = find_control(a.button, "button")
+			if c.disabled then error("The button is disabled.", 0) end
+			call(c.on_click, c)
+			return state()
+		end },
+	{ name = "set", args = { "control", "value" },
+		text = "Write to a field, an editor or a slider, or switch a " ..
+			"check on or off",
+		run = function(a)
+			local c = find_control(a.control, "field editor slider check")
+			local kind = names[getmetatable(c)]
+			if kind == "field" then
+				c.text = a.value
+				c.cursor = #c.text + 1
+				c.from = nil
+				call(c.on_change, c, c.text)
+			elseif kind == "editor" then
+				if c.readonly then
+					error("This text cannot be changed.", 0)
+				end
+				c:replace(1, 1, #c.lines, #c.lines[#c.lines] + 1, a.value)
+			elseif kind == "slider" then
+				local value = tonumber(a.value)
+				if not value or value < c.min or value > c.max then
+					error("The value has to be a number from " .. c.min ..
+						" to " .. c.max .. ".", 0)
+				end
+				c.value = value
+				call(c.on_change, c, value)
+			elseif a.value == "on" or a.value == "off" then
+				if c.checked ~= (a.value == "on") then
+					c.checked = not c.checked
+					call(c.on_change, c, c.checked)
+				end
+			else
+				error("The value can be on or off.", 0)
+			end
+			return state()
+		end },
+	{ name = "select", args = { "list", "item" },
+		text = "Select an item of a list or a table by its number or text",
+		run = function(a)
+			local c = find_control(a.list, "list table")
+			local rows = c.items or c.rows
+			local index = math.tointeger(tonumber(a.item))
+			for i, row in ipairs(rows) do
+				if not index and (c.items and item_text(row) or
+				    tostring(c:cell_text(i, 1))) == a.item then
+					index = i
+				end
+			end
+			if not index or not rows[index] then
+				error("There is no such item.", 0)
+			end
+			c:select(index)
+			return state()
+		end },
+	{ name = "enter", args = { "field" },
+		text = "Press Enter in a field",
+		run = function(a)
+			local c = find_control(a.field, "field")
+			call(c.on_enter, c, c.text)
+			return state()
+		end }
+}
+for _, c in ipairs(automatic) do commands[c.name] = c end
+
+-- Offer a command to agents and other programs: name, text, args (names of
+-- arguments), read = true if it changes nothing, run(args) which returns the
+-- answer. It gets arguments as texts.
+function ui.command(options)
+	assert(type(options.name) == "string" and
+		options.name:match("^[%w_]+$") and options.name ~= "describe" and
+		options.name ~= "menu", "command needs a simple name")
+	assert(type(options.run) == "function", "command needs function run")
+	options.args = options.args or {}
+	if not commands[options.name] then
+		command_list[#command_list + 1] = options.name
+	end
+	commands[options.name] = options
+end
+
+-- Other programs must not control this one, for example because the user
+-- allows something in it
+function ui.private()
+	port_open = true
+	port.refuse()
+end
+
+local function describe_commands()
+	local lines, seen = {}, {}
+	local function add(name)
+		local c = commands[name]
+		if seen[name] then return end
+		seen[name] = true
+		lines[#lines + 1] = table.concat({ c.read and "read" or "change",
+			name, table.concat(c.args, ","),
+			(tostring(c.text or ""):gsub("%c", " ")) }, "\t")
+	end
+	for _, name in ipairs(command_list) do add(name) end
+	for _, c in ipairs(automatic) do add(c.name) end
+	return table.concat(lines, "\n") .. "\n"
+end
+
+local function answer(ok, text)
+	-- It could be answered when a dialog was opened
+	if serving then
+		port.answer(serving, ok, text)
+		serving = nil
+	end
+end
+
+local function run_command(name, args)
+	if name == "describe" then return describe_commands() end
+	local c = commands[name] or error("There is no such command.", 0)
+	for _, arg in ipairs(c.args) do
+		if not args[arg] and not c.optional then
+			error("Argument " .. arg .. " is missing.", 0)
+		end
+	end
+	local result = c.run(args)
+	if type(result) == "table" then return serialize(result, 0) end
+	return result == nil and "Done." or tostring(result)
+end
+
+-- Do commands which have come from other programs
+local function serve()
+	if not port_open and #windows > 0 then
+		port_open = true
+		port.start()
+	end
+	while not serving do
+		local number, name, args = port.next()
+		if not number then return end
+		serving = number
+		local ok, result = pcall(run_command, name, args)
+		answer(ok, tostring(result))
+		if name ~= "describe" and (commands[name] or {}).read ~= true then
+			touch()
+		end
+	end
+end
+
 ------------------------------------------------------------------------------
 -- Main loop
 ------------------------------------------------------------------------------
@@ -1809,6 +2139,7 @@ local function loop(done)
 			e = count < 50 and not done() and core.wait(0) or nil
 		end
 		if not done() then run_timers() end
+		if not done() then serve() end
 	end
 end
 
@@ -1964,39 +2295,6 @@ local function data_path(name)
 	return own, true
 end
 
-local function serialize(value, depth)
-	local kind = type(value)
-	if kind == "number" then
-		if value ~= value or value == math.huge or value == -math.huge then
-			return "nil"
-		end
-		return math.type(value) == "integer" and
-			(value == math.mininteger and "math.mininteger" or
-			string.format("%d", value)) or string.format("%.17g", value)
-	elseif kind == "string" then
-		return (string.format("%q", value):gsub("\\\n", "\\n"))
-	elseif kind == "boolean" then
-		return tostring(value)
-	elseif kind ~= "table" then
-		error("cannot save a " .. kind)
-	end
-	assert(depth < 20, "data are nested too deep")
-
-	local indent = ("\t"):rep(depth + 1)
-	local parts, count = {}, #value
-	for i = 1, count do
-		parts[i] = indent .. serialize(value[i], depth + 1)
-	end
-	for k, v in pairs(value) do
-		if not (math.type(k) == "integer" and k >= 1 and k <= count) then
-			parts[#parts + 1] = indent .. "[" .. serialize(k, depth + 1) ..
-				"] = " .. serialize(v, depth + 1)
-		end
-	end
-	return "{\n" .. table.concat(parts, ",\n") .. "\n" ..
-		("\t"):rep(depth) .. "}"
-end
-
 -- Save a table or another value under a name. Returns true if it is on a disk,
 -- otherwise it is lost when the system restarts.
 function ui.save(name, value)
@@ -2056,9 +2354,6 @@ end
 -- Checking of the layout, for those who cannot see the window
 ------------------------------------------------------------------------------
 
-local names = {}
-for name, c in pairs(classes) do names[c] = name end
-
 local function describe(c)
 	local text = c.text or c.hint or c.title
 	return names[getmetatable(c)] ..
@@ -2116,6 +2411,8 @@ ui.check_layout = check_layout
 local function run_modal(w)
 	local previous = modal
 	modal = w
+	-- The other program cannot wait for the user
+	answer(true, "A window was opened, it waits for an answer.\n" .. state())
 	loop(function()
 		return w.closed or stop
 	end)

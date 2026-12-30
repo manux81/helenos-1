@@ -176,6 +176,8 @@ static void translate(hw_event_t * ev) {
 	struct swin * w = ev->arg;
 
 	switch (ev->type) {
+		case hwe_wake:
+			break;
 		case hwe_wm:
 		{
 			yutani_msg_buildx_notify_alloc(m);
@@ -610,6 +612,11 @@ void * yserver_buffer(uint32_t bufid) {
 		if (w->bufid == bufid) return w->buf;
 	}
 	return NULL;
+}
+
+/* End toaru_wait() which is running in another fibril */
+void toaru_wake(void) {
+	hw_wake();
 }
 
 int toaru_wait(int ms) {

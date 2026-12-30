@@ -4,6 +4,9 @@
 local ui = require "ui"
 local desktop = require "helenos.desktop"
 
+-- The user allows something here, other programs must not do it instead
+ui.private()
+
 local entry
 for _, e in ipairs(desktop.startup_list() or {}) do
 	if e.path == arg[1] then entry = e end
