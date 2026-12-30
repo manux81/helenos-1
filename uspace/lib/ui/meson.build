@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'restart', 'clipboard', 'toaru', 'vgfx' ]
+deps = [ 'gfx', 'gfxfont', 'memgfx', 'display', 'congfx', 'restart', 'port', 'clipboard', 'toaru', 'vgfx' ]
 src = files(
 	'src/accel.c',
 	'src/checkbox.c',
@@ -48,6 +48,7 @@ src = files(
 	'src/msgdialog.c',
 	'src/paint.c',
 	'src/pbutton.c',
+	'src/port.c',
 	'src/popup.c',
 	'src/progress.c',
 	'src/promptdialog.c',

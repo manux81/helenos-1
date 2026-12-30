@@ -106,6 +106,7 @@ apps = [
 	'taskbar',
 	'taskbar-cfg',
 	'taskdump',
+	'rx',
 	'startup',
 	'workspace',
 	'taskmgr',

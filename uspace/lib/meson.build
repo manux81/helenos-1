@@ -133,6 +133,7 @@ libs = [
 	'settings',
 	'doc',
 	'pdf',
+	'port',
 	'ui',
 	'print',
 	'preview',

@@ -57,6 +57,7 @@
 #include "../private/menubar.h"
 #include "../private/wdecor.h"
 #include "../private/window.h"
+#include "../private/port.h"
 #include "../private/ui.h"
 
 /** Parse output specification.
@@ -493,6 +494,7 @@ void ui_run(ui_t *ui)
 	/* Only return command prompt if we are running in a separate window */
 	if (ui->display != NULL)
 		task_retval(0);
+	ui_port_start(ui);
 
 	while (!ui->quit) {
 		if (ui->console != NULL) {

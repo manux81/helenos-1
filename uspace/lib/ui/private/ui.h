@@ -74,6 +74,10 @@ struct ui {
 	sysarg_t idev_id;
 	/** Menu bars of windows are shown by the panel of the desktop */
 	bool ext_menus;
+	/** Commands of the application for other programs */
+	const struct ui_command *commands;
+	size_t ncommands;
+	void *commands_arg;
 };
 
 #endif
