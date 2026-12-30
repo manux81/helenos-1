@@ -21,13 +21,13 @@ local keys = {
 }
 web.keys = keys
 
--- Start an engine. Options: network, scripts and popups are true unless they
--- are set to false, files, evaluate and dark are false. Directories profile
+-- Start an engine. Options: network, scripts and block_trackers are true
+-- unless they are set to false, popups, files, evaluate and dark are false. Directories profile
 -- (for cookies) and downloads can be nil.
 function web.session(options)
 	local o = {}
 	for k, v in pairs(options or {}) do o[k] = v end
-	for _, name in ipairs { "network", "scripts" } do
+	for _, name in ipairs { "network", "scripts", "block_trackers" } do
 		if o[name] == nil then o[name] = true end
 	end
 	local handle, message = core.open(o)

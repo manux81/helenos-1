@@ -1191,6 +1191,7 @@ local function web_open(self)
 	else
 		self.view = session:view(100, 100)
 	end
+	if self.view then self.view.handle:start() end
 	return self.view
 end
 
@@ -1202,9 +1203,9 @@ function WebView:init()
 	if not web_open(self) then
 		self.failed = true
 	elseif self.html then
-		self.view:load_html(self.html)
+		self:load_html(self.html)
 	elseif self.url then
-		self.view:load(self.url)
+		self:load(self.url)
 	end
 end
 
@@ -1215,15 +1216,20 @@ function WebView:remove()
 end
 
 function WebView:load(url)
-	if self.view then return self.view:load(url) end
+	if self.view then
+		return self.view.handle:post("navigate", 0, 0, 0, url)
+	end
 end
 
 function WebView:load_html(html)
-	if self.view then return self.view:load_html(html) end
+	if self.view then
+		return self.view.handle:post("load", 0, 0, 0, html)
+	end
 end
 
--- Get news from the engine
-function WebView:refresh()
+-- Get news from the engine. It is asked in the background, a page which is
+-- busy does not stop the window.
+function WebView:refresh(changed)
 	if self.failed then return end
 	if self.session:failed() then
 		self.failed = true
@@ -1232,7 +1238,11 @@ function WebView:refresh()
 		call(self.on_fail, self)
 		return
 	end
-	local state = self.view:state()
+	local handle = self.view.handle
+	if changed then handle:refresh() end
+	local text = handle:news()
+	if not text then return end
+	local state = require("json").decode(text)
 	if not state then return end
 	self.state = state
 	if self.view and state.copies ~= self.copies then
@@ -1255,8 +1265,10 @@ function WebView:refresh()
 			self.choosing = false
 		end)
 	end
-	self.stale = true
-	touch()
+	if not self.hidden then
+		self.stale = true
+		touch()
+	end
 	call(self.on_change, self, state)
 end
 
@@ -1268,7 +1280,7 @@ function WebView:choose(menu)
 		if i > 40 then break end
 		items[i] = { text = (item.selected and "✓ " or "   ") .. item.text,
 			on_click = function()
-				self.view:action("choose", i - 1)
+				self.view.handle:post("choose", i - 1)
 			end }
 	end
 	if #items == 0 then return end
@@ -1284,16 +1296,18 @@ function WebView:draw(g, w, h)
 		return
 	end
 	if w ~= self.shown_w or h ~= self.shown_h then
-		if self.view:resize(w, h) then
-			self.shown_w, self.shown_h = w, h
-			self.stale = true
-		end
+		self.shown_w, self.shown_h = w, h
+		self.view.handle:refresh(w, h)
 	end
 	if self.stale or not self.picture then
-		self.picture = self.view:draw() or self.picture
+		self.picture = self.view.handle:picture() or self.picture
 		self.stale = false
 	end
-	if self.picture then g:image(self.picture, 0, 0) end
+	if self.picture then
+		g:image(self.picture, 0, 0)
+	else
+		g:rect(0, 0, w, h, colors.face)
+	end
 	-- The page is longer than the view
 	local s = self.state
 	if s.page_height and s.page_height > h + 8 then
@@ -1316,7 +1330,7 @@ function WebView:mouse(e)
 	if self.failed or not self.view then return end
 	local _, _, w, h = self:place()
 	if e.scroll then
-		self.view:action("wheel", e.x, e.y, e.scroll > 0 and 1 or 0)
+		self.view.handle:post("wheel", e.x, e.y, e.scroll > 0 and 1 or 0)
 		return
 	end
 	if e.kind == "down" then
@@ -1331,7 +1345,7 @@ function WebView:mouse(e)
 			return
 		elseif e.left or e.middle then
 			self.button = e.left and 1 or 2
-			self.view:action("mouse_down", e.x, e.y,
+			self.view.handle:post("mouse_down", e.x, e.y,
 				self.button + web_flags(e))
 		end
 	end
@@ -1340,21 +1354,21 @@ function WebView:mouse(e)
 			self.scrolling = nil
 			touch()
 		elseif self.thumb and h > self.thumb.size then
-			self.view:scroll_to(self.state.x, (e.y - self.scrolling) *
+			self.view.handle:post("scroll_to", self.state.x, (e.y - self.scrolling) *
 				(self.state.page_height - h) // (h - self.thumb.size))
 		end
 		return
 	end
 	if e.kind == "up" or e.kind == "click" then
 		if self.button then
-			self.view:action("mouse_up", e.x, e.y,
+			self.view.handle:post("mouse_up", e.x, e.y,
 				self.button + web_flags(e))
 			self.button = nil
 		end
 	elseif e.kind == "leave" then
-		self.view:action("mouse_leave", e.x, e.y)
+		self.view.handle:post("mouse_leave", e.x, e.y)
 	elseif e.kind == "move" or e.kind == "drag" then
-		self.view:action("mouse_move", e.x, e.y, web_flags(e))
+		self.view.handle:post("mouse_move", e.x, e.y, web_flags(e))
 	end
 	-- The engine says what to draw
 	return false
@@ -1369,9 +1383,9 @@ function WebView:key(e)
 	if e.alt then return false end
 	if e.ctrl then
 		if e.key == "v" then
-			self.view:paste(core.clipboard() or "")
+			self.view.handle:post("paste", 0, 0, 0, core.clipboard() or "")
 		elseif web_ctrl_keys[e.key] then
-			self.view:press(web_ctrl_keys[e.key])
+			self.view.handle:post("press", require("web").keys[web_ctrl_keys[e.key]])
 		else
 			return false
 		end
@@ -1380,9 +1394,9 @@ function WebView:key(e)
 	local key = e.key
 	if key == "tab" and e.shift then key = "back_tab" end
 	if require("web").keys[key] then
-		self.view:press(key)
+		self.view.handle:post("press", require("web").keys[key])
 	elseif e.text then
-		self.view:write(e.text)
+		self.view.handle:post("write", 0, 0, 0, e.text)
 	else
 		return false
 	end
@@ -1398,10 +1412,8 @@ local function web_poll()
 			if changed[session] == nil then
 				changed[session] = session:poll() or session:failed()
 			end
-			if changed[session] or not control.known then
-				control.known = true
-				control:refresh()
-			end
+			control:refresh(changed[session] or not control.known)
+			control.known = true
 		end
 	end
 	for session, yes in pairs(changed) do

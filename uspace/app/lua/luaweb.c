@@ -35,8 +35,10 @@
  * The module web.lua adds what is easier in Lua, see web.txt.
  */
 
+#include <adt/list.h>
 #include <errno.h>
 #include <fibril.h>
+#include <fibril_synch.h>
 #include <lauxlib.h>
 #include <macros.h>
 #include <math.h>
@@ -44,6 +46,7 @@
 #include <stdlib.h>
 #include <str.h>
 #include <str_error.h>
+#include <time.h>
 #include <toaru/helenos.h>
 #include <webview.h>
 #include "core.h"
@@ -52,15 +55,57 @@
 #define SESSION "helenos.web.session"
 #define VIEW "helenos.web.view"
 
+/** Session that is closed after the last fibril which uses it */
+typedef struct {
+	webview_session_t *session;
+	unsigned workers;
+	bool closed;
+} owner_t;
+
 /** Session, views have it in their user value so that it lives longer */
 typedef struct {
 	webview_session_t *session;
+	owner_t *owner;
 	/** Last change that the program knows about */
 	unsigned seen;
 } session_t;
 
+/** Action for the page that waits for its turn */
+typedef struct {
+	link_t link;
+	webview_action_t action;
+	int x;
+	int y;
+	unsigned flags;
+	char *text;
+} job_t;
+
+/** View whose engine is asked in a fibril, so that the window never waits */
+typedef struct {
+	owner_t *owner;
+	webview_t *view;
+	list_t jobs;
+	fibril_mutex_t lock;
+	fibril_condvar_t cv;
+	/** The state and the picture should be read again */
+	bool refresh;
+	/** They were read and the program does not have them yet */
+	bool news;
+	char *state;
+	int width;
+	int height;
+	uint32_t *pixels;
+	int pixels_width;
+	int pixels_height;
+	bool new_pixels;
+	/** The program does not need it, the fibril frees it */
+	bool closed;
+} worker_t;
+
 typedef struct {
 	webview_t *view;
+	/** Set for views in windows */
+	worker_t *worker;
 } view_t;
 
 static const char *const actions[] = {
@@ -132,6 +177,129 @@ static void changed(void *arg)
 	toaru_wake();
 }
 
+static void close_owner(owner_t *owner)
+{
+	if (owner->closed && owner->workers == 0) {
+		webview_session_close(owner->session);
+		free(owner);
+	}
+}
+
+static void free_worker(worker_t *w)
+{
+	while (!list_empty(&w->jobs)) {
+		job_t *job = list_get_instance(list_first(&w->jobs), job_t,
+		    link);
+
+		list_remove(&job->link);
+		free(job->text);
+		free(job);
+	}
+	webview_destroy(w->view);
+	free(w->state);
+	free(w->pixels);
+	w->owner->workers--;
+	close_owner(w->owner);
+	free(w);
+}
+
+/** Copy what has been drawn. */
+static void take_pixels(worker_t *w)
+{
+	const uint32_t *pixels;
+	webview_rect_t r;
+	int width, height;
+
+	if (webview_draw(w->view, &r) != EOK)
+		return;
+	pixels = webview_pixels(w->view, &width, &height);
+	if (pixels == NULL)
+		return;
+	if (w->pixels == NULL || w->pixels_width != width ||
+	    w->pixels_height != height) {
+		uint32_t *copy = malloc((size_t) width * height *
+		    sizeof(uint32_t));
+
+		if (copy == NULL)
+			return;
+		free(w->pixels);
+		w->pixels = copy;
+		w->pixels_width = width;
+		w->pixels_height = height;
+		r = (webview_rect_t) { 0, 0, width, height };
+	}
+	if (r.x0 >= r.x1 || r.y0 >= r.y1)
+		return;
+	for (int y = max(r.y0, 0); y < min(r.y1, height); y++) {
+		size_t start = (size_t) y * width + r.x0;
+
+		memcpy(w->pixels + start, pixels + start,
+		    (r.x1 - r.x0) * sizeof(uint32_t));
+	}
+	w->new_pixels = true;
+}
+
+/** Do everything with one view, one thing after another. */
+static errno_t worker_fibril(void *arg)
+{
+	worker_t *w = arg;
+	struct timespec start, end = { 0 };
+	/** Time between pictures, so that many changes at once are one */
+	usec_t rest = 0;
+
+	fibril_mutex_lock(&w->lock);
+	while (!w->closed) {
+		if (!list_empty(&w->jobs)) {
+			job_t *job = list_get_instance(list_first(&w->jobs),
+			    job_t, link);
+
+			list_remove(&job->link);
+			fibril_mutex_unlock(&w->lock);
+			(void) webview_do(w->view, job->action, job->x, job->y,
+			    job->flags, job->text);
+			free(job->text);
+			free(job);
+			fibril_mutex_lock(&w->lock);
+			continue;
+		}
+		if (w->refresh) {
+			char *state = NULL;
+			usec_t left;
+
+			getuptime(&start);
+			left = rest - NSEC2USEC(ts_sub_diff(&start, &end));
+			if (left > 0) {
+				(void) fibril_condvar_wait_timeout(&w->cv,
+				    &w->lock, left);
+				continue;
+			}
+			w->refresh = false;
+			fibril_mutex_unlock(&w->lock);
+			if (w->width > 0)
+				(void) webview_resize(w->view, w->width,
+				    w->height);
+			(void) webview_get(w->view, webview_get_state, 0, 0,
+			    NULL, &state);
+			take_pixels(w);
+			getuptime(&end);
+			fibril_mutex_lock(&w->lock);
+			if (state != NULL) {
+				free(w->state);
+				w->state = state;
+			}
+			w->news = true;
+			toaru_wake();
+			rest = max(NSEC2USEC(ts_sub_diff(&end, &start)),
+			    30000);
+			continue;
+		}
+		fibril_condvar_wait(&w->cv, &w->lock);
+	}
+	fibril_mutex_unlock(&w->lock);
+	free_worker(w);
+	return EOK;
+}
+
 /** open(options): session or nil and a message */
 static int web_open(lua_State *L)
 {
@@ -144,7 +312,8 @@ static int web_open(lua_State *L)
 		{ "scripts", WEBVIEW_SCRIPTS },
 		{ "evaluate", WEBVIEW_EVALUATE },
 		{ "popups", WEBVIEW_POPUPS },
-		{ "dark", WEBVIEW_DARK }
+		{ "dark", WEBVIEW_DARK },
+		{ "block_trackers", WEBVIEW_BLOCK_TRACKERS }
 	};
 	const char *profile, *downloads;
 	unsigned flags = 0;
@@ -165,8 +334,12 @@ static int web_open(lua_State *L)
 	s = lua_newuserdatauv(L, sizeof(session_t), 0);
 	memset(s, 0, sizeof(*s));
 	luaL_setmetatable(L, SESSION);
+	s->owner = calloc(1, sizeof(owner_t));
+	if (s->owner == NULL)
+		return push_error(L, ENOMEM);
 	rc = webview_session_open(flags, profile, downloads, changed, NULL,
 	    &s->session);
+	s->owner->session = s->session;
 	return rc == EOK ? 1 : push_error(L, rc);
 }
 
@@ -175,7 +348,11 @@ static int session_close(lua_State *L)
 {
 	session_t *s = luaL_checkudata(L, 1, SESSION);
 
-	webview_session_close(s->session);
+	if (s->owner != NULL) {
+		s->owner->closed = true;
+		close_owner(s->owner);
+	}
+	s->owner = NULL;
 	s->session = NULL;
 	return 0;
 }
@@ -216,6 +393,7 @@ static view_t *new_view(lua_State *L)
 	view_t *v = lua_newuserdatauv(L, sizeof(view_t), 2);
 
 	v->view = NULL;
+	v->worker = NULL;
 	luaL_setmetatable(L, VIEW);
 	lua_pushvalue(L, 1);
 	lua_setiuservalue(L, -2, 1);
@@ -254,9 +432,16 @@ static int view_close(lua_State *L)
 	if (v->view != NULL && lua_getiuservalue(L, 1, 1) == LUA_TUSERDATA) {
 		session_t *s = lua_touserdata(L, -1);
 
-		if (s->session != NULL)
+		if (v->worker != NULL) {
+			fibril_mutex_lock(&v->worker->lock);
+			v->worker->closed = true;
+			fibril_condvar_broadcast(&v->worker->cv);
+			fibril_mutex_unlock(&v->worker->lock);
+		} else if (s->session != NULL) {
 			webview_destroy(v->view);
+		}
 	}
+	v->worker = NULL;
 	v->view = NULL;
 	return 0;
 }
@@ -276,23 +461,13 @@ static int view_resize(lua_State *L)
 	    luaL_checkinteger(L, 3)));
 }
 
-/** draw(): picture of the page, the same one is returned until the size
- * changes
- */
-static int view_draw(lua_State *L)
+/** Push picture with pixels, the same one is used until the size changes. */
+static int push_picture(lua_State *L, const uint32_t *pixels, int width,
+    int height, const webview_rect_t *r)
 {
-	view_t *v = get_view(L);
-	const uint32_t *pixels;
 	core_image_t *image = NULL;
-	webview_rect_t r;
-	int width, height;
-	errno_t rc = webview_draw(v->view, &r);
+	webview_rect_t all = { 0, 0, width, height };
 
-	if (rc != EOK)
-		return push_error(L, rc);
-	pixels = webview_pixels(v->view, &width, &height);
-	if (pixels == NULL)
-		return push_error(L, ENOENT);
 	if (lua_getiuservalue(L, 1, 2) == LUA_TUSERDATA)
 		image = lua_touserdata(L, -1);
 	if (image == NULL || image->sprite.width != width ||
@@ -309,18 +484,152 @@ static int view_draw(lua_State *L)
 		image->sprite.alpha = ALPHA_OPAQUE;
 		lua_pushvalue(L, -1);
 		lua_setiuservalue(L, 1, 2);
-		r = (webview_rect_t) { 0, 0, width, height };
+		r = &all;
 	}
-	for (int y = max(r.y0, 0); y < min(r.y1, height); y++) {
-		size_t start = (size_t) y * width + r.x0;
+	for (int y = max(r->y0, 0); y < min(r->y1, height); y++) {
+		size_t start = (size_t) y * width + r->x0;
 
 		memcpy(image->sprite.bitmap + start, pixels + start,
-		    (r.x1 - r.x0) * sizeof(uint32_t));
+		    (r->x1 - r->x0) * sizeof(uint32_t));
 	}
 	/* It is another picture for those who compare them */
-	if (r.x0 < r.x1 && r.y0 < r.y1)
+	if (r->x0 < r->x1 && r->y0 < r->y1)
 		image->number = 0;
 	return 1;
+}
+
+/** draw(): picture of the page, it waits for the engine */
+static int view_draw(lua_State *L)
+{
+	view_t *v = get_view(L);
+	const uint32_t *pixels;
+	webview_rect_t r;
+	int width, height;
+	errno_t rc = webview_draw(v->view, &r);
+
+	if (rc != EOK)
+		return push_error(L, rc);
+	pixels = webview_pixels(v->view, &width, &height);
+	if (pixels == NULL)
+		return push_error(L, ENOENT);
+	return push_picture(L, pixels, width, height, &r);
+}
+
+/** start(): use the view without waiting from now on */
+static int view_start(lua_State *L)
+{
+	view_t *v = get_view(L);
+	worker_t *w;
+	fid_t fibril;
+
+	if (v->worker != NULL)
+		return push_result(L, EOK);
+	w = calloc(1, sizeof(worker_t));
+	if (w == NULL)
+		return push_error(L, ENOMEM);
+	lua_getiuservalue(L, 1, 1);
+	w->owner = ((session_t *) lua_touserdata(L, -1))->owner;
+	if (w->owner == NULL) {
+		free(w);
+		return push_error(L, EHANGUP);
+	}
+	w->view = v->view;
+	list_initialize(&w->jobs);
+	fibril_mutex_initialize(&w->lock);
+	fibril_condvar_initialize(&w->cv);
+	fibril = fibril_create(worker_fibril, w);
+	if (fibril == 0) {
+		free(w);
+		return push_error(L, ENOMEM);
+	}
+	w->owner->workers++;
+	v->worker = w;
+	fibril_add_ready(fibril);
+	return push_result(L, EOK);
+}
+
+/** post(name, x, y, flags, text): action that is done later */
+static int view_post(lua_State *L)
+{
+	view_t *v = get_view(L);
+	int action = luaL_checkoption(L, 2, NULL, actions);
+	int x = luaL_optinteger(L, 3, 0);
+	int y = luaL_optinteger(L, 4, 0);
+	unsigned flags = luaL_optinteger(L, 5, 0);
+	const char *text = luaL_optstring(L, 6, NULL);
+	worker_t *w = v->worker;
+	job_t *job = NULL;
+
+	luaL_argcheck(L, w != NULL, 1, "start() was not called");
+	fibril_mutex_lock(&w->lock);
+	/* Only the last position of the mouse and of a page is interesting */
+	if (!list_empty(&w->jobs) && (action == webview_mouse_move ||
+	    action == webview_scroll_to)) {
+		job = list_get_instance(list_last(&w->jobs), job_t, link);
+		if (job->action != (webview_action_t) action)
+			job = NULL;
+	}
+	if (job == NULL) {
+		job = calloc(1, sizeof(job_t));
+		if (job == NULL) {
+			fibril_mutex_unlock(&w->lock);
+			return push_error(L, ENOMEM);
+		}
+		job->action = action;
+		list_append(&job->link, &w->jobs);
+	}
+	job->x = x;
+	job->y = y;
+	job->flags = flags;
+	if (text != NULL)
+		job->text = str_dup(text);
+	fibril_condvar_broadcast(&w->cv);
+	fibril_mutex_unlock(&w->lock);
+	return push_result(L, EOK);
+}
+
+/** refresh(width, height): read the state and the picture later */
+static int view_refresh(lua_State *L)
+{
+	worker_t *w = get_view(L)->worker;
+
+	luaL_argcheck(L, w != NULL, 1, "start() was not called");
+	fibril_mutex_lock(&w->lock);
+	w->width = luaL_optinteger(L, 2, w->width);
+	w->height = luaL_optinteger(L, 3, w->height);
+	w->refresh = true;
+	fibril_condvar_broadcast(&w->cv);
+	fibril_mutex_unlock(&w->lock);
+	return 0;
+}
+
+/** news(): state in JSON if there is a new one, or nil */
+static int view_news(lua_State *L)
+{
+	worker_t *w = get_view(L)->worker;
+
+	if (w == NULL || !w->news || w->state == NULL)
+		return 0;
+	w->news = false;
+	lua_pushstring(L, w->state);
+	return 1;
+}
+
+/** picture(): the last picture that was read, or nil */
+static int view_picture(lua_State *L)
+{
+	worker_t *w = get_view(L)->worker;
+	webview_rect_t r = { 0, 0, 0, 0 };
+
+	if (w == NULL || w->pixels == NULL)
+		return 0;
+	if (w->new_pixels) {
+		r.x1 = w->pixels_width;
+		r.y1 = w->pixels_height;
+		w->new_pixels = false;
+	}
+	return push_picture(L, w->pixels, w->pixels_width, w->pixels_height,
+	    &r);
 }
 
 /** action(name, x, y, flags, text) */
@@ -375,6 +684,11 @@ static const luaL_Reg view_methods[] = {
 	{ "id", view_id },
 	{ "resize", view_resize },
 	{ "draw", view_draw },
+	{ "start", view_start },
+	{ "post", view_post },
+	{ "refresh", view_refresh },
+	{ "news", view_news },
+	{ "picture", view_picture },
 	{ "action", view_action },
 	{ "get", view_get },
 	{ "__gc", view_close },

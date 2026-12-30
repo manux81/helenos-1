@@ -16,6 +16,8 @@ local history = ui.load("history", {})
 local downloads_dir = ui.list_dir("/vol/DATA") and
 	"/vol/DATA/Downloads" or "/tmp/Downloads"
 
+local options = ui.load("options", { scripts = true, block_trackers = true })
+
 local tabs, current = {}, nil
 local sessions = {}
 local address, find_field
@@ -32,7 +34,8 @@ local function get_session(kind)
 	if session and not session:failed() then return session end
 	local message
 	session, message = web.session {
-		network = true, scripts = true, evaluate = true, popups = true,
+		network = true, scripts = options.scripts,
+		block_trackers = options.block_trackers, evaluate = true, popups = true,
 		files = kind == "files",
 		profile = kind == "web" and ui.data_dir() or nil,
 		downloads = downloads_dir
@@ -369,9 +372,9 @@ function navigate(where)
 	local v = tab.view.view
 	if where == "reload" then
 		if tab.internal then
-			v:load_html(start_page(tab.kind == "private"))
+			tab.view:load_html(start_page(tab.kind == "private"))
 		else
-			v:reload(true)
+			v.handle:post("reload", 1)
 		end
 		return
 	end
@@ -465,14 +468,14 @@ function bar.on_draw(g, w, h)
 end
 
 local back = win:button { x = 8, y = TABS + 7, w = 32, icon = "back", text = "",
-	name = "Back", on_click = function() current.view.view:go_back() end }
+	name = "Back", on_click = function() current.view.view.handle:post("back") end }
 local forward = win:button { x = 44, y = TABS + 7, w = 32, icon = "forward",
 	text = "", name = "Forward",
-	on_click = function() current.view.view:go_forward() end }
+	on_click = function() current.view.view.handle:post("forward") end }
 local reload = win:button { x = 80, y = TABS + 7, w = 32, icon = "refresh",
 	text = "", name = "Reload", on_click = function()
 		if current.view.state.loading and not current.crashed then
-			current.view.view:stop()
+			current.view.view.handle:post("stop")
 		else
 			navigate("reload")
 		end
@@ -545,7 +548,8 @@ local find_label, find_close
 
 local function search(back_way)
 	if current.view.view then
-		current.view.view:find(find_field.text, back_way)
+		current.view.view.handle:post("find", back_way and 1 or 0, 0, 0,
+			find_field.text)
 	end
 end
 
@@ -588,7 +592,7 @@ local function zoom(step)
 			if z < now then new = z end
 		end
 	end
-	current.view.view:zoom(new)
+	current.view.view.handle:post("zoom", new)
 end
 
 local function save_pdf()
@@ -735,6 +739,26 @@ local function next_tab(step)
 	end
 end
 
+-- Engines have to be started again to use other options
+local function set_option(name)
+	options[name] = not options[name]
+	ui.save("options", options)
+	for _, tab in ipairs(tabs) do tab.view:remove() end
+	for _, session in pairs(sessions) do session:close() end
+	sessions = {}
+	for _, tab in ipairs(tabs) do
+		tab.crashed = false
+		if make_view(tab) then
+			if tab.internal then
+				tab.view:load_html(start_page(tab.kind == "private"))
+			else
+				tab.view:load(tab.url)
+			end
+		end
+	end
+	if current then show_tab(current) end
+end
+
 local function menus()
 	local list = {
 		{ text = bookmark_index(current and current.url or "") and
@@ -784,6 +808,11 @@ local function menus()
 				on_click = function() zoom(-1) end },
 			{ text = "Actual Size", shortcut = "Ctrl-0",
 				on_click = function() zoom(0) end },
+			false,
+			{ text = "Run Scripts", checked = options.scripts,
+				on_click = function() set_option("scripts") end },
+			{ text = "Block Trackers", checked = options.block_trackers,
+				on_click = function() set_option("block_trackers") end },
 			false,
 			{ text = "Next Tab", on_click = function() next_tab(1) end },
 			{ text = "Previous Tab", on_click = function() next_tab(-1) end } },
@@ -848,7 +877,8 @@ function update()
 		"Not found" or ""
 	win:set_title(tab:title() .. " - Browser")
 	local key = #bookmarks .. "/" .. #closed .. "/" ..
-		tostring(bookmark_index(tab.url or ""))
+		tostring(bookmark_index(tab.url or "")) .. tostring(options.scripts) ..
+		tostring(options.block_trackers)
 	if key ~= menu_key then
 		menu_key = key
 		menus()
@@ -860,7 +890,7 @@ function win.on_key(e)
 		if finding then
 			show_find(false)
 		elseif current and current.view.state.loading then
-			current.view.view:stop()
+			current.view.view.handle:post("stop")
 		end
 	elseif e.ctrl and e.key == "l" then
 		address.cursor = #address.text + 1
@@ -869,9 +899,9 @@ function win.on_key(e)
 	elseif e.ctrl and e.key == "tab" then
 		next_tab(e.shift and -1 or 1)
 	elseif e.alt and e.key == "left" then
-		current.view.view:go_back()
+		current.view.view.handle:post("back")
 	elseif e.alt and e.key == "right" then
-		current.view.view:go_forward()
+		current.view.view.handle:post("forward")
 	elseif e.key == "f5" then
 		navigate("reload")
 	end
