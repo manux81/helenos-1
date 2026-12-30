@@ -1,0 +1,46 @@
+SUPPORT OF WEB STANDARDS
+========================
+
+Engine: NetSurf 3.13, scripts: Duktape. This list was made from the sources of
+the engine. Items marked [tried] were also seen working in HelenOS. Nobody has
+run test262 or web-platform-tests yet, so there is no number for compatibility.
+
+
+WORKS
+  HTML 5 parsing, forms (GET [tried], POST), tables [tried], frames, iframes
+  CSS 2.1 [tried], a large part of CSS selectors 3, media queries, basic
+  flexbox [tried]
+  PNG [tried], JPEG, BMP, TIFF, the first picture of GIF
+  HTTP 1.1 [tried], HTTPS with TLS 1.2, redirects, gzip [tried], cookies,
+  cache in memory [tried], basic authentication
+  Pages from files, downloads, search in a page, zoom, export to PDF
+
+PARTLY
+  JavaScript: ECMAScript 5.1 and some of ES 2015. No classes, arrow functions,
+  promises, async, modules and let in the usual sense
+  DOM from scripts: reading and simple changes [tried], 1539 methods and
+  properties of the interface definitions have no implementation
+  Canvas 2D: only pixels of ImageData
+  Flexbox: no gap between items
+  TLS: version 1.3 is not offered
+
+MISSING
+  CSS Grid, custom properties, calc() in most places, transforms, transitions,
+  animations, web fonts, rounded corners, shadows, gradients, transparency of
+  colors
+  fetch, XMLHttpRequest, WebSocket, Promise, MutationObserver,
+  IntersectionObserver, ResizeObserver, localStorage, sessionStorage,
+  IndexedDB, Web Workers, AbortController, FormData, Blob, TextEncoder,
+  requestAnimationFrame
+  SVG, WebP, AVIF, video, sound
+  CORS and Content Security Policy, scripts cannot make requests at all
+
+
+SECURITY
+  Pages run in the process websrv, which is one for every session of an
+  application. Tabs of one session are in the same process, sites are not
+  separated from each other yet.
+  Certificates are always verified, there is no way to continue without it.
+  Pages do not see the clipboard, files (unless the session allows them),
+  other services and Lua. HelenOS cannot take rights from a process, so a
+  successful attack on the engine would have the rights of a usual program.

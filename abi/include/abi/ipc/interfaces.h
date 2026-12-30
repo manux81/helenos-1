@@ -216,6 +216,8 @@ typedef enum {
 	    FOURCC_COMPACT('p', 'r', 'v', 'd') | IFACE_EXCHANGE_SERIALIZE,
 	INTERFACE_PORT =
 	    FOURCC_COMPACT('p', 'o', 'r', 't') | IFACE_EXCHANGE_SERIALIZE,
+	INTERFACE_WEBVIEW =
+	    FOURCC_COMPACT('w', 'e', 'b', 'v') | IFACE_EXCHANGE_SERIALIZE,
 } iface_t;
 
 #endif

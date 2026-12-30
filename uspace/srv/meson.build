@@ -65,6 +65,7 @@ srvs = [
 	'net/udp',
 	'ns',
 	'preview',
+	'websrv',
 	'print',
 	'system',
 	'taskmon',
