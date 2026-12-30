@@ -116,7 +116,7 @@ static errno_t find_command(char *cmd, char **found)
 
 /** Find a command added by the user.
  *
- * It is a script in the directory Commands of any volume.
+ * It is a script in its directory in uspace/commands of any volume.
  *
  * @param cmd Name of the command
  * @return Newly allocated path or @c NULL
@@ -133,8 +133,8 @@ static char *find_script(const char *cmd)
 	if (dir == NULL)
 		return NULL;
 	while ((volume = readdir(dir)) != NULL) {
-		if (asprintf(&path, "/vol/%s/Commands/%s.lua", volume->d_name,
-		    cmd) < 0) {
+		if (asprintf(&path, "/vol/%s/uspace/commands/%s/%s.lua",
+		    volume->d_name, cmd, cmd) < 0) {
 			path = NULL;
 			break;
 		}

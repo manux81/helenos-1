@@ -58,6 +58,7 @@
 #include <task.h>
 #include <toaru/theme.h>
 #include <types/display/wndparams.h>
+#include <vfs/vfs.h>
 #include <wndmgt.h>
 
 #define NAME "startup"
@@ -67,6 +68,7 @@
 
 #define LUA "/app/lua"
 #define WORKSPACE "/app/workspace"
+#define ORGANIZE "/usr/share/lua/organize.lua"
 #define SETTINGS "/usr/share/lua/settings.lua"
 
 enum {
@@ -416,6 +418,93 @@ static errno_t load_apps(void)
 }
 
 /** Do everything for one session of the desktop. */
+/** Get the new path of an application from the old one.
+ *
+ * @param path Path, for example /vol/DATA/Apps/Name.lua
+ * @return New string or @c NULL if it was not moved
+ */
+static char *moved_path(const char *path)
+{
+	static const char old_dir[] = "/Apps/";
+	const char *start = str_str(path, old_dir);
+	const char *name;
+	const char *end;
+	char *moved;
+	vfs_stat_t stat;
+	int len;
+
+	if (start == NULL || str_lcmp(path, "/vol/", 5) != 0 ||
+	    vfs_stat_path(path, &stat) == EOK)
+		return NULL;
+	name = start + sizeof(old_dir) - 1;
+	end = str_rchr(name, '.');
+	if (end == NULL)
+		return NULL;
+	len = end - name;
+	if (asprintf(&moved, "%.*s/uspace/%.*s/%s", (int) (start - path), path,
+	    len, name, name) < 0)
+		return NULL;
+	if (vfs_stat_path(moved, &stat) != EOK) {
+		free(moved);
+		return NULL;
+	}
+	return moved;
+}
+
+/** Move programs to their directories if they are where they used to be. */
+static void organize(void)
+{
+	static const char *const old_dirs[] = { "Apps", "Commands", "History" };
+	const char *dir = deskcfg_get_dir();
+	const char *end = str_str(dir, "/AppData");
+	startup_entry_t *entries;
+	task_wait_t wait;
+	task_exit_t texit;
+	size_t count;
+	bool found = false;
+	char *disk;
+	char *path;
+	int retval;
+
+	/* The directory can be written in capitals */
+	if (end == NULL)
+		end = str_str(dir, "/APPDATA");
+	if (end == NULL || str_lcmp(dir, "/vol/", 5) != 0)
+		return;
+	disk = str_ndup(dir, end - dir);
+	if (disk == NULL)
+		return;
+	for (size_t i = 0; i < sizeof(old_dirs) / sizeof(old_dirs[0]); i++) {
+		vfs_stat_t stat;
+
+		if (asprintf(&path, "%s/%s", disk, old_dirs[i]) < 0)
+			continue;
+		found |= vfs_stat_path(path, &stat) == EOK;
+		free(path);
+	}
+	if (found && task_spawnl(NULL, &wait, LUA, LUA, ORGANIZE, disk,
+	    NULL) == EOK)
+		(void) task_wait(&wait, &texit, &retval);
+	free(disk);
+
+	if (startup_load(&entries, &count) != EOK)
+		return;
+	for (size_t i = 0; i < count; i++) {
+		startup_entry_t entry = entries[i];
+
+		path = moved_path(entry.path);
+		if (path == NULL)
+			continue;
+		if (str_size(path) < sizeof(entry.path)) {
+			str_cpy(entry.path, sizeof(entry.path), path);
+			if (startup_put(&entry) == EOK)
+				(void) startup_remove(entries[i].path);
+		}
+		free(path);
+	}
+	free(entries);
+}
+
 static int run_session(void)
 {
 	unsigned unfinished;
@@ -434,6 +523,7 @@ static int run_session(void)
 	}
 	apply_theme();
 	settings_restore();
+	organize();
 	/* It opens windows from the last time */
 	(void) task_spawnl(NULL, NULL, WORKSPACE, WORKSPACE, "-d", NULL);
 

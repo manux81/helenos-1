@@ -158,7 +158,8 @@ end
 
 local function save_as()
 	local name = ui.prompt("Save program", "Path of the file:", path and
-		not path:find(EXAMPLES, 1, true) and path or "/vol/")
+		not path:find(EXAMPLES, 1, true) and path or
+		(ui.documents_dir() or "/tmp") .. "/")
 	if not name then return end
 	if not name:find("%.%w+$") then name = name .. ".lua" end
 	local ok, message = write(name)
@@ -212,8 +213,11 @@ local function install()
 		editor.lines[1] = head .. " " .. first
 	end
 	editor:set_text(editor:get_text())
-	path = dir .. "/" .. name .. ".lua"
-	local ok, message = write(path)
+	name = name:match("^%s*(.-)[%s.]*$")
+	if name:lower() == "commands" then name = name .. " App" end
+	path = dir .. "/" .. name .. "/" .. name .. ".lua"
+	local ok, message = history.prepare(path)
+	if ok then ok, message = write(path) end
 	if ok then
 		ui.message("Install", name .. " is now in App.ai.")
 	else

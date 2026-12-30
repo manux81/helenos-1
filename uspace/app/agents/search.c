@@ -391,11 +391,11 @@ static void add_setting(index_t *index, const setting_t *setting)
 /** Add applications and commands which are on a disk. */
 static void add_apps(index_t *index, const char *volume)
 {
-	char path[540], line[line_size], command[560];
+	char path[800], line[line_size], command[830];
 	struct dirent *entry;
 	DIR *dir;
 
-	(void) snprintf(path, sizeof(path), VOLUMES "/%s/Apps", volume);
+	(void) snprintf(path, sizeof(path), VOLUMES "/%s/uspace", volume);
 	dir = opendir(path);
 	if (dir == NULL)
 		return;
@@ -404,10 +404,8 @@ static void add_apps(index_t *index, const char *volume)
 		const char *start, *end;
 		FILE *f;
 
-		if (!ends_with(entry->d_name, ".lua"))
-			continue;
-		(void) snprintf(path, sizeof(path), VOLUMES "/%s/Apps/%s",
-		    volume, entry->d_name);
+		(void) snprintf(path, sizeof(path), VOLUMES "/%s/uspace/%s/"
+		    "%s.lua", volume, entry->d_name, entry->d_name);
 		f = fopen(path, "r");
 		if (f == NULL)
 			continue;
@@ -434,7 +432,7 @@ static void add_apps(index_t *index, const char *volume)
 		}
 		if (title[0] == '\0') {
 			str_ncpy(title, sizeof(title), entry->d_name,
-			    str_size(entry->d_name) - 4);
+			    str_size(entry->d_name));
 		}
 		(void) snprintf(command, sizeof(command), "/app/lua -g \"%s\"",
 		    path);
@@ -485,7 +483,8 @@ static bool is_hidden(const char *name, unsigned depth)
 {
 	static const char *const names[] = {
 		"agents", "appdata", "apps", "commands", "history", "preview",
-		"print", "startup", "system volume information"
+		"print", "startup", "system volume information",
+		"uspace"
 	};
 
 	if (name[0] == '.')

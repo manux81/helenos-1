@@ -128,6 +128,11 @@ function library.delete(item)
 	return history.delete(item.path)
 end
 
+-- Remove what is empty after data were deleted
+function library.clean(item)
+	history.clean(item.path)
+end
+
 -- Files with data which only this program has saved
 function library.data_files(item)
 	return history.data_files(item.path, library.disk)
@@ -137,7 +142,6 @@ end
 function library.duplicate(item)
 	local text, message = read_file(item.path)
 	if not text then return nil, message end
-	local dir = item.path:match("^(.*)/")
 	local app = item.kind == "Apps"
 	local path, name, title
 	local number = 1
@@ -145,7 +149,7 @@ function library.duplicate(item)
 		local copy = (app and " Copy" or "-copy") ..
 			(number > 1 and (app and " " or "-") .. number or "")
 		name, title = item.name .. copy, item.title .. copy
-		path = dir .. "/" .. name .. ".lua"
+		path = history.path(library.disk, item.kind, name)
 		number = number + 1
 		local used = io.open(path)
 		if used then used:close() end
@@ -160,6 +164,8 @@ function library.duplicate(item)
 		if count > 0 then text = head .. rest end
 	end
 	local ok
+	ok, message = history.prepare(path)
+	if not ok then return nil, message end
 	ok, message = write_file(path, text)
 	if not ok then return nil, message end
 	ok, message = history.add(path, "you", "Copy of " .. item.title)

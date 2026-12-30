@@ -217,6 +217,7 @@ local function delete_forever(item)
 	elseif #files > 0 and ui.ask("Delete forever", "Delete also the data " ..
 	    "which it has saved? Nothing else uses them.", "Delete", "Keep") then
 		for _, file in ipairs(files) do os.remove(file.path) end
+		library.clean(item)
 	end
 	load_items()
 end
@@ -229,7 +230,7 @@ end
 
 local function export(item)
 	local path = ui.prompt("Export " .. item.title, "File for the program:",
-		library.disk .. "/" .. item.name .. ".lua")
+		(ui.documents_dir() or library.disk) .. "/" .. item.name .. ".lua")
 	if not path or path == "" then return end
 	local file = io.open(path)
 	if file then

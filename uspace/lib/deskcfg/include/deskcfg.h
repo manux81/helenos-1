@@ -79,6 +79,7 @@ typedef struct {
 extern errno_t deskcfg_open_dir(void);
 extern errno_t deskcfg_set_dir(const char *);
 extern const char *deskcfg_get_dir(void);
+extern char *deskcfg_documents(void);
 
 extern errno_t deskcfg_load_appearance(uint32_t *);
 extern errno_t deskcfg_save_appearance(uint32_t);

@@ -36,6 +36,8 @@ ui.run_program(command)       start a program, for example "/app/calculator"
 ui.time()                     seconds since the start of the system
 ui.save(name, table)          keep data of the program on the disk
 ui.load(name, default)        get them back, or the default
+ui.data_dir()                 directory for other files of the program
+ui.documents_dir()            directory for documents of the user
 ui.keep_state(func)           keep what func returns, see STATE
 ui.last_state()               get it after the workspace was restored
 ui.list_dir(path)             table of { name, dir, size }
@@ -258,13 +260,14 @@ Other connections, TCP and MQTT, are described in /usr/share/lua/network.txt.
 
 APPLICATIONS
 
-Programs in directory Apps of a disk (/vol/DATA/Apps/Name.lua) are in App.ai.
+Every application has its directory /vol/DATA/uspace/Name with the program
+Name.lua, its data and older versions. All of them are in App.ai.
 The first line says the name and the icon:
 
     --[[ App: Shopping list, Icon: cart ]] local ui = require "ui"
 
 Install in the Lua Editor does it. App.ai opens, edits and removes them and
-goes back to older versions, which are in directory History of the disk. See
+goes back to older versions. See
 /usr/share/lua/examples/shopping.lua for a complete application.
 
 
@@ -286,6 +289,9 @@ cards and open windows, and asks the user to change a setting. See
 HELENOS
 
 Files are used as usual (io.open). Disks are in /vol, for example /vol/DATA.
+Data of the program belong to ui.save() or ui.data_dir(). Files for the user,
+for example exported tables, PDF and texts, belong to ui.documents_dir(), which
+is /vol/DATA/Documents/Name. Do not write anywhere else on the disk.
 Directory /tmp is in memory. There is no io.popen and no shell, os.execute runs
 one program and waits for it. Pages and files from the Internet:
 

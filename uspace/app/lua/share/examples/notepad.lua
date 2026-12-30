@@ -32,7 +32,8 @@ end
 
 local function save()
 	if not path then
-		path = ui.prompt("Save as", "Path of the file:", "/vol/")
+		path = ui.prompt("Save as", "Path of the file:",
+			(ui.documents_dir() or "/tmp") .. "/")
 		if not path then return end
 	end
 	local file, message = io.open(path, "w")

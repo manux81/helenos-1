@@ -32,8 +32,9 @@
 /**
  * @file Applications made by agents
  *
- * They are programs in Lua in the directory Apps of the disk with accounts.
- * The desktop finds them there and shows them in its menu.
+ * They are programs in Lua. Each one has its directory in the directory uspace
+ * of the disk with accounts, see /usr/share/lua/history.lua. App.ai finds them
+ * there.
  */
 
 #include <errno.h>
@@ -181,33 +182,28 @@ char *installed_disk(strbuf_t *out)
 	return str_ndup(accounts_path(), end - accounts_path());
 }
 
-/** Get path of a file in a directory of the disk with accounts.
+/** Get path of a program on the disk with accounts.
  *
- * @param dir_name Directory, it is created if needed
- * @param name Name of the file without extension
+ * Its directory is created when the program is stored.
+ *
+ * @param dir_name Directory with programs
+ * @param name Name of the program
  * @param out Message for the agent if it is not possible
  * @return New string or @c NULL
  */
 static char *disk_path(const char *dir_name, const char *name, strbuf_t *out)
 {
 	const char *end = str_rchr(accounts_path(), '/');
-	char *dir;
-	char *path = NULL;
-	vfs_stat_t stat;
+	char *path;
 
 	if (!accounts_persistent() || end == NULL) {
 		strbuf_add(out, "There is no disk where it could be "
 		    "installed.");
 		return NULL;
 	}
-	if (asprintf(&dir, "%.*s/%s", (int) (end - accounts_path()),
-	    accounts_path(), dir_name) < 0)
+	if (asprintf(&path, "%.*s/%s/%s/%s.lua", (int) (end -
+	    accounts_path()), accounts_path(), dir_name, name, name) < 0)
 		return NULL;
-	if (vfs_stat_path(dir, &stat) != EOK)
-		(void) vfs_link_path(dir, KIND_DIRECTORY, NULL);
-	if (asprintf(&path, "%s/%s.lua", dir, name) < 0)
-		path = NULL;
-	free(dir);
 	return path;
 }
 
@@ -245,7 +241,7 @@ char *command_path(const char *name, strbuf_t *out)
 		    "system, choose another name.", name);
 		return NULL;
 	}
-	return disk_path("Commands", name, out);
+	return disk_path("uspace/commands", name, out);
 }
 
 /** Install a command for the terminal.
@@ -291,6 +287,11 @@ char *app_path(const char *name, strbuf_t *out)
 		    max_name);
 		return NULL;
 	}
+	if (str_casecmp(name, "commands") == 0 || name[len - 1] == '.') {
+		strbuf_add(out, "This name cannot be used, choose another "
+		    "one.");
+		return NULL;
+	}
 	for (const char *c = name; *c != '\0'; c++) {
 		if ((unsigned char) *c < ' ' ||
 		    str_chr(",[]\"/\\:*?<>|", *c) != NULL) {
@@ -300,7 +301,7 @@ char *app_path(const char *name, strbuf_t *out)
 		}
 	}
 
-	return disk_path("Apps", name, out);
+	return disk_path("uspace", name, out);
 }
 
 /** Check syntax of a program.

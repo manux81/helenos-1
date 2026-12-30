@@ -1,10 +1,15 @@
 -- Versions of installed applications and commands
 --
--- An application is <disk>/Apps/Name.lua, a command <disk>/Commands/name.lua.
--- Every version of it is a file in <disk>/History/Apps/Name or
--- <disk>/History/Commands/name. Its first line says when, by whom and why it was
--- made, the rest is the program. What has a history, but the program is not
--- there, was removed and can be restored.
+-- Everything what belongs to a program is in its directory:
+--
+--     <disk>/uspace/Name/Name.lua              application
+--     <disk>/uspace/Name/data/                 what it has saved by ui.save()
+--     <disk>/uspace/Name/versions/0001.lua     all versions of it
+--     <disk>/uspace/commands/name/name.lua     command for the terminal
+--
+-- The first line of a version says when, by whom and why it was made, the rest
+-- is the program. What has versions, but the program is not there, was removed
+-- and can be restored.
 --
 -- Other programs use it as a module or by its command line, see the end.
 
@@ -33,15 +38,39 @@ local function write_file(path, text)
 	return true
 end
 
--- Get disk, kind and name, or nil if it is not installed there
-local function parse(path)
-	local disk, kind, name = path:match("^(/vol/[^/]+)/(%a+)/([^/]+)%.lua$")
-	if kind == "Apps" or kind == "Commands" then return disk, kind, name end
+-- Directory with programs of a kind
+local function kind_dir(disk, kind)
+	return disk .. "/uspace" .. (kind == "Commands" and "/commands" or "")
+end
+
+-- Path of a program with this name
+function history.path(disk, kind, name)
+	return kind_dir(disk, kind) .. "/" .. name .. "/" .. name .. ".lua"
+end
+
+-- Get directory of the program, or nil if it is not installed there
+local function program_dir(path)
+	local dir, parent, name = path:match("^(/vol/[^/]+/uspace.-/([^/]+))/([^/]+)%.lua$")
+	if not dir or parent:lower() ~= name:lower() then return end
+	local place = dir:match("^/vol/[^/]+/(.*)/[^/]+$")
+	if place == "uspace" or place == "uspace/commands" then return dir end
+end
+
+-- Make the directory for a program which is going to be installed
+function history.prepare(path)
+	local dir = program_dir(path)
+	if not dir then return nil, "it is not a place for a program" end
+	local part = dir:match("^/vol/[^/]+")
+	for name in dir:sub(#part + 1):gmatch("/[^/]+") do
+		part = part .. name
+		if not core.make_dir(part) then return nil, "cannot make " .. part end
+	end
+	return true
 end
 
 local function history_dir(path)
-	local disk, kind, name = parse(path)
-	return disk and disk .. "/History/" .. kind .. "/" .. name
+	local dir = program_dir(path)
+	return dir and dir .. "/versions"
 end
 
 -- Versions from the newest one: { number, date, by, change, file }
@@ -83,8 +112,8 @@ end
 -- Remember the installed program as a new version, if it is not the last one.
 -- Returns its number, or nil and a message.
 function history.add(path, by, change)
-	local disk, kind, name = parse(path)
-	if not disk then return nil, "it is not installed" end
+	local dir = history_dir(path)
+	if not dir then return nil, "it is not installed" end
 	local text, message = read_file(path)
 	if not text then return nil, message end
 
@@ -92,11 +121,7 @@ function history.add(path, by, change)
 	local last = versions[1]
 	if last and history.read(last) == text then return last.number end
 
-	local dir = disk .. "/History"
-	for _, part in ipairs { "", "/" .. kind, "/" .. name } do
-		dir = dir .. part
-		if not core.make_dir(dir) then return nil, "cannot make " .. dir end
-	end
+	if not core.make_dir(dir) then return nil, "cannot make " .. dir end
 	change = change:gsub("%c+", " "):gsub("%]%]", "] ]")
 	if utf8.len(change) and utf8.len(change) > 160 then
 		change = change:sub(1, utf8.offset(change, 158) - 1) .. "..."
@@ -113,7 +138,7 @@ end
 
 -- Call it before the program is replaced, so that nothing is lost
 function history.keep(path)
-	if not parse(path) or not read_file(path) then return true end
+	if not program_dir(path) or not read_file(path) then return true end
 	return history.add(path, "you", #history.versions(path) == 0 and
 		"First known version" or "Changed without a version")
 end
@@ -128,7 +153,8 @@ function history.restore(path, number, by)
 	local ok
 	ok, message = history.keep(path)
 	if not ok then return nil, message end
-	core.make_dir((path:match("^(.*)/")))
+	ok, message = history.prepare(path)
+	if not ok then return nil, message end
 	ok, message = write_file(path, text)
 	if not ok then return nil, message end
 	return history.add(path, by or "you", "Restored version " .. number)
@@ -150,17 +176,40 @@ function history.delete(path)
 		if not ok then return nil, message end
 	end
 	os.remove(dir)
-	if read_file(path) then return os.remove(path) end
+	if read_file(path) then
+		local ok, message = os.remove(path)
+		if not ok then return nil, message end
+	end
+	history.clean(path)
 	return true
+end
+
+-- Remove empty directories of a deleted program
+function history.clean(path)
+	local dir = program_dir(path)
+	for _, name in ipairs { "/data", "/versions", "" } do
+		if #(core.list_dir(dir .. name) or { 1 }) == 0 then
+			os.remove(dir .. name)
+		end
+	end
 end
 
 -- All programs: { name, title, icon, kind, path, removed, widget }
 function history.list(disk)
 	local res = {}
 	for _, kind in ipairs(KINDS) do
-		local seen = {}
-		local function add(name, removed)
-			local path = disk .. "/" .. kind .. "/" .. name .. ".lua"
+		local function add(name)
+			local removed = true
+			local dir = kind_dir(disk, kind) .. "/" .. name
+			local path = history.path(disk, kind, name)
+			-- FAT can change the case of the directory
+			for _, f in ipairs(core.list_dir(dir) or {}) do
+				local file = f.name:match("^(.*)%.lua$")
+				if file and file:lower() == name:lower() then
+					path, removed = dir .. "/" .. f.name, false
+					name = file
+				end
+			end
 			local item = { name = name, title = name, kind = kind,
 				path = path, removed = removed,
 				icon = kind == "Commands" and "utilities-terminal" or
@@ -180,16 +229,13 @@ function history.list(disk)
 			end
 			item.widget = kind == "Apps" and text ~= nil and
 				text:find("mode%s*=%s*[\"']widget[\"']") ~= nil
-			seen[name] = true
 			res[#res + 1] = item
 		end
-		for _, f in ipairs(core.list_dir(disk .. "/" .. kind) or {}) do
-			local name = f.name:match("^(.*)%.lua$")
-			if name then add(name, false) end
-		end
-		for _, f in ipairs(core.list_dir(disk .. "/History/" .. kind) or
-		    {}) do
-			if f.dir and not seen[f.name] then add(f.name, true) end
+		for _, f in ipairs(core.list_dir(kind_dir(disk, kind)) or {}) do
+			if f.dir and (kind == "Commands" or
+			    f.name:lower() ~= "commands") then
+				add(f.name)
+			end
 		end
 	end
 	table.sort(res, function(a, b)
@@ -225,6 +271,11 @@ function history.data_files(path, disk)
 		end
 	end
 	local res = {}
+	local dir = program_dir(path) .. "/data"
+	for _, f in ipairs(core.list_dir(dir) or {}) do
+		res[#res + 1] = { name = f.name, path = dir .. "/" .. f.name }
+	end
+	-- Older programs can have them together with others
 	for name in pairs(mine) do
 		local file = disk .. "/AppData/" .. name .. ".txt"
 		if not others[name] and read_file(file) then

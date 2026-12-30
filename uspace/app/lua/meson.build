@@ -24,6 +24,7 @@ installed_data += [
 	{ 'src': 'share/app-library.lua', 'name': 'app-library.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/app-versions.lua', 'name': 'app-versions.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/commands.txt', 'name': 'commands.txt', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/organize.lua', 'name': 'organize.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/history.lua', 'name': 'history.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/json.lua', 'name': 'json.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/mqtt.lua', 'name': 'mqtt.lua', 'dir': '/usr/share/lua' },

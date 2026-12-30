@@ -452,6 +452,25 @@ static errno_t write_whole(const char *path, const char *text, size_t size)
 	return rc;
 }
 
+/** Create directories for a file on a disk which do not exist yet. */
+static void make_parents(const char *path)
+{
+	const char *slash;
+	char *dir;
+
+	if (str_lcmp(path, "/vol/", 5) != 0)
+		return;
+	/* The first one is the disk */
+	slash = str_chr(path + 5, '/');
+	while (slash != NULL && (slash = str_chr(slash + 1, '/')) != NULL) {
+		dir = str_ndup(path, slash - path);
+		if (dir == NULL)
+			return;
+		(void) vfs_link_path(dir, KIND_DIRECTORY, NULL);
+		free(dir);
+	}
+}
+
 /** Write a file.
  *
  * A copy with suffix .new is written first. It stays there if writing of the
@@ -470,6 +489,7 @@ errno_t file_store(const char *path, const char *text, size_t size)
 
 	if (asprintf(&copy, "%s.new", path) < 0)
 		return ENOMEM;
+	make_parents(path);
 	rc = write_whole(copy, text, size);
 	if (rc != EOK) {
 		(void) vfs_unlink_path(copy);

@@ -97,7 +97,7 @@ win:button { x = -262, y = -44, w = 116, text = "Print...", icon = "print",
 win:button { x = -136, y = -44, w = -20, text = "Export CSV",
 	on_click = function()
 		local path = ui.prompt("Export", "Path of the file:",
-			(ui.apps_dir() or "/tmp") .. "/shopping.csv")
+			(ui.documents_dir() or "/tmp") .. "/shopping.csv")
 		if not path then return end
 		local file, message = io.open(path, "w")
 		if not file then return ui.message("Export", message) end

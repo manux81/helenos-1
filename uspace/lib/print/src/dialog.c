@@ -390,8 +390,15 @@ static void find_volume(char *path, size_t size)
 	if (dir == NULL)
 		return;
 	entry = readdir(dir);
-	if (entry != NULL)
-		(void) snprintf(path, size, "/vol/%s", entry->d_name);
+	if (entry != NULL) {
+		vfs_stat_t stat;
+
+		(void) snprintf(path, size, "/vol/%s/Documents", entry->d_name);
+		(void) vfs_link_path(path, KIND_DIRECTORY, NULL);
+		/* It is not possible to write to every disk */
+		if (vfs_stat_path(path, &stat) != EOK)
+			str_cpy(path, size, "/tmp");
+	}
 	closedir(dir);
 }
 

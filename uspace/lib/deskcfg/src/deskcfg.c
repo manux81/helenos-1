@@ -104,6 +104,27 @@ const char *deskcfg_get_dir(void)
 	return config_dir;
 }
 
+/** Get directory for documents of the user, it is created if needed.
+ *
+ * @return New string or @c NULL if there is no disk
+ */
+char *deskcfg_documents(void)
+{
+	const char *end;
+	char *path;
+
+	if (deskcfg_open_dir() != EOK ||
+	    str_lcmp(config_dir, "/vol/", 5) != 0)
+		return NULL;
+	/* Documents are on the same volume */
+	end = str_chr(config_dir + 5, '/');
+	if (end == NULL || asprintf(&path, "%.*s/Documents",
+	    (int) (end - config_dir), config_dir) < 0)
+		return NULL;
+	(void) vfs_link_path(path, KIND_DIRECTORY, NULL);
+	return path;
+}
+
 /** Find or create the directory with configuration.
  *
  * @return EOK on success or ENOENT if there is no volume with free space.

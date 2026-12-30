@@ -2,7 +2,7 @@ Commands for the terminal
 =========================
 
 A command is a program in Lua 5.4 without a window. It is saved as
-<volume>/Commands/name.lua and the shell finds it by its name.
+<volume>/uspace/commands/name/name.lua and the shell finds it by its name.
 
 arg[1], arg[2]... are arguments, they are always texts or nil. Use tonumber().
 print() and io.write() write to the terminal. It has 80 columns and shows

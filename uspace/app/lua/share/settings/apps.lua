@@ -23,7 +23,9 @@ local function find_apps()
 	local function add_dir(dir, system)
 		for _, f in ipairs(dir and ui.list_dir(dir) or {}) do
 			local path = dir .. "/" .. f.name
-			local file = f.name:find("%.lua$") and io.open(path)
+			-- Installed ones have their directories
+			if not system then path = path .. "/" .. f.name .. ".lua" end
+			local file = path:find("%.lua$") and io.open(path)
 			if file then
 				local text = file:read("a") or ""
 				file:close()

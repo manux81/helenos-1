@@ -182,7 +182,7 @@ static errno_t next_volume(compl_t *cs)
 	while (cs->volumes && (entry = readdir(cs->volumes)) != NULL) {
 		free(cs->path);
 		cs->path = NULL;
-		if (asprintf(&cs->path, "/vol/%s/Commands", entry->d_name) < 0)
+		if (asprintf(&cs->path, "/vol/%s/uspace/commands", entry->d_name) < 0)
 			return ENOMEM;
 		cs->dir = opendir(cs->path);
 		if (cs->dir) {
@@ -240,10 +240,14 @@ static errno_t next_name(compl_t *cs, const char **name, bool *directory)
 			continue;
 
 		if (cs->scripts) {
-			size_t len = str_size(base);
-			if (!st.is_file || len <= 4 || str_cmp(base + len - 4, ".lua"))
+			/* The directory stays when the command is removed */
+			if (asprintf(&path, "%s/%s/%s.lua", cs->path, base,
+			    base) < 0)
+				return ENOMEM;
+			rc = vfs_stat_path(path, &st);
+			free(path);
+			if (rc != EOK)
 				continue;
-			base[len - 4] = '\0';
 		}
 		*name = base;
 		*directory = st.is_directory;

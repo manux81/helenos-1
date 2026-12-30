@@ -1215,6 +1215,21 @@ end
 
 local PANEL = 44 -- space for the panel at the top
 
+-- Directory on the first disk to which it is possible to write
+local function find_dir(name)
+	for _, volume in ipairs(core.list_dir("/vol") or {}) do
+		local path = "/vol/" .. volume.name .. "/" .. name
+		if volume.dir and core.make_dir(path) then
+			local probe = io.open(path .. "/probe.tmp", "w")
+			if probe then
+				probe:close()
+				os.remove(path .. "/probe.tmp")
+				return path
+			end
+		end
+	end
+end
+
 -- Name of the file with the place of a widget
 local function widget_name(w)
 	local script = arg and arg[0] or ""
@@ -1226,7 +1241,8 @@ end
 local function find_place(w)
 	local sw, sh = core.screen()
 	local taken = {}
-	for _, file in ipairs(core.list_dir(ui.data_dir()) or {}) do
+	for _, file in ipairs(core.list_dir(find_dir("AppData") or
+	    "/tmp") or {}) do
 		local name = file.name:match("^(widget%-.*)%.txt$")
 		local place = name and name ~= w.place_name and ui.load(name)
 		if type(place) == "table" and place.x and place.w then
@@ -1884,36 +1900,68 @@ end
 ui.list_dir = core.list_dir
 ui.make_dir = core.make_dir
 
--- Directory on the first disk to which it is possible to write
-local function find_dir(name)
-	for _, volume in ipairs(core.list_dir("/vol") or {}) do
-		local path = "/vol/" .. volume.name .. "/" .. name
-		if volume.dir and core.make_dir(path) then
-			local probe = io.open(path .. "/probe.tmp", "w")
-			if probe then
-				probe:close()
-				os.remove(path .. "/probe.tmp")
-				return path
+-- Where installed applications are, nil if there is no disk
+function ui.apps_dir()
+	return find_dir("uspace")
+end
+
+-- Directory of this program if it is installed. The Lua Editor runs a copy of
+-- the program, but it has the same data.
+local own_dir
+local function program_dir()
+	if own_dir == nil then
+		local script = arg and arg[0] or ""
+		own_dir = script:match("^(/vol/[^/]+/uspace/.+)/[^/]+%.lua$") or false
+		local name = script:match("^/tmp/([^/]+)%.lua$")
+		local dir = name and find_dir("uspace")
+		if dir then
+			local file = io.open(dir .. "/" .. name .. "/" .. name .. ".lua")
+			if file then
+				file:close()
+				own_dir = dir .. "/" .. name
 			end
 		end
 	end
+	return own_dir
 end
 
--- Where installed applications are, nil if there is no disk
-function ui.apps_dir()
-	return find_dir("Apps")
-end
-
--- Where data of programs are
+-- Where data of this program are
 function ui.data_dir()
+	local dir = program_dir()
+	if dir and core.make_dir(dir .. "/data") then return dir .. "/data" end
 	return find_dir("AppData") or "/tmp"
+end
+
+-- Where documents for the user belong. Every application has its directory
+-- there, it stays when the application is deleted.
+function ui.documents_dir()
+	local dir = find_dir("Documents")
+	local name = dir and program_dir() and program_dir():match("[^/]+$")
+	if name and core.make_dir(dir .. "/" .. name) then
+		return dir .. "/" .. name
+	end
+	return dir
 end
 
 local function data_path(name)
 	assert(type(name) == "string" and name:find("^[%w_%-]+$"),
 		"name of data can have only letters, digits, _ and -")
-	local dir = find_dir("AppData")
-	return (dir or "/tmp") .. "/" .. name .. ".txt", dir ~= nil
+	local shared = find_dir("AppData")
+	local place = (shared or "/tmp") .. "/" .. name .. ".txt"
+	-- Positions of widgets are together, new ones look for a free place
+	if not program_dir() or name:find("^widget%-") then
+		return place, shared ~= nil
+	end
+	-- Several programs can use the same data from older versions of the system
+	local own = ui.data_dir() .. "/" .. name .. ".txt"
+	for _, path in ipairs { own, own .. ".new", place } do
+		local file = io.open(path)
+		if file then
+			file:close()
+			return path == place and place or own, true
+		end
+	end
+	return own, true
 end
 
 local function serialize(value, depth)
