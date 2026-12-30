@@ -39,7 +39,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include "agent.h"
-#include "strbuf.h"
+#include <strbuf.h>
 
 enum {
 	max_calls = 16

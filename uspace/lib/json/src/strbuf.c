@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup agents
+/** @addtogroup libjson
  * @{
  */
 /**
@@ -39,7 +39,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <str.h>
-#include "strbuf.h"
+#include <strbuf.h>
 
 /** Copy a text.
  *

@@ -37,7 +37,7 @@
 #define APPS_H
 
 #include <stdbool.h>
-#include "strbuf.h"
+#include <strbuf.h>
 
 extern char *app_path(const char *, strbuf_t *);
 extern bool app_check(const char *, strbuf_t *);

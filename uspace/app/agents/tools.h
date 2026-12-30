@@ -40,8 +40,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "agent.h"
-#include "json.h"
-#include "strbuf.h"
+#include <json.h>
+#include <strbuf.h>
 
 /** What a call of a tool is going to do */
 typedef struct {

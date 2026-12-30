@@ -37,7 +37,7 @@
 #define DOCUMENT_H
 
 #include <stdbool.h>
-#include "strbuf.h"
+#include <strbuf.h>
 
 extern bool document_show(const char *, int, const char *, strbuf_t *);
 extern bool document_read(const char *, int, const bool *, strbuf_t *);

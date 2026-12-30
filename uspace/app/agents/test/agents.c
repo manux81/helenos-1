@@ -29,8 +29,8 @@
 #include <pcut/pcut.h>
 #include <stdio.h>
 #include <str.h>
-#include "../json.h"
-#include "../strbuf.h"
+#include <json.h>
+#include <strbuf.h>
 
 PCUT_INIT;
 

@@ -108,6 +108,7 @@ libs = [
 	'ext4',
 	'gfxfont',
 	'gfximage',
+	'json',
 	'hound',
 	'ipcgfx',
 	'memgfx',

@@ -37,8 +37,8 @@
 #define CONTROL_H
 
 #include <stdbool.h>
-#include "json.h"
-#include "strbuf.h"
+#include <json.h>
+#include <strbuf.h>
 #include "tools.h"
 
 extern bool control_plan(const json_t *, tool_plan_t *, strbuf_t *);

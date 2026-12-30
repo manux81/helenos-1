@@ -26,37 +26,50 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup agents
+/** @addtogroup libjson
  * @{
  */
 /**
- * @file String which grows
+ * @file Reader of JSON
  */
 
-#ifndef STRBUF_H
-#define STRBUF_H
+#ifndef JSON_H
+#define JSON_H
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <strbuf.h>
 
-/** String, all zeros is an empty one. */
-typedef struct {
+typedef enum {
+	json_null,
+	json_bool,
+	json_number,
+	json_string,
+	json_array,
+	json_object
+} json_type_t;
+
+/** Value */
+typedef struct json {
+	json_type_t type;
+	/** Name in the object or @c NULL */
+	char *name;
+	/** Contents of a string, text of a number, "true" or "false" */
 	char *str;
-	size_t len;
-	size_t size;
-	/** Memory was exhausted, the string is not complete */
-	bool failed;
-} strbuf_t;
+	/** The first member of an array or an object */
+	struct json *child;
+	/** Next member of the same array or object */
+	struct json *next;
+} json_t;
 
-extern char *text_dup(const char *);
-extern void strbuf_add_bytes(strbuf_t *, const char *, size_t);
-extern void strbuf_add(strbuf_t *, const char *);
-extern void strbuf_printf(strbuf_t *, const char *, ...)
-    __attribute__((format(printf, 2, 3)));
-extern void strbuf_json(strbuf_t *, const char *);
-extern void strbuf_clear(strbuf_t *);
-extern void strbuf_free(strbuf_t *);
-extern const char *strbuf_get(const strbuf_t *);
+extern json_t *json_parse(const char *);
+extern void json_free(json_t *);
+extern json_t *json_get(const json_t *, const char *);
+extern const char *json_str(const json_t *, const char *);
+extern long json_int(const json_t *, const char *, long);
+extern double json_double(const json_t *);
+extern bool json_true(const json_t *, const char *);
+extern void json_write(const json_t *, strbuf_t *);
 
 #endif
 

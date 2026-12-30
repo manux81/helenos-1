@@ -52,7 +52,7 @@
 #include "accounts.h"
 #include "agent.h"
 #include "search.h"
-#include "strbuf.h"
+#include <strbuf.h>
 #include "tools.h"
 
 #define MENUS "/cfg/toaru/"

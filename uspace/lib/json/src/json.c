@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-/** @addtogroup agents
+/** @addtogroup libjson
  * @{
  */
 /**
@@ -36,7 +36,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <str.h>
-#include "json.h"
+#include <json.h>
 
 enum {
 	max_depth = 64
@@ -398,6 +398,41 @@ void json_write(const json_t *value, strbuf_t *sb)
 		strbuf_add(sb, value->str);
 		break;
 	}
+}
+
+/** Get value of a number.
+ *
+ * @param json Number, others are zero
+ */
+double json_double(const json_t *json)
+{
+	const char *p = json->type == json_number ? json->str : "";
+	bool negative = *p == '-';
+	bool fraction = false;
+	double value = 0;
+	double scale = 1;
+	int power = 0;
+
+	if (negative)
+		p++;
+	for (; (*p >= '0' && *p <= '9') || *p == '.'; p++) {
+		if (*p == '.') {
+			fraction = true;
+			continue;
+		}
+		value = value * 10 + (*p - '0');
+		if (fraction)
+			power--;
+	}
+	if (*p == 'e' || *p == 'E')
+		power += (int) strtol(p + 1, NULL, 10);
+	/* Nothing larger is useful */
+	if (power > 300 || power < -300)
+		return 0;
+	for (int i = power < 0 ? -power : power; i > 0; i--)
+		scale *= 10;
+	value = power < 0 ? value / scale : value * scale;
+	return negative ? -value : value;
 }
 
 /** @}

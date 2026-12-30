@@ -48,7 +48,7 @@
 #include <time.h>
 #include "accounts.h"
 #include "api.h"
-#include "json.h"
+#include <json.h>
 
 #define AUTH_HOST "auth.openai.com"
 #define AUTH_PATH "/api/accounts/oauth/token"
