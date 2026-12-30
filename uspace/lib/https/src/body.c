@@ -197,6 +197,19 @@ again:
 		if (line[0] == '\0')
 			break;
 
+		if (body->header != NULL && status >= 200) {
+			char *colon = str_chr(line, ':');
+
+			if (colon != NULL) {
+				value = colon + 1;
+				while (*value == ' ' || *value == '\t')
+					value++;
+				*colon = '\0';
+				body->header(body->header_arg, line, value);
+				*colon = ':';
+			}
+		}
+
 		value = header_value(line, "Transfer-Encoding");
 		if (value != NULL) {
 			if (str_casecmp(value, "chunked") != 0) {

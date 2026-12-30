@@ -56,6 +56,9 @@ typedef struct {
 	uint64_t left;
 	/** Length of the whole body if it is known */
 	uint64_t length;
+	/** Called for each header or @c NULL */
+	void (*header)(void *, const char *, const char *);
+	void *header_arg;
 	/** Header Location or @c NULL */
 	char *location;
 	bool chunked;

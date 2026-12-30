@@ -56,6 +56,9 @@ enum {
 /** Connection to a server */
 typedef struct https https_t;
 
+/** Called for each header of a response: argument, name and value */
+typedef void (*https_header_t)(void *, const char *, const char *);
+
 /** Parameters of a connection */
 typedef struct {
 	/** Host name, must be the same as in the certificate */
@@ -71,6 +74,10 @@ typedef struct {
 	bool plain_public;
 	/** File with trusted certificates (PEM) or @c NULL for the system one */
 	const char *ca_file;
+	/** Encodings of the body which the caller can decode, for example
+	 * "gzip", or @c NULL if the body has to be sent as it is
+	 */
+	const char *encodings;
 	/** Seconds without data after which the connection fails */
 	unsigned timeout;
 	/** If not @c NULL, the operation is stopped when it becomes true */
@@ -100,6 +107,7 @@ extern errno_t https_read(https_t *, void *, size_t, size_t *);
 extern const char *https_location(https_t *);
 extern bool https_length(https_t *, uint64_t *);
 extern bool https_reusable(https_t *);
+extern void https_set_headers(https_t *, https_header_t, void *);
 extern void https_set_cancel(https_t *, const volatile bool *);
 extern const char *https_error(https_t *);
 extern void https_close(https_t *);

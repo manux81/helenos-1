@@ -35,6 +35,7 @@
 
 #include <errno.h>
 #include <fibril.h>
+#include <fibril_synch.h>
 #include <https/https.h>
 #include <inet/addr.h>
 #include <inet/endpoint.h>
@@ -67,6 +68,11 @@ enum {
 	max_send = 16384
 };
 
+/** Certificates of the system, they are read only once */
+static mbedtls_x509_crt system_ca;
+static bool system_ca_ready;
+static FIBRIL_MUTEX_INITIALIZE(system_ca_lock);
+
 struct https {
 	https_params_t params;
 	tcp_t *tcp;
@@ -78,6 +84,8 @@ struct https {
 	mbedtls_ssl_context ssl;
 	mbedtls_ssl_config config;
 	mbedtls_x509_crt ca;
+	https_header_t header;
+	void *header_arg;
 	mbedtls_entropy_context entropy;
 	mbedtls_ctr_drbg_context drbg;
 	body_t body;
@@ -217,10 +225,11 @@ void https_params_init(https_params_t *params)
 /** Load trusted certificates.
  *
  * @param https Connection
+ * @param ca Place for certificates
  * @param path Name of file in the PEM format
  * @return EOK on success or an error code
  */
-static errno_t load_ca(https_t *https, const char *path)
+static errno_t load_ca(https_t *https, mbedtls_x509_crt *ca, const char *path)
 {
 	errno_t rc = EOK;
 	size_t size;
@@ -252,9 +261,9 @@ static errno_t load_ca(https_t *https, const char *path)
 	} else {
 		data[size] = '\0';
 		/* Some may use algorithms we do not have, that is not an error */
-		(void) mbedtls_x509_crt_parse(&https->ca, (uint8_t *) data,
+		(void) mbedtls_x509_crt_parse(ca, (uint8_t *) data,
 		    size + 1);
-		if (https->ca.version == 0) {
+		if (ca->version == 0) {
 			rc = set_error(https, EINVAL,
 			    "There are no certificates in %s", path);
 		}
@@ -391,6 +400,24 @@ error:
 	return rc;
 }
 
+/** Load certificates of the system if nobody has done it yet. */
+static errno_t load_system_ca(https_t *https)
+{
+	errno_t rc = EOK;
+
+	fibril_mutex_lock(&system_ca_lock);
+	if (!system_ca_ready) {
+		mbedtls_x509_crt_init(&system_ca);
+		rc = load_ca(https, &system_ca, CA_FILE);
+		if (rc == EOK)
+			system_ca_ready = true;
+		else
+			mbedtls_x509_crt_free(&system_ca);
+	}
+	fibril_mutex_unlock(&system_ca_lock);
+	return rc;
+}
+
 /** Prepare everything needed for TLS. */
 static errno_t tls_setup(https_t *https)
 {
@@ -408,8 +435,10 @@ static errno_t tls_setup(https_t *https)
 		    "generator of random numbers (RDRAND)");
 	}
 
-	rc = load_ca(https, https->params.ca_file != NULL ?
-	    https->params.ca_file : CA_FILE);
+	if (https->params.ca_file != NULL)
+		rc = load_ca(https, &https->ca, https->params.ca_file);
+	else
+		rc = load_system_ca(https);
 	if (rc != EOK)
 		return rc;
 
@@ -418,7 +447,9 @@ static errno_t tls_setup(https_t *https)
 	if (ret == 0) {
 		mbedtls_ssl_conf_authmode(&https->config,
 		    MBEDTLS_SSL_VERIFY_REQUIRED);
-		mbedtls_ssl_conf_ca_chain(&https->config, &https->ca, NULL);
+		mbedtls_ssl_conf_ca_chain(&https->config,
+		    https->params.ca_file != NULL ? &https->ca : &system_ca,
+		    NULL);
 		mbedtls_ssl_conf_rng(&https->config, mbedtls_ctr_drbg_random,
 		    &https->drbg);
 		ret = mbedtls_ssl_setup(&https->ssl, &https->config);
@@ -550,6 +581,8 @@ static errno_t receive_response(https_t *https, int *rstatus)
 
 	body_fini(&https->body);
 	body_init(&https->body, ssl_body_read, https);
+	https->body.header = https->header;
+	https->body.header_arg = https->header_arg;
 	rc = body_start(&https->body, false, rstatus);
 	if (rc != EOK && https->error[0] == '\0')
 		(void) set_error(https, rc, "The response is not valid");
@@ -579,8 +612,10 @@ errno_t https_request(https_t *https, const char *method, const char *target,
 
 	(void) snprintf(length, sizeof(length), "Content-Length: %zu\r\n", size);
 	if (asprintf(&head, "%s %s HTTP/1.1\r\n%s%s"
-	    "Accept-Encoding: identity\r\n\r\n", method,
-	    target, headers, data != NULL ? length : "") < 0)
+	    "Accept-Encoding: %s\r\n\r\n", method,
+	    target, headers, data != NULL ? length : "",
+	    https->params.encodings != NULL ? https->params.encodings :
+	    "identity") < 0)
 		return ENOMEM;
 
 	https->busy = true;
@@ -700,6 +735,13 @@ bool https_length(https_t *https, uint64_t *length)
 {
 	*length = https->body.length;
 	return !https->body.chunked && !https->body.until_close;
+}
+
+/** Set function which gets all headers of next responses. */
+void https_set_headers(https_t *https, https_header_t header, void *arg)
+{
+	https->header = header;
+	https->header_arg = arg;
 }
 
 /** Set what stops operations of the connection. */
