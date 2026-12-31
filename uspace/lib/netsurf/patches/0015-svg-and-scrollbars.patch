@@ -140,16 +140,38 @@ index bd66b8410..8f919cccf 100644
  
  
 diff --git a/lib/netsurf/content/handlers/html/layout.c b/lib/netsurf/content/handlers/html/layout.c
-index 79a3c3de1..3cd243805 100644
+index 79a3c3de1..e6d073283 100644
 --- a/lib/netsurf/content/handlers/html/layout.c
 +++ b/lib/netsurf/content/handlers/html/layout.c
-@@ -68,6 +68,16 @@
+@@ -68,6 +68,38 @@
  #include "html/form_internal.h"
  #include "html/layout.h"
  #include "html/layout_internal.h"
 +
 +/** Space for a scrollbar, it is drawn over the content */
 +#define SCROLLBAR_SPACE 0
++
++/**
++ * Get the width of a space after a box which is not a text.
++ *
++ * It is a space of the text around the box.
++ */
++static int layout_space_behind(struct box *b, const html_content *content,
++		const struct gui_layout_table *font_func)
++{
++	plot_font_style_t fstyle;
++
++	if (b->space == UNKNOWN_WIDTH) {
++		font_plot_style_from_css(&content->unit_len_ctx,
++				b->parent->parent->style, &fstyle);
++		if (font_func->width(&fstyle, " ", 1, &b->space) !=
++				NSERROR_OK) {
++			b->space = 0;
++		}
++	}
++
++	return b->space;
++}
 +
 +/** Is a box in a line only to know where it would be? */
 +static bool is_positioned_inline(const struct box *b)
@@ -160,7 +182,7 @@ index 79a3c3de1..3cd243805 100644
  #include "html/object.h"
  #include "html/table.h"
  
-@@ -532,6 +542,13 @@ layout_minmax_line(struct box *first,
+@@ -532,11 +564,21 @@ layout_minmax_line(struct box *first,
  			continue;
  		}
  
@@ -174,7 +196,15 @@ index 79a3c3de1..3cd243805 100644
  		if (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) {
  			layout_minmax_block(b, font_func, content);
  			if (min < b->min_width)
-@@ -620,7 +637,7 @@ layout_minmax_line(struct box *first,
+ 				min = b->min_width;
+ 			max += b->max_width;
++			if (b->next != NULL)
++				max += layout_space_behind(b, content,
++						font_func);
+ 
+ 			if (b->flags & HAS_HEIGHT)
+ 				*line_has_height = true;
+@@ -620,7 +662,7 @@ layout_minmax_line(struct box *first,
  
  					b->width = opt_maxwidth;
  					if (nsoption_bool(core_select_menu))
@@ -183,7 +213,16 @@ index 79a3c3de1..3cd243805 100644
  
  				} else {
  					font_func->width(&fstyle, b->text,
-@@ -1609,7 +1626,7 @@ static void layout_block_add_scrollbar(struct box *box, int which)
+@@ -785,6 +827,8 @@ layout_minmax_line(struct box *first,
+ 			min = width;
+ 		if (width > 0)
+ 			max += width;
++		if (b->next != NULL)
++			max += layout_space_behind(b, content, font_func);
+ 
+ 		*line_has_height = true;
+ 	}
+@@ -1609,7 +1653,7 @@ static void layout_block_add_scrollbar(struct box *box, int which)
  		if (box->height != AUTO &&
  				(overflow_x == CSS_OVERFLOW_SCROLL ||
  				box_hscrollbar_present(box))) {
@@ -192,7 +231,7 @@ index 79a3c3de1..3cd243805 100644
  		}
  
  	} else if (which == RIGHT &&
-@@ -1627,8 +1644,8 @@ static void layout_block_add_scrollbar(struct box *box, int which)
+@@ -1627,8 +1671,8 @@ static void layout_block_add_scrollbar(struct box *box, int which)
  				htype == CSS_HEIGHT_SET &&
  				(overflow_y == CSS_OVERFLOW_SCROLL ||
  				box_vscrollbar_present(box))) {
@@ -203,7 +242,7 @@ index 79a3c3de1..3cd243805 100644
  		}
  	}
  }
-@@ -1732,12 +1749,12 @@ bool layout_table(
+@@ -1732,12 +1776,12 @@ bool layout_table(
  				if (overflow_x == CSS_OVERFLOW_SCROLL ||
  						overflow_x ==
  						CSS_OVERFLOW_AUTO) {
@@ -218,7 +257,7 @@ index 79a3c3de1..3cd243805 100644
  				}
  			}
  		}
-@@ -2520,11 +2537,11 @@ layout_float_find_dimensions(
+@@ -2520,11 +2564,11 @@ layout_float_find_dimensions(
  	int scrollbar_width_x =
  			(overflow_x == CSS_OVERFLOW_SCROLL ||
  			 overflow_x == CSS_OVERFLOW_AUTO) ?
@@ -232,7 +271,7 @@ index 79a3c3de1..3cd243805 100644
  
  	layout_find_dimensions(unit_len_ctx, available_width, -1, box, style,
  			&width, &height, &max_width, &min_width,
-@@ -2873,11 +2890,7 @@ layout_line(struct box *first,
+@@ -2873,11 +2917,7 @@ layout_line(struct box *first,
  
  		if (lh__box_is_float_box(b))
  			continue;
@@ -245,7 +284,17 @@ index 79a3c3de1..3cd243805 100644
  			continue;
  
  		assert(b->style != NULL);
-@@ -2977,7 +2990,7 @@ layout_line(struct box *first,
+@@ -2900,7 +2940,8 @@ layout_line(struct box *first,
+ 					b->padding[RIGHT] +
+ 					b->border[RIGHT].width +
+ 					b->margin[RIGHT];
+-			space_after = 0;
++			space_after = layout_space_behind(b, content,
++					font_func);
+ 			continue;
+ 		}
+ 
+@@ -2977,7 +3018,7 @@ layout_line(struct box *first,
  					}
  					b->width = opt_maxwidth;
  					if (nsoption_bool(core_select_menu))
@@ -254,7 +303,16 @@ index 79a3c3de1..3cd243805 100644
  				} else {
  					font_func->width(&fstyle, b->text,
  							b->length, &b->width);
-@@ -3092,11 +3105,7 @@ layout_line(struct box *first,
+@@ -3006,7 +3047,7 @@ layout_line(struct box *first,
+ 			continue;
+ 		}
+ 
+-		space_after = 0;
++		space_after = layout_space_behind(b, content, font_func);
+ 
+ 		/* inline replaced, 10.3.2 and 10.6.2 */
+ 		assert(b->style);
+@@ -3092,11 +3133,7 @@ layout_line(struct box *first,
  
  		NSLOG(layout, DEBUG,  "pass 2: b %p, x %i", b, x);
  
@@ -267,7 +325,27 @@ index 79a3c3de1..3cd243805 100644
  			b->x = x + space_after;
  
  		} else if (lh__box_is_inline_flow(b)) {
-@@ -3427,11 +3436,7 @@ layout_line(struct box *first,
+@@ -3129,7 +3166,8 @@ layout_line(struct box *first,
+ 			space_before = space_after;
+ 			if (b->object || b->flags & REPLACE_DIM ||
+ 					b->flags & IFRAME)
+-				space_after = 0;
++				space_after = layout_space_behind(b, content,
++						font_func);
+ 			else if (b->text || b->type == BOX_INLINE_END) {
+ 				if (b->space == UNKNOWN_WIDTH) {
+ 					font_plot_style_from_css(
+@@ -3141,7 +3179,8 @@ layout_line(struct box *first,
+ 				}
+ 				space_after = b->space;
+ 			} else {
+-				space_after = 0;
++				space_after = layout_space_behind(b, content,
++						font_func);
+ 			}
+ 			split_box = b;
+ 			move_y = true;
+@@ -3427,11 +3466,7 @@ layout_line(struct box *first,
  	for (d = first; d != b; d = d->next) {
  		d->flags &= ~NEW_LINE;
  
@@ -1348,3 +1426,29 @@ index 77ec9a16d..e436ce6da 100644
  		}
  	} else if ((lwc_string_caseless_isequal(
  			token->idata, c->strings[NORMAL],
+diff --git a/lib/parserutils/src/input/filter.c b/lib/parserutils/src/input/filter.c
+index 00ee7eb0d..5dd311243 100644
+--- a/lib/parserutils/src/input/filter.c
++++ b/lib/parserutils/src/input/filter.c
+@@ -233,6 +233,8 @@ parserutils_error parserutils__filter_process_chunk(parserutils_filter *input,
+ 
+ 	return PARSERUTILS_OK;
+ #else
++	parserutils_error read_error = PARSERUTILS_OK;
++
+ 	if (input->leftover) {
+ 		parserutils_error write_error;
+ 
+@@ -255,8 +257,10 @@ parserutils_error parserutils__filter_process_chunk(parserutils_filter *input,
+ 		input->leftover = false;
+ 	}
+ 
+-	while (*len > 0) {
+-		parserutils_error read_error, write_error;
++	/* The codec keeps a character for which there was no space, it has to be
++	 * read even if there is no more input */
++	while (*len > 0 || read_error == PARSERUTILS_NOMEM) {
++		parserutils_error write_error;
+ 		size_t pivot_len = sizeof(input->pivot_buf);
+ 		uint8_t *pivot = (uint8_t *) input->pivot_buf;
+ 
