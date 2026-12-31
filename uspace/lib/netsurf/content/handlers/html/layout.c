@@ -2245,6 +2245,9 @@ static bool layout_apply_minmax_height(
 					 * Section 10.5) */
 					h = css_unit_pct2px(box->style, unit_len_ctx,
 				value, unit, containing_block->height);
+					layout_handle_box_sizing(unit_len_ctx, box,
+							containing_block != NULL ? containing_block->width : 0,
+						false, &h);
 					if (h < box->height) {
 						box->height = h;
 						updated = true;
@@ -2254,6 +2257,9 @@ static bool layout_apply_minmax_height(
 				h = FIXTOINT(css_unit_len2device_px(
 						box->style, unit_len_ctx,
 						value, unit));
+				layout_handle_box_sizing(unit_len_ctx, box,
+						containing_block != NULL ? containing_block->width : 0,
+						false, &h);
 				if (h < box->height) {
 					box->height = h;
 					updated = true;
@@ -2276,6 +2282,9 @@ static bool layout_apply_minmax_height(
 					 * Section 10.5) */
 					h = css_unit_pct2px(box->style, unit_len_ctx,
 				value, unit, containing_block->height);
+					layout_handle_box_sizing(unit_len_ctx, box,
+							containing_block != NULL ? containing_block->width : 0,
+						false, &h);
 					if (h > box->height) {
 						box->height = h;
 						updated = true;
@@ -2285,6 +2294,9 @@ static bool layout_apply_minmax_height(
 				h = FIXTOINT(css_unit_len2device_px(
 						box->style, unit_len_ctx,
 						value, unit));
+				layout_handle_box_sizing(unit_len_ctx, box,
+						containing_block != NULL ? containing_block->width : 0,
+						false, &h);
 				if (h > box->height) {
 					box->height = h;
 					updated = true;
@@ -3409,8 +3421,9 @@ layout_line(struct box *first,
 				used_height = d->height;
 			}
 		} else if ((d->type == BOX_INLINE) ||
-				d->type == BOX_INLINE_BLOCK) {
-			/* replaced inlines and inline-blocks */
+				d->type == BOX_INLINE_BLOCK ||
+				d->type == BOX_INLINE_FLEX) {
+			/* replaced inlines, inline-blocks and inline-flex */
 			d->x += x0;
 			d->y = *y + d->border[TOP].width + d->margin[TOP];
 			h = d->margin[TOP] + d->border[TOP].width +

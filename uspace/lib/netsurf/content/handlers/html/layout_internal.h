@@ -628,6 +628,9 @@ static inline void layout_find_dimensions(
 				*max_height = FIXTOINT(css_unit_len2device_px(
 						style, unit_len_ctx,
 						value, unit));
+				layout_handle_box_sizing(unit_len_ctx, box,
+						available_width, false,
+						max_height);
 			}
 		} else {
 			/* Inadmissible */
@@ -650,6 +653,9 @@ static inline void layout_find_dimensions(
 				*min_height = FIXTOINT(css_unit_len2device_px(
 						style, unit_len_ctx,
 						value, unit));
+				layout_handle_box_sizing(unit_len_ctx, box,
+						available_width, false,
+						min_height);
 			}
 		} else {
 			/* Inadmissible */

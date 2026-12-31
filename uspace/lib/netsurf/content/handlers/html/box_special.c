@@ -810,7 +810,10 @@ box_button(dom_node *n,
 	box->flags |= IS_REPLACED;
 	gadget->box = box;
 
-	box->type = BOX_INLINE_BLOCK;
+	/* Pages can lay out the contents as flex boxes */
+	if (box->type != BOX_FLEX && box->type != BOX_INLINE_FLEX) {
+		box->type = BOX_INLINE_BLOCK;
+	}
 
 	/* Just render the contents */
 

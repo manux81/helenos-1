@@ -468,6 +468,15 @@ static void layout_flex_ctx__populate_item_data(
 		css_computed_flex_grow(b->style, &item->grow);
 
 		layout_flex__base_and_main_sizes(ctx, item, available_width);
+
+		if (lh__box_is_absolute(b)) {
+			/* Others get all the space */
+			item->grow = 0;
+			item->shrink = 0;
+			item->base_size = 0;
+			item->main_size = 0;
+			item->target_main_size = 0;
+		}
 	}
 }
 
