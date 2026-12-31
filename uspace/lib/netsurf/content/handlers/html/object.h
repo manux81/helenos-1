@@ -25,6 +25,7 @@
 #define NETSURF_HTML_OBJECT_H
 
 struct html_content;
+struct dom_node;
 struct browser_window;
 struct box;
 struct nsurl;
@@ -46,6 +47,14 @@ struct css_unit_ctx;
  * \return true on success, false on memory exhaustion
  */
 bool html_fetch_object(struct html_content *c, struct nsurl *url, struct box *box, content_type permitted_types, bool background);
+
+/**
+ * Show the previous picture of an element until the new one is ready.
+ *
+ * It is called right after html_fetch_object() when boxes are made again.
+ */
+void html_object_keep_previous(struct html_content *c, struct box *box,
+		struct dom_node *node);
 
 /**
  * release memory of content objects associated with a HTML content

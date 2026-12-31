@@ -1876,6 +1876,9 @@ box_svg(dom_node *n,
 	}
 	box->flags |= IS_REPLACED;
 	ok = html_fetch_object(content, url, box, image_types, false);
+	if (ok) {
+		html_object_keep_previous(content, box, n);
+	}
 	nsurl_unref(url);
 
 	/* The place is known before the picture is read */
