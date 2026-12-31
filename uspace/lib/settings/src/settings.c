@@ -44,6 +44,7 @@
 static const setting_t *const tables[] = {
 	settings_appearance,
 	settings_desktop_items,
+	settings_windows,
 	settings_input,
 	settings_sound,
 	settings_network,
@@ -254,6 +255,8 @@ void settings_restore(void)
 	char text[setting_text_size];
 
 	for (size_t i = 0; (setting = settings_at(i)) != NULL; i++) {
+		if (setting->start != NULL && setting->start() != EOK)
+			printf("settings: cannot restore %s\n", setting->key);
 		if (!setting->restore || deskcfg_load_value(setting->key, text,
 		    sizeof(text)) != EOK)
 			continue;

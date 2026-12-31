@@ -41,6 +41,7 @@
 /* The last item of each table has no key */
 extern const setting_t settings_appearance[];
 extern const setting_t settings_desktop_items[];
+extern const setting_t settings_windows[];
 extern const setting_t settings_input[];
 extern const setting_t settings_network[];
 extern const setting_t settings_sound[];

@@ -36,4 +36,5 @@ src = files(
 	'src/privacy.c',
 	'src/settings.c',
 	'src/sound.c',
+	'src/windows.c',
 )

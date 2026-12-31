@@ -94,6 +94,8 @@ typedef struct {
 	errno_t (*set)(const setting_value_t *);
 	/** It has to be set again after the system starts */
 	bool restore;
+	/** Called after the system starts, if setting it again is not enough */
+	errno_t (*start)(void);
 } setting_t;
 
 extern const setting_t *settings_at(size_t);
