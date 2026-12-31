@@ -440,6 +440,8 @@ errno_t engine_start(void)
 
 	port_file_fetcher = file_register;
 	port_script_timer = schedule_script;
+	plot_init();
+	webfont_init();
 	if (netsurf_register(&table) != NSERROR_OK)
 		return EINVAL;
 	if (nsoption_init(set_options, &nsoptions, &nsoptions_default) !=

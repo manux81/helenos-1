@@ -39,6 +39,7 @@ src = files(
 	'picture.c',
 	'plot.c',
 	'view.c',
+	'webfont.c',
 )
 
 installed_data += [

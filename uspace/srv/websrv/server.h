@@ -44,6 +44,7 @@
 #include <stdio.h>
 #include <strbuf.h>
 #include <types/vgfx/context.h>
+#include <types/vgfx/font.h>
 
 #include "netsurf/browser_window.h"
 #include "netsurf/content.h"
@@ -191,6 +192,7 @@ typedef struct {
 	int saved;
 } plot_target_t;
 
+extern void plot_init(void);
 extern const struct plotter_table plot_table;
 extern struct gui_layout_table font_table;
 extern errno_t plot_begin_bitmap(plot_target_t *, uint32_t *, int, int);
@@ -236,6 +238,9 @@ extern errno_t inspect_click(struct gui_window *, unsigned);
 extern errno_t inspect_fill(struct gui_window *, unsigned, const char *);
 
 /* export.c */
+extern void webfont_init(void);
+extern vgfx_font_t *webfont_find(lwc_string *const *, int *, bool *);
+
 extern errno_t export_pdf(struct gui_window *, const char *);
 
 #endif

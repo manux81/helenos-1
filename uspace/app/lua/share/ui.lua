@@ -1189,7 +1189,10 @@ local function web_open(self)
 		self.view = session:adopt(self.adopt)
 		self.adopt = nil
 	else
-		self.view = session:view(100, 100)
+		-- Styles of pages depend on the size, so it has to be right when
+		-- they load
+		local _, _, w, h = self:place()
+		self.view = session:view(math.max(w, 100), math.max(h, 100))
 	end
 	if self.view then self.view.handle:start() end
 	return self.view

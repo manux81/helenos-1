@@ -55,6 +55,7 @@
 #include "server.h"
 
 #include "netsurf/browser.h"
+#include "netsurf_port.h"
 
 enum {
 	/** Letters are drawn at so many positions inside of a pixel */
@@ -97,7 +98,10 @@ static size_t glyph_count;
 
 static vgfx_color_t to_color(colour c)
 {
-	return 0xff000000 | (c & 0xff) << 16 | (c & 0xff00) |
+	/* The highest byte says how transparent the color is */
+	uint32_t alpha = (255 - (c >> 24)) * port_opacity / 256;
+
+	return alpha << 24 | (c & 0xff) << 16 | (c & 0xff00) |
 	    (c >> 16 & 0xff);
 }
 
@@ -111,9 +115,22 @@ static bool get_face(const plot_font_style_t *style, face_t *face)
 {
 	bool bold = style->weight >= 600;
 	bool mono = style->family == PLOT_FONT_FAMILY_MONOSPACE;
+	bool slant = (style->flags & (FONTF_ITALIC | FONTF_OBLIQUE)) != 0;
+	int weight = style->weight;
+	bool italic = slant;
 
 	face->style = 0;
-	if ((style->flags & (FONTF_ITALIC | FONTF_OBLIQUE)) != 0)
+	face->font = webfont_find(style->families, &weight, &italic);
+	if (face->font != NULL) {
+		if (slant && !italic)
+			face->style |= style_slant;
+		if (bold && weight < 600)
+			face->style |= style_heavy;
+		face->size = (int64_t) style->size * browser_get_dpi() *
+		    vgfx_fix_one / (72 * PLOT_STYLE_SCALE);
+		return true;
+	}
+	if (slant)
 		face->style |= style_slant;
 	if (mono && bold)
 		face->style |= style_heavy;
@@ -139,8 +156,12 @@ static bool next_glyph(const face_t *face, const char *text, size_t size,
 	if (c == 0xad || c == 0x200b || c == 0x200c || c == 0x200d ||
 	    c == 0xfeff)
 		return false;
-	return vgfx_font_map(face->font, c, glyph) == EOK ||
-	    vgfx_font_map(face->font, 0xfffd, glyph) == EOK ||
+	if (vgfx_font_map(face->font, c, glyph) == EOK)
+		return true;
+	/* Pictures from a font that is not here */
+	if (c >= 0xe000 && c <= 0xf8ff)
+		return false;
+	return vgfx_font_map(face->font, 0xfffd, glyph) == EOK ||
 	    vgfx_font_map(face->font, '?', glyph) == EOK;
 }
 
@@ -383,17 +404,21 @@ static void put_glyph(plot_target_t *t, const glyph_t *glyph, int x, int y,
 	int y0 = max(y + glyph->top, t->clip.y0);
 	int x1 = min(x + glyph->left + glyph->width, t->clip.x1);
 	int y1 = min(y + glyph->top + glyph->height, t->clip.y1);
+	unsigned opacity = color >> 24;
 
+	color |= 0xff000000;
 	for (int row = y0; row < y1; row++) {
 		const uint8_t *alpha = glyph->alpha +
 		    (row - y - glyph->top) * glyph->width - x - glyph->left;
 		uint32_t *line = t->pixels + (size_t) row * t->width;
 
 		for (int col = x0; col < x1; col++) {
-			if (alpha[col] == 255)
+			if (alpha[col] == 255 && opacity == 255)
 				line[col] = color;
 			else if (alpha[col] != 0)
-				line[col] = mix(line[col], color, alpha[col]);
+				line[col] = mix(line[col], color,
+				    opacity == 255 ? alpha[col] :
+				    alpha[col] * opacity / 255);
 		}
 	}
 }
@@ -408,8 +433,13 @@ static void fill(plot_target_t *t, int x0, int y0, int x1, int y1,
 	for (int y = y0; y < y1; y++) {
 		uint32_t *line = t->pixels + (size_t) y * t->width;
 
-		for (int x = x0; x < x1; x++)
-			line[x] = color;
+		if (color >> 24 == 255) {
+			for (int x = x0; x < x1; x++)
+				line[x] = color;
+		} else {
+			for (int x = x0; x < x1; x++)
+				line[x] = mix(line[x], color, color >> 24);
+		}
 	}
 }
 
@@ -737,7 +767,8 @@ static void put_picture(plot_target_t *t, const struct bitmap *b, int x,
 	int x1 = min(x + width, t->clip.x1);
 	int y1 = min(y + height, t->clip.y1);
 
-	if (width == b->stored_width && height == b->stored_height) {
+	if (width == b->stored_width && height == b->stored_height &&
+	    port_opacity == 256) {
 		for (int row = y0; row < y1; row++) {
 			const uint32_t *from = b->pixels +
 			    (size_t) (row - y) * b->stored_width - x;
@@ -756,8 +787,12 @@ static void put_picture(plot_target_t *t, const struct bitmap *b, int x,
 			b->stored_width
 		};
 
-		(void) vgfx_draw_image(use_context(t), &image, whole(x),
+		vgfx_context_t *c = use_context(t);
+
+		(void) vgfx_set_alpha(c, port_opacity * vgfx_fix_one / 256);
+		(void) vgfx_draw_image(c, &image, whole(x),
 		    whole(y), whole(width), whole(height));
+		(void) vgfx_set_alpha(c, vgfx_fix_one);
 	}
 }
 
@@ -803,8 +838,8 @@ static nserror plot_bitmap(const struct redraw_context *ctx,
 				put_picture(t, b, px, py, width, height);
 			} else {
 				const vgfx_image_t image = {
-					b->pixels, b->stored_width, b->stored_height,
-			b->stored_width
+					b->pixels, b->stored_width,
+					b->stored_height, b->stored_width
 				};
 
 				(void) vgfx_draw_image(use_context(t), &image,
@@ -882,6 +917,64 @@ static nserror plot_text(const struct redraw_context *ctx,
 	return NSERROR_OK;
 }
 
+/** Pixels under something that is transparent */
+typedef struct {
+	struct rect area;
+	uint32_t pixels[];
+} group_t;
+
+static void *group_start(const struct redraw_context *ctx,
+    const struct rect *clip)
+{
+	plot_target_t *t = ctx->priv;
+	group_t *group;
+	struct rect r;
+	size_t width;
+
+	if (t->pixels == NULL)
+		return NULL;
+	r.x0 = max(clip->x0, 0);
+	r.y0 = max(clip->y0, 0);
+	r.x1 = max(min(clip->x1, t->width), r.x0);
+	r.y1 = max(min(clip->y1, t->height), r.y0);
+	width = r.x1 - r.x0;
+	group = malloc(sizeof(group_t) + width * (r.y1 - r.y0) *
+	    sizeof(uint32_t));
+	if (group == NULL)
+		return NULL;
+	group->area = r;
+	for (int y = r.y0; y < r.y1; y++) {
+		memcpy(group->pixels + (y - r.y0) * width, t->pixels +
+		    (size_t) y * t->width + r.x0, width * sizeof(uint32_t));
+	}
+	return group;
+}
+
+static void group_end(const struct redraw_context *ctx, void *data, int opacity)
+{
+	plot_target_t *t = ctx->priv;
+	group_t *group = data;
+	const struct rect *r = &group->area;
+	const uint32_t *below = group->pixels;
+
+	for (int y = r->y0; y < r->y1; y++) {
+		uint32_t *line = t->pixels + (size_t) y * t->width;
+
+		for (int x = r->x0; x < r->x1; x++, below++) {
+			if (line[x] != *below)
+				line[x] = mix(*below, line[x],
+				    opacity * 255 / 256);
+		}
+	}
+	free(group);
+}
+
+void plot_init(void)
+{
+	port_group_start = group_start;
+	port_group_end = group_end;
+}
+
 const struct plotter_table plot_table = {
 	.clip = plot_clip,
 	.arc = plot_arc,
@@ -892,8 +985,8 @@ const struct plotter_table plot_table = {
 	.path = plot_path,
 	.bitmap = plot_bitmap,
 	.text = plot_text,
-	/* Do not draw what would be covered */
-	.option_knockout = true
+	/* It expects that all colors are opaque */
+	.option_knockout = false
 };
 
 /** @}
