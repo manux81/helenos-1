@@ -29,7 +29,9 @@
 #include <stdbool.h>
 #include <limits.h>
 
-#define SCROLLBAR_WIDTH 16
+#define SCROLLBAR_WIDTH 10
+/** Empty places at the ends, there are no arrows */
+#define SCROLLBAR_ENDS 2
 
 /* Region dependent values for scrollbar_scroll function */
 #define SCROLL_TOP	 INT_MIN

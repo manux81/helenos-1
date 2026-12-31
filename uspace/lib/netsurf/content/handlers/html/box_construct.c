@@ -754,8 +754,19 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 		/* Special case for absolute positioning: make absolute inlines
 		 * into inline block so that the boxes are constructed in an
 		 * inline container as if they were not absolutely positioned.
-		 * Layout expects and handles this. */
-		box->type = box_map[CSS_DISPLAY_INLINE_BLOCK];
+		 * Layout expects and handles this. Those in flex boxes do not
+		 * need it, they are not items of the box. */
+		bool flex = css_display == CSS_DISPLAY_INLINE_FLEX ||
+				css_display == CSS_DISPLAY_INLINE_GRID;
+
+		if (props.containing_block != NULL &&
+				(props.containing_block->type == BOX_FLEX ||
+				props.containing_block->type ==
+				BOX_INLINE_FLEX)) {
+			box->type = flex ? BOX_FLEX : BOX_BLOCK;
+		} else {
+			box->type = flex ? BOX_INLINE_FLEX : BOX_INLINE_BLOCK;
+		}
 	} else if (props.node_is_root) {
 		/* Special case for root element: force it to BLOCK, or the
 		 * rest of the layout will break. */

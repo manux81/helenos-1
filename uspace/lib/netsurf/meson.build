@@ -54,6 +54,7 @@ src = files(
 	'content/handlers/html/object.c',
 	'content/handlers/html/rebuild.c',
 	'content/handlers/html/paint.c',
+	'content/handlers/html/svg.c',
 	'content/handlers/html/redraw.c',
 	'content/handlers/html/redraw_border.c',
 	'content/handlers/html/script.c',

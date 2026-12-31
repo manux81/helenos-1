@@ -68,6 +68,16 @@
 #include "html/form_internal.h"
 #include "html/layout.h"
 #include "html/layout_internal.h"
+
+/** Space for a scrollbar, it is drawn over the content */
+#define SCROLLBAR_SPACE 0
+
+/** Is a box in a line only to know where it would be? */
+static bool is_positioned_inline(const struct box *b)
+{
+	return (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) &&
+			lh__box_is_absolute(b);
+}
 #include "html/object.h"
 #include "html/table.h"
 
@@ -532,6 +542,13 @@ layout_minmax_line(struct box *first,
 			continue;
 		}
 
+		if (is_positioned_inline(b)) {
+			b->min_width = 0;
+			b->max_width = 0;
+			layout_minmax_block(b, font_func, content);
+			continue;
+		}
+
 		if (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) {
 			layout_minmax_block(b, font_func, content);
 			if (min < b->min_width)
@@ -620,7 +637,7 @@ layout_minmax_line(struct box *first,
 
 					b->width = opt_maxwidth;
 					if (nsoption_bool(core_select_menu))
-						b->width += SCROLLBAR_WIDTH;
+						b->width += SCROLLBAR_SPACE;
 
 				} else {
 					font_func->width(&fstyle, b->text,
@@ -1609,7 +1626,7 @@ static void layout_block_add_scrollbar(struct box *box, int which)
 		if (box->height != AUTO &&
 				(overflow_x == CSS_OVERFLOW_SCROLL ||
 				box_hscrollbar_present(box))) {
-			box->padding[BOTTOM] += SCROLLBAR_WIDTH;
+			box->padding[BOTTOM] += SCROLLBAR_SPACE;
 		}
 
 	} else if (which == RIGHT &&
@@ -1627,8 +1644,8 @@ static void layout_block_add_scrollbar(struct box *box, int which)
 				htype == CSS_HEIGHT_SET &&
 				(overflow_y == CSS_OVERFLOW_SCROLL ||
 				box_vscrollbar_present(box))) {
-			box->width -= SCROLLBAR_WIDTH;
-			box->padding[RIGHT] += SCROLLBAR_WIDTH;
+			box->width -= SCROLLBAR_SPACE;
+			box->padding[RIGHT] += SCROLLBAR_SPACE;
 		}
 	}
 }
@@ -1732,12 +1749,12 @@ bool layout_table(
 				if (overflow_x == CSS_OVERFLOW_SCROLL ||
 						overflow_x ==
 						CSS_OVERFLOW_AUTO) {
-					c->padding[BOTTOM] += SCROLLBAR_WIDTH;
+					c->padding[BOTTOM] += SCROLLBAR_SPACE;
 				}
 				if (overflow_y == CSS_OVERFLOW_SCROLL ||
 						overflow_y ==
 						CSS_OVERFLOW_AUTO) {
-					c->padding[RIGHT] += SCROLLBAR_WIDTH;
+					c->padding[RIGHT] += SCROLLBAR_SPACE;
 				}
 			}
 		}
@@ -2520,11 +2537,11 @@ layout_float_find_dimensions(
 	int scrollbar_width_x =
 			(overflow_x == CSS_OVERFLOW_SCROLL ||
 			 overflow_x == CSS_OVERFLOW_AUTO) ?
-			SCROLLBAR_WIDTH : 0;
+			SCROLLBAR_SPACE : 0;
 	int scrollbar_width_y =
 			(overflow_y == CSS_OVERFLOW_SCROLL ||
 			 overflow_y == CSS_OVERFLOW_AUTO) ?
-			SCROLLBAR_WIDTH : 0;
+			SCROLLBAR_SPACE : 0;
 
 	layout_find_dimensions(unit_len_ctx, available_width, -1, box, style,
 			&width, &height, &max_width, &min_width,
@@ -2873,11 +2890,7 @@ layout_line(struct box *first,
 
 		if (lh__box_is_float_box(b))
 			continue;
-		if (b->type == BOX_INLINE_BLOCK &&
-				(css_computed_position(b->style) ==
-						CSS_POSITION_ABSOLUTE ||
-				 css_computed_position(b->style) ==
-						CSS_POSITION_FIXED))
+		if (is_positioned_inline(b))
 			continue;
 
 		assert(b->style != NULL);
@@ -2977,7 +2990,7 @@ layout_line(struct box *first,
 					}
 					b->width = opt_maxwidth;
 					if (nsoption_bool(core_select_menu))
-						b->width += SCROLLBAR_WIDTH;
+						b->width += SCROLLBAR_SPACE;
 				} else {
 					font_func->width(&fstyle, b->text,
 							b->length, &b->width);
@@ -3092,11 +3105,7 @@ layout_line(struct box *first,
 
 		NSLOG(layout, DEBUG,  "pass 2: b %p, x %i", b, x);
 
-		if (b->type == BOX_INLINE_BLOCK &&
-				(css_computed_position(b->style) ==
-						CSS_POSITION_ABSOLUTE ||
-				 css_computed_position(b->style) ==
-						CSS_POSITION_FIXED)) {
+		if (is_positioned_inline(b)) {
 			b->x = x + space_after;
 
 		} else if (lh__box_is_inline_flow(b)) {
@@ -3427,11 +3436,7 @@ layout_line(struct box *first,
 	for (d = first; d != b; d = d->next) {
 		d->flags &= ~NEW_LINE;
 
-		if (d->type == BOX_INLINE_BLOCK &&
-				(css_computed_position(d->style) ==
-						CSS_POSITION_ABSOLUTE ||
-				 css_computed_position(d->style) ==
-						CSS_POSITION_FIXED)) {
+		if (is_positioned_inline(d)) {
 			/* positioned inline-blocks:
 			 * set static position (x,y) only, rest of positioning
 			 * is handled later */

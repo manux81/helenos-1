@@ -52,6 +52,7 @@
 #include "html/box_special.h"
 #include "html/box_textarea.h"
 #include "html/form_internal.h"
+#include "html/svg.h"
 
 
 static const content_type image_types = CONTENT_IMAGE;
@@ -1847,6 +1848,49 @@ static bool box_textarea(dom_node *n,
 
 
 /**
+ * Picture written in the page
+ */
+static bool
+box_svg(dom_node *n,
+	html_content *content,
+	struct box *box,
+	bool *convert_children)
+{
+	css_color colour = 0;
+	css_fixed value = 0;
+	css_unit wunit = CSS_UNIT_PX;
+	css_unit hunit = CSS_UNIT_PX;
+	nsurl *url;
+	bool ok;
+
+	*convert_children = false;
+	if (box->style == NULL || ns_computed_display(box->style,
+			box_is_root(n)) == CSS_DISPLAY_NONE) {
+		return true;
+	}
+
+	(void) css_computed_color(box->style, &colour);
+	url = html_svg_url(n, colour);
+	if (url == NULL) {
+		return true;
+	}
+	box->flags |= IS_REPLACED;
+	ok = html_fetch_object(content, url, box, image_types, false);
+	nsurl_unref(url);
+
+	/* The place is known before the picture is read */
+	if (css_computed_width(box->style, &value, &wunit) == CSS_WIDTH_SET &&
+			wunit != CSS_UNIT_PCT &&
+			css_computed_height(box->style, &value, &hunit) ==
+			CSS_HEIGHT_SET && hunit != CSS_UNIT_PCT) {
+		box->flags |= REPLACE_DIM;
+	}
+
+	return ok;
+}
+
+
+/**
  * \}
  */
 
@@ -1929,6 +1973,11 @@ convert_special_elements(dom_node *node,
 		break;
 
 	default:
+		if (html_is_svg(node)) {
+			res = box_svg(node, content, box,
+					convert_children);
+			break;
+		}
 		res = true;
 	}
 
