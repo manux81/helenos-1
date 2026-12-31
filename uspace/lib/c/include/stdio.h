@@ -52,7 +52,7 @@
 #endif
 
 /** Default size for stream I/O buffers */
-#define BUFSIZ  4096
+#define BUFSIZ  16384
 
 #define EOF  (-1)
 
