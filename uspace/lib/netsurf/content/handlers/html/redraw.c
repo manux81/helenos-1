@@ -28,6 +28,7 @@
  * Redrawing CONTENT_HTML implementation.
  */
 
+#include "netsurf_port.h"
 #include "utils/config.h"
 #include <assert.h>
 #include <stdbool.h>
@@ -575,6 +576,75 @@ static bool html_redraw_file(int x, int y, int width, int height,
 
 
 /**
+ * Get size in which a background image is drawn
+ *
+ * \param  unit_len_ctx  Length conversion context
+ * \param  background    box containing background details
+ * \param  area_width    width of the padding box
+ * \param  area_height   height of the padding box
+ * \param  width         updated to width of the image
+ * \param  height        updated to height of the image
+ */
+static void html_background_size(const css_unit_ctx *unit_len_ctx,
+		const struct box *background, int area_width, int area_height,
+		int *width, int *height)
+{
+	int w = html_object_width(unit_len_ctx, background->background);
+	int h = html_object_height(unit_len_ctx, background->background);
+	css_fixed length[2] = { 0, 0 };
+	css_unit unit[2] = { CSS_UNIT_PX, CSS_UNIT_PX };
+	const int area[2] = { area_width, area_height };
+	int size[2];
+	uint8_t type;
+
+	type = css_computed_background_size(background->style,
+			&length[0], &unit[0], &length[1], &unit[1]);
+
+	*width = w;
+	*height = h;
+
+	if (type == CSS_BACKGROUND_SIZE_AUTO || w <= 0 || h <= 0 ||
+			area_width <= 0 || area_height <= 0)
+		return;
+
+	if (type == CSS_BACKGROUND_SIZE_COVER ||
+			type == CSS_BACKGROUND_SIZE_CONTAIN) {
+		bool wider = (int64_t) area_width * h >
+				(int64_t) area_height * w;
+
+		if (wider == (type == CSS_BACKGROUND_SIZE_COVER)) {
+			*width = area_width;
+			*height = ((int64_t) h * area_width + w / 2) / w;
+		} else {
+			*height = area_height;
+			*width = ((int64_t) w * area_height + h / 2) / h;
+		}
+	} else {
+		for (int i = 0; i < 2; i++) {
+			size[i] = css_unit_is_pct(length[i], unit[i]) ?
+				css_unit_pct2px(background->style,
+					unit_len_ctx, length[i], unit[i],
+					area[i]) :
+				FIXTOINT(css_unit_len2device_px(
+					background->style, unit_len_ctx,
+					length[i], unit[i]));
+		}
+		if (type != CSS_BACKGROUND_SIZE_SET_H)
+			*width = size[0];
+		else
+			*width = (int64_t) w * size[1] / h;
+		if (type != CSS_BACKGROUND_SIZE_SET_W)
+			*height = size[1];
+		else
+			*height = (int64_t) h * size[0] / w;
+	}
+
+	*width = max(*width, 1);
+	*height = max(*height, 1);
+}
+
+
+/**
  * Plot background images.
  *
  * The reason for the presence of \a background is the backwards compatibility
@@ -607,6 +677,7 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 	struct box *clip_box = box;
 	int ox = x, oy = y;
 	int width, height;
+	int image_width = 0, image_height = 0;
 	css_fixed hpos = 0, vpos = 0;
 	css_unit hunit = CSS_UNIT_PX, vunit = CSS_UNIT_PX;
 	struct box *parent;
@@ -665,12 +736,18 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 			break;
 		}
 
+		html_background_size(unit_len_ctx, background, width, height,
+				&image_width, &image_height);
+
 		/* handle background-position */
 		css_computed_background_position(background->style,
 				&hpos, &hunit, &vpos, &vunit);
+		css_unit_resolve_calc(background->style, unit_len_ctx,
+				width - image_width, &hpos, &hunit);
+		css_unit_resolve_calc(background->style, unit_len_ctx,
+				height - image_height, &vpos, &vunit);
 		if (hunit == CSS_UNIT_PCT) {
-			x += (width - html_object_width(unit_len_ctx,
-					background->background)) *
+			x += (width - image_width) *
 				scale * FIXTOFLT(hpos) / 100.;
 		} else {
 			x += (int) (FIXTOFLT(css_unit_len2device_px(
@@ -679,8 +756,7 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 		}
 
 		if (vunit == CSS_UNIT_PCT) {
-			y += (height - html_object_height(unit_len_ctx,
-					background->background)) *
+			y += (height - image_height) *
 				scale * FIXTOFLT(vpos) / 100.;
 		} else {
 			y += (int) (FIXTOFLT(css_unit_len2device_px(
@@ -757,10 +833,8 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 		}
 		/* and plot the image */
 		if (plot_content) {
-			width = html_object_width(unit_len_ctx,
-					background->background);
-			height = html_object_height(unit_len_ctx,
-					background->background);
+			width = image_width;
+			height = image_height;
 
 			/* ensure clip area only as large as required */
 			if (!repeat_x) {
@@ -835,6 +909,7 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 	bool repeat_y = false;
 	bool plot_colour = true;
 	bool plot_content;
+	int width = 0, height = 0;
 	css_fixed hpos = 0, vpos = 0;
 	css_unit hunit = CSS_UNIT_PX, vunit = CSS_UNIT_PX;
 	css_color bgcol;
@@ -875,14 +950,19 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 			break;
 		}
 
+		html_background_size(unit_len_ctx, box,
+				(b.x1 - b.x0) / scale, (b.y1 - b.y0) / scale,
+				&width, &height);
+
 		/* handle background-position */
 		css_computed_background_position(box->style,
 				&hpos, &hunit, &vpos, &vunit);
+		css_unit_resolve_calc(box->style, unit_len_ctx,
+				(b.x1 - b.x0) / scale - width, &hpos, &hunit);
+		css_unit_resolve_calc(box->style, unit_len_ctx,
+				(b.y1 - b.y0) / scale - height, &vpos, &vunit);
 		if (hunit == CSS_UNIT_PCT) {
-			x += (b.x1 - b.x0 -
-					html_object_width(unit_len_ctx,
-						box->background) *
-					scale) * FIXTOFLT(hpos) / 100.;
+			x += (b.x1 - b.x0 - width * scale) * FIXTOFLT(hpos) / 100.;
 
 			if (!repeat_x && ((hpos < 2 && !first) ||
 					(hpos > 98 && !last))){
@@ -895,10 +975,7 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 		}
 
 		if (vunit == CSS_UNIT_PCT) {
-			y += (b.y1 - b.y0 -
-					html_object_height(unit_len_ctx,
-						box->background) *
-					scale) * FIXTOFLT(vpos) / 100.;
+			y += (b.y1 - b.y0 - height * scale) * FIXTOFLT(vpos) / 100.;
 		} else {
 			y += (int) (FIXTOFLT(css_unit_len2device_px(
 					box->style, unit_len_ctx,
@@ -922,9 +999,6 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 	}
 	/* and plot the image */
 	if (plot_content) {
-		int width = html_object_width(unit_len_ctx, box->background);
-		int height = html_object_height(unit_len_ctx, box->background);
-
 		if (!repeat_x) {
 			if (r.x0 < x)
 				r.x0 = x;
@@ -1217,6 +1291,124 @@ static bool html_redraw_box_children(const html_content *html, struct box *box,
 	return true;
 }
 
+/** Box with z-index, it is drawn after the rest of its stacking context */
+struct stacked_box {
+	struct box *box;
+	int x_parent;
+	int y_parent;
+	struct rect clip;
+	colour background_colour;
+	int opacity;
+	int32_t z_index;
+};
+
+/** Boxes of a stacking context which wait to be drawn */
+struct stacking_context {
+	struct stacked_box *boxes;
+	size_t count;
+	size_t allocated;
+};
+
+/** Context whose boxes are drawn now */
+static struct stacking_context *stacking;
+
+static bool html_redraw_box_now(const html_content *html, struct box *box,
+		int x_parent, int y_parent,
+		const struct rect *clip, const float scale,
+		colour current_background_color,
+		const struct redraw_context *ctx);
+
+/** Get opacity of a box as 0 to 256 */
+static int html_box_opacity(const struct box *box)
+{
+	css_fixed opacity;
+
+	if (box->style == NULL || box->type == BOX_INLINE_END ||
+			box->type == BOX_BR)
+		return 256;
+
+	if (css_computed_opacity(box->style, &opacity) != CSS_OPACITY_SET)
+		return 256;
+
+	/* Text has the style of its element, which could be drawn already */
+	if (box->type == BOX_TEXT) {
+		const struct box *b = box->parent;
+		css_fixed drawn;
+
+		while (b != NULL && b->style == NULL)
+			b = b->parent;
+		if (b == NULL || (css_computed_opacity(b->style, &drawn) ==
+				CSS_OPACITY_SET && drawn == opacity))
+			return 256;
+	}
+
+	return min(max(FIXTOINT(opacity * 256), 0), 256);
+}
+
+/** Draw a box with its own stacking context */
+static bool html_redraw_box_stack(const html_content *html,
+		const struct stacked_box *s, float scale,
+		const struct redraw_context *ctx)
+{
+	struct stacking_context context = { NULL, 0, 0 };
+	struct stacking_context *old_stacking = stacking;
+	int old_opacity = port_opacity;
+	void *group = NULL;
+	bool result;
+
+	stacking = &context;
+	if (s->opacity != 256 && port_group_start != NULL) {
+		const struct box *b = s->box;
+		int x = s->x_parent + b->x;
+		int y = s->y_parent + b->y;
+		/* Letters can be a bit greater than their boxes */
+		int more = 16 + b->height / 2;
+		struct rect area = {
+			.x0 = max(s->clip.x0, (int) ((x + b->descendant_x0 -
+					more) * scale)),
+			.y0 = max(s->clip.y0, (int) ((y + b->descendant_y0 -
+					more) * scale)),
+			.x1 = min(s->clip.x1, (int) ((x + b->descendant_x1 +
+					more) * scale)),
+			.y1 = min(s->clip.y1, (int) ((y + b->descendant_y1 +
+					more) * scale)),
+		};
+
+		group = port_group_start(ctx, &area);
+	}
+	if (group == NULL)
+		port_opacity = port_opacity * s->opacity / 256;
+	result = html_redraw_box_now(html, s->box, s->x_parent, s->y_parent,
+			&s->clip, scale, s->background_colour, ctx);
+
+	/* From the lowest, equal ones in the order of the document */
+	while (result && context.count > 0) {
+		struct stacked_box next;
+		size_t lowest = 0;
+
+		for (size_t i = 1; i < context.count; i++) {
+			if (context.boxes[i].z_index <
+					context.boxes[lowest].z_index)
+				lowest = i;
+		}
+		next = context.boxes[lowest];
+		context.count--;
+		memmove(&context.boxes[lowest], &context.boxes[lowest + 1],
+				(context.count - lowest) *
+				sizeof(context.boxes[0]));
+		result = html_redraw_box_stack(html, &next, scale, ctx);
+	}
+
+	if (group != NULL)
+		port_group_end(ctx, group, s->opacity);
+
+	free(context.boxes);
+	stacking = old_stacking;
+	port_opacity = old_opacity;
+
+	return result;
+}
+
 /**
  * Recursively draw a box.
  *
@@ -1234,6 +1426,49 @@ static bool html_redraw_box_children(const html_content *html, struct box *box,
  */
 
 bool html_redraw_box(const html_content *html, struct box *box,
+		int x_parent, int y_parent,
+		const struct rect *clip, const float scale,
+		colour current_background_color,
+		const struct redraw_context *ctx)
+{
+	int opacity = html_box_opacity(box);
+	struct stacked_box s = {
+		.box = box,
+		.x_parent = x_parent,
+		.y_parent = y_parent,
+		.clip = *clip,
+		.background_colour = current_background_color,
+		.opacity = opacity,
+		.z_index = html_box_z_index(box),
+	};
+
+	if (opacity == 0)
+		return true;
+
+	if (stacking != NULL && s.z_index > 0) {
+		if (stacking->count == stacking->allocated) {
+			size_t n = stacking->allocated * 2 + 16;
+			struct stacked_box *more = realloc(stacking->boxes,
+					n * sizeof(*more));
+
+			if (more == NULL)
+				return false;
+			stacking->boxes = more;
+			stacking->allocated = n;
+		}
+		stacking->boxes[stacking->count++] = s;
+		return true;
+	}
+
+	if (stacking == NULL || opacity != 256 || html_box_is_stacking(box))
+		return html_redraw_box_stack(html, &s, scale, ctx);
+
+	return html_redraw_box_now(html, box, x_parent, y_parent, clip, scale,
+			current_background_color, ctx);
+}
+
+/** Draw a box without z-index, see html_redraw_box() */
+static bool html_redraw_box_now(const html_content *html, struct box *box,
 		int x_parent, int y_parent,
 		const struct rect *clip, const float scale,
 		colour current_background_color,

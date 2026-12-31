@@ -36,12 +36,42 @@
 #ifndef _NETSURF_PORT_H
 #define _NETSURF_PORT_H
 
+#include <stdbool.h>
 #include "utils/errors.h"
 
 extern nserror (*port_file_fetcher)(void);
 /** Schedule a timer of a page, NULL uses the same function as others */
 extern nserror (*port_script_timer)(int, void (*)(void *), void *);
 extern nserror port_schedule_script(int, void (*)(void *), void *);
+struct content;
+struct nsurl;
+/** A page has a font. Its size is not known before it is loaded.
+ *
+ * Arguments are the page, name of the family, weight, whether it is italic
+ * and the address of the font.
+ */
+extern void (*port_web_font)(struct content *, const char *, int, bool,
+    struct nsurl *);
+/** Fonts of a page were loaded, measure its text again. */
+extern void port_web_fonts_loaded(struct content *);
+
+struct redraw_context;
+struct rect;
+/** Start to draw something which is transparent as a whole.
+ *
+ * @return Pixels under it, or NULL if they are not known. Then everything is
+ *         drawn with port_opacity.
+ */
+extern void *(*port_group_start)(const struct redraw_context *,
+    const struct rect *);
+/** Finish it.
+ *
+ * The last argument is the opacity from 0 to 256.
+ */
+extern void (*port_group_end)(const struct redraw_context *, void *, int);
+
+/** Opacity of what is drawn now, 0 to 256. Plotters have to use it. */
+extern int port_opacity;
 
 #endif
 

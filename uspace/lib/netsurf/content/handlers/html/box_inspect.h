@@ -25,6 +25,22 @@
 #define NETSURF_HTML_BOX_INSPECT_H
 
 /**
+ * Get z-index of a box
+ *
+ * \param box  Box which can have a style
+ * \return z-index or 0 if it is auto or the box is not positioned
+ */
+int32_t html_box_z_index(const struct box *box);
+
+/**
+ * Does z-index in the box matter only in it?
+ *
+ * \param box  Box which can have a style
+ * \return true if it is positioned and has z-index
+ */
+bool html_box_is_stacking(const struct box *box);
+
+/**
  * Find the absolute coordinates of a box.
  *
  * \param  box  the box to calculate coordinates of

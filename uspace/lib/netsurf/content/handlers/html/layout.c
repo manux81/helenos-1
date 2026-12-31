@@ -246,8 +246,9 @@ static int layout_text_indent(
 
 	css_computed_text_indent(style, &value, &unit);
 
-	if (unit == CSS_UNIT_PCT) {
-		return FPCT_OF_INT_TOINT(value, width);
+	if (css_unit_is_pct(value, unit)) {
+		return css_unit_pct2px(style, unit_len_ctx,
+				value, unit, width);
 	} else {
 		return FIXTOINT(css_unit_len2device_px(style, unit_len_ctx,
 				value, unit));
@@ -454,7 +455,7 @@ static inline bool box_has_percentage_max_width(struct box *b)
 	assert(b != NULL);
 
 	type = css_computed_max_width(b->style, &value, &unit);
-	return ((type == CSS_MAX_WIDTH_SET) && (unit == CSS_UNIT_PCT));
+	return ((type == CSS_MAX_WIDTH_SET) && (css_unit_is_pct(value, unit)));
 }
 
 /**
@@ -957,8 +958,20 @@ static void layout_minmax_block(
 			min = html_get_box_tree(block->object)->min_width;
 			max = html_get_box_tree(block->object)->max_width;
 		} else {
+			int image_height = html_object_height(
+					&content->unit_len_ctx, block->object);
+
 			min = max = html_object_width(&content->unit_len_ctx,
 					block->object);
+			if (htype == CSS_HEIGHT_SET && image_height > 0 &&
+					!css_unit_is_pct(height, hunit)) {
+				/* The width follows from the height */
+				min = max = (int64_t) max *
+					FIXTOINT(css_unit_len2device_px(
+						block->style,
+						&content->unit_len_ctx,
+						height, hunit)) / image_height;
+			}
 		}
 
 		block->flags |= HAS_HEIGHT;
@@ -1058,7 +1071,7 @@ static void layout_minmax_block(
 		}
 
 		min_type = css_computed_min_width(block->style, &value, &unit);
-		if (min_type == CSS_MIN_WIDTH_SET && unit != CSS_UNIT_PCT) {
+		if (min_type == CSS_MIN_WIDTH_SET && !css_unit_is_pct(value, unit)) {
 			int val = FIXTOINT(css_unit_len2device_px(block->style,
 					&content->unit_len_ctx, value, unit));
 
@@ -1069,7 +1082,7 @@ static void layout_minmax_block(
 		}
 
 		max_type = css_computed_max_width(block->style, &value, &unit);
-		if (max_type == CSS_MAX_WIDTH_SET && unit != CSS_UNIT_PCT) {
+		if (max_type == CSS_MAX_WIDTH_SET && !css_unit_is_pct(value, unit)) {
 			int val = FIXTOINT(css_unit_len2device_px(block->style,
 					&content->unit_len_ctx, value, unit));
 
@@ -1080,7 +1093,7 @@ static void layout_minmax_block(
 		}
 	}
 
-	if (htype == CSS_HEIGHT_SET && hunit != CSS_UNIT_PCT &&
+	if (htype == CSS_HEIGHT_SET && !css_unit_is_pct(height, hunit) &&
 			height > INTTOFIX(0)) {
 		block->flags |= MAKE_HEIGHT;
 		block->flags |= HAS_HEIGHT;
@@ -1733,7 +1746,7 @@ bool layout_table(
 	/* Find any table height specified within CSS/HTML */
 	htype = css_computed_height(style, &value, &unit);
 	if (htype == CSS_HEIGHT_SET) {
-		if (unit == CSS_UNIT_PCT) {
+		if (css_unit_is_pct(value, unit)) {
 			/* This is the minimum height for the table
 			 * (see 17.5.3) */
 			if (css_computed_position(table->style) ==
@@ -1780,8 +1793,8 @@ bool layout_table(
 				/* Table is absolutely positioned or its
 				 * containing block has a valid specified
 				 * height. (CSS 2.1 Section 10.5) */
-				min_height = FPCT_OF_INT_TOINT(value,
-						containing_block->height);
+				min_height = css_unit_pct2px(style, &content->unit_len_ctx,
+				value, unit, containing_block->height);
 			}
 		} else {
 			/* This is the minimum height for the table
@@ -1977,7 +1990,7 @@ bool layout_table(
 			int row_height = 0;
 
 			htype = css_computed_height(row->style, &value, &unit);
-			if (htype == CSS_HEIGHT_SET && unit != CSS_UNIT_PCT) {
+			if (htype == CSS_HEIGHT_SET && !css_unit_is_pct(value, unit)) {
 				row_height = FIXTOINT(css_unit_len2device_px(
 						row->style,
 						&content->unit_len_ctx,
@@ -2014,7 +2027,7 @@ bool layout_table(
 						&value, &unit);
 
 				if (htype == CSS_HEIGHT_SET &&
-						unit != CSS_UNIT_PCT) {
+						!css_unit_is_pct(value, unit)) {
 					/* some sites use height="1" or similar
 					 * to attempt to make cells as small as
 					 * possible, so treat it as a minimum */
@@ -2215,7 +2228,7 @@ static bool layout_apply_minmax_height(
 		/* max-height */
 		if (css_computed_max_height(box->style, &value, &unit) ==
 				CSS_MAX_HEIGHT_SET) {
-			if (unit == CSS_UNIT_PCT) {
+			if (css_unit_is_pct(value, unit)) {
 				if (containing_block &&
 					containing_block->height != AUTO &&
 					(css_computed_position(box->style) ==
@@ -2225,8 +2238,8 @@ static bool layout_apply_minmax_height(
 					 * containing block has a valid
 					 * specified height. (CSS 2.1
 					 * Section 10.5) */
-					h = FPCT_OF_INT_TOINT(value,
-						containing_block->height);
+					h = css_unit_pct2px(box->style, unit_len_ctx,
+				value, unit, containing_block->height);
 					if (h < box->height) {
 						box->height = h;
 						updated = true;
@@ -2246,7 +2259,7 @@ static bool layout_apply_minmax_height(
 		/* min-height */
 		if (ns_computed_min_height(box->style, &value, &unit) ==
 				CSS_MIN_HEIGHT_SET) {
-			if (unit == CSS_UNIT_PCT) {
+			if (css_unit_is_pct(value, unit)) {
 				if (containing_block &&
 					containing_block->height != AUTO &&
 					(css_computed_position(box->style) ==
@@ -2256,8 +2269,8 @@ static bool layout_apply_minmax_height(
 					 * containing block has a valid
 					 * specified height. (CSS 2.1
 					 * Section 10.5) */
-					h = FPCT_OF_INT_TOINT(value,
-						containing_block->height);
+					h = css_unit_pct2px(box->style, unit_len_ctx,
+				value, unit, containing_block->height);
 					if (h > box->height) {
 						box->height = h;
 						updated = true;
@@ -2686,6 +2699,13 @@ static int line_height(
 		lhtype = CSS_LINE_HEIGHT_NUMBER;
 	}
 
+	if (lhtype != CSS_LINE_HEIGHT_NUMBER) {
+		css_unit_resolve_calc(style, unit_len_ctx,
+				FIXTOINT(css_unit_len2device_px(style,
+				unit_len_ctx, INTTOFIX(1), CSS_UNIT_EM)),
+				&lhvalue, &lhunit);
+	}
+
 	if (lhtype == CSS_LINE_HEIGHT_NUMBER ||
 			lhunit == CSS_UNIT_PCT) {
 		line_height = css_unit_len2device_px(style, unit_len_ctx,
@@ -2694,7 +2714,7 @@ static int line_height(
 		if (lhtype != CSS_LINE_HEIGHT_NUMBER)
 			line_height = FDIV(line_height, F_100);
 	} else {
-		assert(lhunit != CSS_UNIT_PCT);
+		assert(!css_unit_is_pct(lhvalue, lhunit));
 
 		line_height = css_unit_len2device_px(style, unit_len_ctx,
 				lhvalue, lhunit);
@@ -4507,9 +4527,9 @@ layout_compute_offsets(
 	/* left */
 	type = css_computed_left(box->style, &value, &unit);
 	if (type == CSS_LEFT_SET) {
-		if (unit == CSS_UNIT_PCT) {
-			*left = FPCT_OF_INT_TOINT(value,
-					containing_block->width);
+		if (css_unit_is_pct(value, unit)) {
+			*left = css_unit_pct2px(box->style, unit_len_ctx,
+				value, unit, containing_block->width);
 		} else {
 			*left = FIXTOINT(css_unit_len2device_px(
 					box->style, unit_len_ctx,
@@ -4522,9 +4542,9 @@ layout_compute_offsets(
 	/* right */
 	type = css_computed_right(box->style, &value, &unit);
 	if (type == CSS_RIGHT_SET) {
-		if (unit == CSS_UNIT_PCT) {
-			*right = FPCT_OF_INT_TOINT(value,
-					containing_block->width);
+		if (css_unit_is_pct(value, unit)) {
+			*right = css_unit_pct2px(box->style, unit_len_ctx,
+				value, unit, containing_block->width);
 		} else {
 			*right = FIXTOINT(css_unit_len2device_px(
 					box->style, unit_len_ctx,
@@ -4537,9 +4557,9 @@ layout_compute_offsets(
 	/* top */
 	type = css_computed_top(box->style, &value, &unit);
 	if (type == CSS_TOP_SET) {
-		if (unit == CSS_UNIT_PCT) {
-			*top = FPCT_OF_INT_TOINT(value,
-					containing_block->height);
+		if (css_unit_is_pct(value, unit)) {
+			*top = css_unit_pct2px(box->style, unit_len_ctx,
+				value, unit, containing_block->height);
 		} else {
 			*top = FIXTOINT(css_unit_len2device_px(
 					box->style, unit_len_ctx,
@@ -4552,9 +4572,9 @@ layout_compute_offsets(
 	/* bottom */
 	type = css_computed_bottom(box->style, &value, &unit);
 	if (type == CSS_BOTTOM_SET) {
-		if (unit == CSS_UNIT_PCT) {
-			*bottom = FPCT_OF_INT_TOINT(value,
-					containing_block->height);
+		if (css_unit_is_pct(value, unit)) {
+			*bottom = css_unit_pct2px(box->style, unit_len_ctx,
+				value, unit, containing_block->height);
 		} else {
 			*bottom = FIXTOINT(css_unit_len2device_px(
 					box->style, unit_len_ctx,
@@ -4584,7 +4604,12 @@ layout_absolute(struct box *box,
 {
 	int static_left, static_top;  /* static position */
 	int top, right, bottom, left;
-	int width, height, max_width, min_width;
+	int width, height, max_width, min_width, max_height, min_height;
+	bool block_like = containing_block->type == BOX_BLOCK ||
+			containing_block->type == BOX_INLINE_BLOCK ||
+			containing_block->type == BOX_FLEX ||
+			containing_block->type == BOX_INLINE_FLEX ||
+			containing_block->type == BOX_TABLE_CELL;
 	int *margin = box->margin;
 	int *padding = box->padding;
 	struct box_border *border = box->border;
@@ -4602,9 +4627,7 @@ layout_absolute(struct box *box,
 	static_left = cx + box->x;
 	static_top = cy + box->y;
 
-	if (containing_block->type == BOX_BLOCK ||
-			containing_block->type == BOX_INLINE_BLOCK ||
-			containing_block->type == BOX_TABLE_CELL) {
+	if (block_like) {
 		/* Block level container => temporarily increase containing
 		 * block dimensions to include padding (we restore this
 		 * again at the end) */
@@ -4612,6 +4635,7 @@ layout_absolute(struct box *box,
 				containing_block->padding[RIGHT];
 		containing_block->height += containing_block->padding[TOP] +
 				containing_block->padding[BOTTOM];
+		available_width = containing_block->width;
 	}
 
 	layout_compute_offsets(&content->unit_len_ctx, box, containing_block,
@@ -4623,9 +4647,18 @@ layout_absolute(struct box *box,
 	box->float_container = containing_block;
 	layout_find_dimensions(&content->unit_len_ctx, available_width, -1,
 			box, box->style, &width, &height,
-			&max_width, &min_width, 0, 0,
+			&max_width, &min_width, &max_height, &min_height,
 			margin, padding, border);
 	box->float_container = NULL;
+
+	if (box->object != NULL && !(box->flags & REPLACE_DIM) &&
+			content_get_type(box->object) != CONTENT_HTML &&
+			(width == AUTO || height == AUTO)) {
+		/* The other size of an image follows from its ratio */
+		layout_get_object_dimensions(&content->unit_len_ctx, box,
+				&width, &height, min_width, max_width,
+				min_height, max_height);
+	}
 
 	/* 10.3.7 */
 	NSLOG(layout, DEBUG,
@@ -4803,9 +4836,7 @@ layout_absolute(struct box *box,
 	      containing_block->width);
 
 	box->x = left + margin[LEFT] + border[LEFT].width - cx;
-	if (containing_block->type == BOX_BLOCK ||
-			containing_block->type == BOX_INLINE_BLOCK ||
-			containing_block->type == BOX_TABLE_CELL) {
+	if (block_like) {
 		/* Block-level ancestor => reset container's width */
 		containing_block->width -= containing_block->padding[LEFT] +
 				containing_block->padding[RIGHT];
@@ -4936,9 +4967,7 @@ layout_absolute(struct box *box,
 	      containing_block->height);
 
 	box->y = top + margin[TOP] + border[TOP].width - cy;
-	if (containing_block->type == BOX_BLOCK ||
-			containing_block->type == BOX_INLINE_BLOCK ||
-			containing_block->type == BOX_TABLE_CELL) {
+	if (block_like) {
 		/* Block-level ancestor => reset container's height */
 		containing_block->height -= containing_block->padding[TOP] +
 				containing_block->padding[BOTTOM];

@@ -2,7 +2,8 @@
 
 The web engine of the system. These are released sources from
 https://github.com/netsurf-browser, not changed except for the patches in
-`patches/`, which are general and can be sent upstream.
+`patches/`. The first ones are general and can be sent upstream. The others
+add newer parts of CSS, they use a few functions from `netsurf_port.h`.
 
 | Directory in uspace/lib | Project | Release | License |
 | --- | --- | --- | --- |

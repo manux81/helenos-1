@@ -298,60 +298,211 @@ box_get_style(html_content *c,
 }
 
 
+static void box_text_transform(char *s, unsigned int len,
+		enum css_text_transform_e tt);
+
+static inline bool box__style_float(const css_computed_style *style)
+{
+	return css_computed_float(style) == CSS_FLOAT_LEFT ||
+	       css_computed_float(style) == CSS_FLOAT_RIGHT;
+}
+
 /**
- * Construct the box required for a generated element.
+ * Get text of generated content
+ *
+ * \param n        Element that has the content
+ * \param content  Content of type CONTENT_HTML that is being processed
+ * \param item     Parts of the content, counters and quotes are ignored
+ * \return the text or NULL if there is none
+ */
+static char *
+box_generated_text(dom_node *n, html_content *content,
+		   const css_computed_content_item *item)
+{
+	char *text = NULL;
+
+	for (; item != NULL && item->type != CSS_COMPUTED_CONTENT_NONE;
+			item++) {
+		dom_string *value = NULL;
+
+		if (item->type == CSS_COMPUTED_CONTENT_STRING) {
+			text = talloc_asprintf_append(text != NULL ? text :
+					talloc_strdup(content->bctx, ""), "%s",
+					lwc_string_data(item->data.string));
+		} else if (item->type == CSS_COMPUTED_CONTENT_ATTR) {
+			dom_string *name;
+
+			if (dom_string_create_interned((const uint8_t *)
+					lwc_string_data(item->data.attr),
+					lwc_string_length(item->data.attr),
+					&name) != DOM_NO_ERR)
+				continue;
+			if (dom_element_get_attribute(n, name, &value) ==
+					DOM_NO_ERR && value != NULL) {
+				text = talloc_asprintf_append(text != NULL ?
+						text : talloc_strdup(
+						content->bctx, ""), "%s",
+						dom_string_data(value));
+				dom_string_unref(value);
+			}
+			dom_string_unref(name);
+		}
+	}
+
+	/* Spaces alone would only change sizes of lines */
+	if (text != NULL && text[strspn(text, " \t\r\n")] == '\0')
+		return NULL;
+
+	return text;
+}
+
+
+/**
+ * Construct boxes for generated content.
  *
  * \param n        XML node of type XML_ELEMENT_NODE
  * \param content  Content of type CONTENT_HTML that is being processed
  * \param box      Box which may have generated content
+ * \param inline_container  Container of the box if it is an inline
  * \param style    Complete computed style for pseudo element, or NULL
- *
- * \todo This is currently incomplete. It just does enough to support
- * the clearfix hack. (http://www.positioniseverything.net/easyclearing.html )
  */
 static void
 box_construct_generate(dom_node *n,
 		       html_content *content,
 		       struct box *box,
-		       const css_computed_style *style)
+		       struct box *inline_container,
+		       const css_computed_style *const_style)
 {
-	struct box *gen = NULL;
-	enum css_display_e computed_display;
-	const css_computed_content_item *c_item;
-
-	/* Nothing to generate if the parent box is not a block */
-	if (box->type != BOX_BLOCK)
-		return;
+	/** \todo Not wise to drop const from the computed style */
+	css_computed_style *style = (css_computed_style *) const_style;
+	const css_computed_content_item *c_item = NULL;
+	struct box *gen, *parent = box;
+	lwc_string *bgimage_uri;
+	enum css_display_e display;
+	bool is_float, is_absolute;
+	char *text;
 
 	/* To determine if an element has a pseudo element, we select
 	 * for it and test to see if the returned style's content
 	 * property is set to normal. */
-	if (style == NULL ||
-			css_computed_content(style, &c_item) ==
-			CSS_CONTENT_NORMAL) {
-		/* No pseudo element */
+	if (style == NULL || css_computed_content(style, &c_item) !=
+			CSS_CONTENT_SET)
+		return;
+
+	display = ns_computed_display(style, false);
+	if (display == CSS_DISPLAY_NONE)
+		return;
+
+	text = box_generated_text(n, content, c_item);
+	is_float = box__style_float(style);
+	is_absolute = css_computed_position(style) == CSS_POSITION_ABSOLUTE ||
+			css_computed_position(style) == CSS_POSITION_FIXED;
+
+	switch (box->type) {
+	case BOX_INLINE:
+		/* It follows the box and is before its end */
+		if (inline_container == NULL || text == NULL || is_float)
+			return;
+		if (display != CSS_DISPLAY_INLINE)
+			display = CSS_DISPLAY_INLINE_BLOCK;
+		parent = inline_container;
+		break;
+	case BOX_FLEX:
+	case BOX_INLINE_FLEX:
+		/* Its children are always blocks */
+		display = CSS_DISPLAY_BLOCK;
+		is_float = false;
+		break;
+	case BOX_BLOCK:
+	case BOX_INLINE_BLOCK:
+	case BOX_TABLE_CELL:
+		if (display == CSS_DISPLAY_INLINE && text == NULL)
+			return;
+		if (display != CSS_DISPLAY_INLINE &&
+				display != CSS_DISPLAY_INLINE_BLOCK &&
+				!is_float)
+			break;
+		/* These have to be in an inline container */
+		if (box->last != NULL &&
+				box->last->type == BOX_INLINE_CONTAINER) {
+			parent = box->last;
+		} else {
+			parent = box_create(NULL, NULL, false, NULL, NULL,
+					NULL, NULL, content->bctx);
+			if (parent == NULL)
+				return;
+			parent->type = BOX_INLINE_CONTAINER;
+			box_add_child(box, parent);
+		}
+		break;
+	default:
 		return;
 	}
 
-	/* create box for this element */
-	computed_display = ns_computed_display(style, box_is_root(n));
-	if (computed_display == CSS_DISPLAY_BLOCK ||
-			computed_display == CSS_DISPLAY_TABLE) {
-		/* currently only support block level boxes */
+	if (is_float && !is_absolute) {
+		struct box *flt = box_create(NULL, NULL, false, NULL, NULL,
+				NULL, NULL, content->bctx);
 
-		/** \todo Not wise to drop const from the computed style */
-		gen = box_create(NULL, (css_computed_style *) style,
-				false, NULL, NULL, NULL, NULL, content->bctx);
-		if (gen == NULL) {
+		if (flt == NULL)
 			return;
+		flt->type = css_computed_float(style) == CSS_FLOAT_LEFT ?
+				BOX_FLOAT_LEFT : BOX_FLOAT_RIGHT;
+		box_add_child(parent, flt);
+		parent = flt;
+		display = CSS_DISPLAY_BLOCK;
+	}
+
+	if (display != CSS_DISPLAY_INLINE) {
+		gen = box_create(NULL, style, false, box->href, box->target,
+				box->title, NULL, content->bctx);
+		if (gen == NULL)
+			return;
+
+		gen->type = display == CSS_DISPLAY_INLINE_BLOCK ?
+				BOX_INLINE_BLOCK : text != NULL ? BOX_BLOCK :
+				box_map[display];
+		box_add_child(parent, gen);
+
+		if (css_computed_background_image(style, &bgimage_uri) ==
+				CSS_BACKGROUND_IMAGE_IMAGE &&
+				bgimage_uri != NULL &&
+				nsoption_bool(background_images)) {
+			nsurl *url;
+
+			if (nsurl_create(lwc_string_data(bgimage_uri), &url) ==
+					NSERROR_OK) {
+				(void) html_fetch_object(content, url, gen,
+						image_types, true);
+				nsurl_unref(url);
+			}
 		}
 
-		/* set box type from computed display */
-		gen->type = box_map[ns_computed_display(
-				style, box_is_root(n))];
+		if (text == NULL)
+			return;
 
-		box_add_child(box, gen);
+		parent = box_create(NULL, NULL, false, NULL, NULL, NULL, NULL,
+				content->bctx);
+		if (parent == NULL)
+			return;
+		parent->type = BOX_INLINE_CONTAINER;
+		box_add_child(gen, parent);
 	}
+
+	gen = box_create(NULL, style, false, box->href, box->target,
+			box->title, NULL, content->bctx);
+	if (gen == NULL)
+		return;
+	gen->type = BOX_TEXT;
+	gen->text = text;
+	gen->length = strlen(text);
+	if (gen->length > 1 && text[gen->length - 1] == ' ') {
+		gen->space = UNKNOWN_WIDTH;
+		gen->length--;
+	}
+	if (css_computed_text_transform(style) != CSS_TEXT_TRANSFORM_NONE)
+		box_text_transform(gen->text, gen->length,
+				css_computed_text_transform(style));
+	box_add_child(parent, gen);
 }
 
 
@@ -620,12 +771,6 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 		return false;
 	}
 
-	/* Handle the :before pseudo element */
-	if (!(box->flags & IS_REPLACED)) {
-		box_construct_generate(ctx->n, ctx->content, box,
-				box->styles->styles[CSS_PSEUDO_ELEMENT_BEFORE]);
-	}
-
 	if (box->type == BOX_NONE || (ns_computed_display(box->style,
 			props.node_is_root) == CSS_DISPLAY_NONE &&
 			props.node_is_root == false)) {
@@ -758,6 +903,13 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 		}
 	}
 
+	/* Handle the :before pseudo element */
+	if (!(box->flags & IS_REPLACED) && box->gadget == NULL) {
+		box_construct_generate(ctx->n, ctx->content, box,
+				props.inline_container,
+				box->styles->styles[CSS_PSEUDO_ELEMENT_BEFORE]);
+	}
+
 	return true;
 }
 
@@ -788,6 +940,14 @@ static void box_construct_element_after(dom_node *n, html_content *content)
 		err = dom_node_has_child_nodes(n, &has_children);
 		if (err != DOM_NO_ERR)
 			return;
+
+		/* Handle the :after pseudo element */
+		if (box->type == BOX_INLINE && !(box->flags & IS_REPLACED) &&
+				box->gadget == NULL) {
+			box_construct_generate(n, content, box,
+				props.inline_container, box->styles->styles[
+				CSS_PSEUDO_ELEMENT_AFTER]);
+		}
 
 		if (has_children == false ||
 				(box->flags & CONVERT_CHILDREN) == 0) {
@@ -824,7 +984,7 @@ static void box_construct_element_after(dom_node *n, html_content *content)
 		}
 	} else if (!(box->flags & IS_REPLACED)) {
 		/* Handle the :after pseudo element */
-		box_construct_generate(n, content, box,
+		box_construct_generate(n, content, box, NULL,
 				box->styles->styles[CSS_PSEUDO_ELEMENT_AFTER]);
 	}
 }

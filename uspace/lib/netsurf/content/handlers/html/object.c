@@ -262,6 +262,16 @@ html_object_callback(hlcache_handle *object,
 				css_computed_background_position(box->style,
 						&hpos, &hunit, &vpos, &vunit);
 
+				/* All of it is drawn if it changes its size */
+				css_fixed sw, sh;
+				css_unit swu, shu;
+				bool scaled = css_computed_background_size(
+						box->style, &sw, &swu, &sh,
+						&shu) !=
+						CSS_BACKGROUND_SIZE_AUTO ||
+						hunit == CSS_UNIT_CALC ||
+						vunit == CSS_UNIT_CALC;
+
 				/* Get dimensions in CSS pixels. */
 				css_w = content_get_width(box->background);
 				css_h = content_get_height(box->background);
@@ -310,7 +320,8 @@ html_object_callback(hlcache_handle *object,
 				}
 
 				/* Redraw area depends on background-repeat */
-				switch (css_computed_background_repeat(
+				switch (scaled ? CSS_BACKGROUND_REPEAT_REPEAT :
+						css_computed_background_repeat(
 						box->style)) {
 				case CSS_BACKGROUND_REPEAT_REPEAT:
 					data.redraw.x = 0;

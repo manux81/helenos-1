@@ -177,6 +177,10 @@ nserror (*port_file_fetcher)(void);
 nserror (*port_script_timer)(int, void (*)(void *), void *);
 
 /** Schedule a timer of a page, it can be less important than others. */
+int port_opacity = 256;
+void *(*port_group_start)(const struct redraw_context *, const struct rect *);
+void (*port_group_end)(const struct redraw_context *, void *, int);
+
 nserror port_schedule_script(int ms, void (*func)(void *), void *arg)
 {
 	return port_script_timer != NULL ? port_script_timer(ms, func, arg) :

@@ -579,20 +579,132 @@ void box_bounds(struct box *box, struct rect *r)
 
 
 /* Exported function documented in html/box.h */
+int32_t html_box_z_index(const struct box *box)
+{
+	int32_t z_index = 0;
+
+	/* Text has the style of its element */
+	if (box->style == NULL || box->type == BOX_TEXT ||
+	    box->type == BOX_INLINE_END || box->type == BOX_BR ||
+	    css_computed_position(box->style) == CSS_POSITION_STATIC ||
+	    css_computed_z_index(box->style, &z_index) != CSS_Z_INDEX_SET) {
+		return 0;
+	}
+
+	return z_index;
+}
+
+
+/* Exported function documented in html/box.h */
+bool html_box_is_stacking(const struct box *box)
+{
+	int32_t z_index;
+
+	return box->style != NULL && box->type != BOX_TEXT &&
+		box->type != BOX_INLINE_END && box->type != BOX_BR &&
+		css_computed_position(box->style) != CSS_POSITION_STATIC &&
+		css_computed_z_index(box->style, &z_index) == CSS_Z_INDEX_SET;
+}
+
+
+/** Is the box drawn? Those with opacity 0 are not. */
+static bool box_is_drawn(const struct box *box)
+{
+	css_fixed opacity;
+
+	return box->style == NULL ||
+		css_computed_opacity(box->style, &opacity) !=
+		CSS_OPACITY_SET || opacity > 0;
+}
+
+
+/** Find the box with the highest z-index at a point, NULL if there is none */
+static struct box *
+box_find_stacked(const css_unit_ctx *unit_len_ctx, struct box *box,
+		 int x, int y)
+{
+	struct box *found = NULL;
+	int32_t highest = 0;
+	bool skip_children = false;
+	bool physically;
+	int box_x = 0, box_y = 0;
+
+	while ((box = box_next_xy(box, &box_x, &box_y, skip_children))) {
+		int32_t z_index;
+
+		skip_children = true;
+		if (!box_is_drawn(box) ||
+		    !box_contains_point(unit_len_ctx, box, x - box_x,
+					y - box_y, &physically)) {
+			continue;
+		}
+
+		z_index = html_box_z_index(box);
+		if (z_index > 0) {
+			/* Boxes in it do not matter for others */
+			if (physically && z_index >= highest) {
+				highest = z_index;
+				found = box;
+			}
+			continue;
+		}
+		if (html_box_is_stacking(box)) {
+			/* What is in it is not above other boxes */
+			continue;
+		}
+
+		box_x -= scrollbar_get_offset(box->scroll_x);
+		box_y -= scrollbar_get_offset(box->scroll_y);
+		skip_children = false;
+	}
+
+	return found;
+}
+
+
+/** Is one of the boxes in the other one, or are they the same? */
+static bool box_related(const struct box *a, const struct box *b)
+{
+	const struct box *p;
+
+	for (p = a; p != NULL; p = p->parent) {
+		if (p == b) {
+			return true;
+		}
+	}
+	for (p = b; p != NULL; p = p->parent) {
+		if (p == a) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
+/* Exported function documented in html/box.h */
 struct box *
 box_at_point(const css_unit_ctx *unit_len_ctx,
 	     struct box *box,
 	     const int x, const int y,
 	     int *box_x, int *box_y)
 {
+	/* It covers other boxes while a point is looked for from the root */
+	static struct box *stacked;
 	bool skip_children;
 	bool physically;
 
 	assert(box);
 
+	if (box->parent == NULL) {
+		stacked = box_find_stacked(unit_len_ctx, box, x, y);
+	}
+
 	skip_children = false;
 	while ((box = box_next_xy(box, box_x, box_y, skip_children))) {
-		if (box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
+		if (box_is_drawn(box) &&
+		    (stacked == NULL || box_related(box, stacked)) &&
+		    box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
 				       &physically)) {
 			*box_x -= scrollbar_get_offset(box->scroll_x);
 			*box_y -= scrollbar_get_offset(box->scroll_y);

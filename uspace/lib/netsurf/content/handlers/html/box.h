@@ -288,6 +288,12 @@ struct box {
 	 */
 	int width;
 	/**
+	 * Height given by the flex container while the box is laid out, 0 if
+	 * there is none
+	 */
+	int flex_height;
+
+	/**
 	 * Height of content box (excluding padding etc.).
 	 */
 	int height;

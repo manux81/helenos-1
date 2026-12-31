@@ -1,0 +1,1810 @@
+diff --git a/lib/netsurf/content/handlers/html/box.h b/lib/netsurf/content/handlers/html/box.h
+index df2b99d87..62f679360 100644
+--- a/lib/netsurf/content/handlers/html/box.h
++++ b/lib/netsurf/content/handlers/html/box.h
+@@ -287,6 +287,12 @@ struct box {
+ 	 * Width of content box (excluding padding etc.).
+ 	 */
+ 	int width;
++	/**
++	 * Height given by the flex container while the box is laid out, 0 if
++	 * there is none
++	 */
++	int flex_height;
++
+ 	/**
+ 	 * Height of content box (excluding padding etc.).
+ 	 */
+diff --git a/lib/netsurf/content/handlers/html/box_construct.c b/lib/netsurf/content/handlers/html/box_construct.c
+index 559d207cd..7ceb2823a 100644
+--- a/lib/netsurf/content/handlers/html/box_construct.c
++++ b/lib/netsurf/content/handlers/html/box_construct.c
+@@ -298,60 +298,211 @@ box_get_style(html_content *c,
+ }
+ 
+ 
++static void box_text_transform(char *s, unsigned int len,
++		enum css_text_transform_e tt);
++
++static inline bool box__style_float(const css_computed_style *style)
++{
++	return css_computed_float(style) == CSS_FLOAT_LEFT ||
++	       css_computed_float(style) == CSS_FLOAT_RIGHT;
++}
++
+ /**
+- * Construct the box required for a generated element.
++ * Get text of generated content
++ *
++ * \param n        Element that has the content
++ * \param content  Content of type CONTENT_HTML that is being processed
++ * \param item     Parts of the content, counters and quotes are ignored
++ * \return the text or NULL if there is none
++ */
++static char *
++box_generated_text(dom_node *n, html_content *content,
++		   const css_computed_content_item *item)
++{
++	char *text = NULL;
++
++	for (; item != NULL && item->type != CSS_COMPUTED_CONTENT_NONE;
++			item++) {
++		dom_string *value = NULL;
++
++		if (item->type == CSS_COMPUTED_CONTENT_STRING) {
++			text = talloc_asprintf_append(text != NULL ? text :
++					talloc_strdup(content->bctx, ""), "%s",
++					lwc_string_data(item->data.string));
++		} else if (item->type == CSS_COMPUTED_CONTENT_ATTR) {
++			dom_string *name;
++
++			if (dom_string_create_interned((const uint8_t *)
++					lwc_string_data(item->data.attr),
++					lwc_string_length(item->data.attr),
++					&name) != DOM_NO_ERR)
++				continue;
++			if (dom_element_get_attribute(n, name, &value) ==
++					DOM_NO_ERR && value != NULL) {
++				text = talloc_asprintf_append(text != NULL ?
++						text : talloc_strdup(
++						content->bctx, ""), "%s",
++						dom_string_data(value));
++				dom_string_unref(value);
++			}
++			dom_string_unref(name);
++		}
++	}
++
++	/* Spaces alone would only change sizes of lines */
++	if (text != NULL && text[strspn(text, " \t\r\n")] == '\0')
++		return NULL;
++
++	return text;
++}
++
++
++/**
++ * Construct boxes for generated content.
+  *
+  * \param n        XML node of type XML_ELEMENT_NODE
+  * \param content  Content of type CONTENT_HTML that is being processed
+  * \param box      Box which may have generated content
++ * \param inline_container  Container of the box if it is an inline
+  * \param style    Complete computed style for pseudo element, or NULL
+- *
+- * \todo This is currently incomplete. It just does enough to support
+- * the clearfix hack. (http://www.positioniseverything.net/easyclearing.html )
+  */
+ static void
+ box_construct_generate(dom_node *n,
+ 		       html_content *content,
+ 		       struct box *box,
+-		       const css_computed_style *style)
++		       struct box *inline_container,
++		       const css_computed_style *const_style)
+ {
+-	struct box *gen = NULL;
+-	enum css_display_e computed_display;
+-	const css_computed_content_item *c_item;
+-
+-	/* Nothing to generate if the parent box is not a block */
+-	if (box->type != BOX_BLOCK)
+-		return;
++	/** \todo Not wise to drop const from the computed style */
++	css_computed_style *style = (css_computed_style *) const_style;
++	const css_computed_content_item *c_item = NULL;
++	struct box *gen, *parent = box;
++	lwc_string *bgimage_uri;
++	enum css_display_e display;
++	bool is_float, is_absolute;
++	char *text;
+ 
+ 	/* To determine if an element has a pseudo element, we select
+ 	 * for it and test to see if the returned style's content
+ 	 * property is set to normal. */
+-	if (style == NULL ||
+-			css_computed_content(style, &c_item) ==
+-			CSS_CONTENT_NORMAL) {
+-		/* No pseudo element */
++	if (style == NULL || css_computed_content(style, &c_item) !=
++			CSS_CONTENT_SET)
++		return;
++
++	display = ns_computed_display(style, false);
++	if (display == CSS_DISPLAY_NONE)
++		return;
++
++	text = box_generated_text(n, content, c_item);
++	is_float = box__style_float(style);
++	is_absolute = css_computed_position(style) == CSS_POSITION_ABSOLUTE ||
++			css_computed_position(style) == CSS_POSITION_FIXED;
++
++	switch (box->type) {
++	case BOX_INLINE:
++		/* It follows the box and is before its end */
++		if (inline_container == NULL || text == NULL || is_float)
++			return;
++		if (display != CSS_DISPLAY_INLINE)
++			display = CSS_DISPLAY_INLINE_BLOCK;
++		parent = inline_container;
++		break;
++	case BOX_FLEX:
++	case BOX_INLINE_FLEX:
++		/* Its children are always blocks */
++		display = CSS_DISPLAY_BLOCK;
++		is_float = false;
++		break;
++	case BOX_BLOCK:
++	case BOX_INLINE_BLOCK:
++	case BOX_TABLE_CELL:
++		if (display == CSS_DISPLAY_INLINE && text == NULL)
++			return;
++		if (display != CSS_DISPLAY_INLINE &&
++				display != CSS_DISPLAY_INLINE_BLOCK &&
++				!is_float)
++			break;
++		/* These have to be in an inline container */
++		if (box->last != NULL &&
++				box->last->type == BOX_INLINE_CONTAINER) {
++			parent = box->last;
++		} else {
++			parent = box_create(NULL, NULL, false, NULL, NULL,
++					NULL, NULL, content->bctx);
++			if (parent == NULL)
++				return;
++			parent->type = BOX_INLINE_CONTAINER;
++			box_add_child(box, parent);
++		}
++		break;
++	default:
+ 		return;
+ 	}
+ 
+-	/* create box for this element */
+-	computed_display = ns_computed_display(style, box_is_root(n));
+-	if (computed_display == CSS_DISPLAY_BLOCK ||
+-			computed_display == CSS_DISPLAY_TABLE) {
+-		/* currently only support block level boxes */
++	if (is_float && !is_absolute) {
++		struct box *flt = box_create(NULL, NULL, false, NULL, NULL,
++				NULL, NULL, content->bctx);
++
++		if (flt == NULL)
++			return;
++		flt->type = css_computed_float(style) == CSS_FLOAT_LEFT ?
++				BOX_FLOAT_LEFT : BOX_FLOAT_RIGHT;
++		box_add_child(parent, flt);
++		parent = flt;
++		display = CSS_DISPLAY_BLOCK;
++	}
+ 
+-		/** \todo Not wise to drop const from the computed style */
+-		gen = box_create(NULL, (css_computed_style *) style,
+-				false, NULL, NULL, NULL, NULL, content->bctx);
+-		if (gen == NULL) {
++	if (display != CSS_DISPLAY_INLINE) {
++		gen = box_create(NULL, style, false, box->href, box->target,
++				box->title, NULL, content->bctx);
++		if (gen == NULL)
+ 			return;
++
++		gen->type = display == CSS_DISPLAY_INLINE_BLOCK ?
++				BOX_INLINE_BLOCK : text != NULL ? BOX_BLOCK :
++				box_map[display];
++		box_add_child(parent, gen);
++
++		if (css_computed_background_image(style, &bgimage_uri) ==
++				CSS_BACKGROUND_IMAGE_IMAGE &&
++				bgimage_uri != NULL &&
++				nsoption_bool(background_images)) {
++			nsurl *url;
++
++			if (nsurl_create(lwc_string_data(bgimage_uri), &url) ==
++					NSERROR_OK) {
++				(void) html_fetch_object(content, url, gen,
++						image_types, true);
++				nsurl_unref(url);
++			}
+ 		}
+ 
+-		/* set box type from computed display */
+-		gen->type = box_map[ns_computed_display(
+-				style, box_is_root(n))];
++		if (text == NULL)
++			return;
+ 
+-		box_add_child(box, gen);
++		parent = box_create(NULL, NULL, false, NULL, NULL, NULL, NULL,
++				content->bctx);
++		if (parent == NULL)
++			return;
++		parent->type = BOX_INLINE_CONTAINER;
++		box_add_child(gen, parent);
+ 	}
++
++	gen = box_create(NULL, style, false, box->href, box->target,
++			box->title, NULL, content->bctx);
++	if (gen == NULL)
++		return;
++	gen->type = BOX_TEXT;
++	gen->text = text;
++	gen->length = strlen(text);
++	if (gen->length > 1 && text[gen->length - 1] == ' ') {
++		gen->space = UNKNOWN_WIDTH;
++		gen->length--;
++	}
++	if (css_computed_text_transform(style) != CSS_TEXT_TRANSFORM_NONE)
++		box_text_transform(gen->text, gen->length,
++				css_computed_text_transform(style));
++	box_add_child(parent, gen);
+ }
+ 
+ 
+@@ -620,12 +771,6 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 		return false;
+ 	}
+ 
+-	/* Handle the :before pseudo element */
+-	if (!(box->flags & IS_REPLACED)) {
+-		box_construct_generate(ctx->n, ctx->content, box,
+-				box->styles->styles[CSS_PSEUDO_ELEMENT_BEFORE]);
+-	}
+-
+ 	if (box->type == BOX_NONE || (ns_computed_display(box->style,
+ 			props.node_is_root) == CSS_DISPLAY_NONE &&
+ 			props.node_is_root == false)) {
+@@ -758,6 +903,13 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 		}
+ 	}
+ 
++	/* Handle the :before pseudo element */
++	if (!(box->flags & IS_REPLACED) && box->gadget == NULL) {
++		box_construct_generate(ctx->n, ctx->content, box,
++				props.inline_container,
++				box->styles->styles[CSS_PSEUDO_ELEMENT_BEFORE]);
++	}
++
+ 	return true;
+ }
+ 
+@@ -789,6 +941,14 @@ static void box_construct_element_after(dom_node *n, html_content *content)
+ 		if (err != DOM_NO_ERR)
+ 			return;
+ 
++		/* Handle the :after pseudo element */
++		if (box->type == BOX_INLINE && !(box->flags & IS_REPLACED) &&
++				box->gadget == NULL) {
++			box_construct_generate(n, content, box,
++				props.inline_container, box->styles->styles[
++				CSS_PSEUDO_ELEMENT_AFTER]);
++		}
++
+ 		if (has_children == false ||
+ 				(box->flags & CONVERT_CHILDREN) == 0) {
+ 			/* No children, or didn't want children converted */
+@@ -824,7 +984,7 @@ static void box_construct_element_after(dom_node *n, html_content *content)
+ 		}
+ 	} else if (!(box->flags & IS_REPLACED)) {
+ 		/* Handle the :after pseudo element */
+-		box_construct_generate(n, content, box,
++		box_construct_generate(n, content, box, NULL,
+ 				box->styles->styles[CSS_PSEUDO_ELEMENT_AFTER]);
+ 	}
+ }
+diff --git a/lib/netsurf/content/handlers/html/box_inspect.c b/lib/netsurf/content/handlers/html/box_inspect.c
+index 6591b6446..3100a3a7e 100644
+--- a/lib/netsurf/content/handlers/html/box_inspect.c
++++ b/lib/netsurf/content/handlers/html/box_inspect.c
+@@ -578,6 +578,110 @@ void box_bounds(struct box *box, struct rect *r)
+ }
+ 
+ 
++/* Exported function documented in html/box.h */
++int32_t html_box_z_index(const struct box *box)
++{
++	int32_t z_index = 0;
++
++	/* Text has the style of its element */
++	if (box->style == NULL || box->type == BOX_TEXT ||
++	    box->type == BOX_INLINE_END || box->type == BOX_BR ||
++	    css_computed_position(box->style) == CSS_POSITION_STATIC ||
++	    css_computed_z_index(box->style, &z_index) != CSS_Z_INDEX_SET) {
++		return 0;
++	}
++
++	return z_index;
++}
++
++
++/* Exported function documented in html/box.h */
++bool html_box_is_stacking(const struct box *box)
++{
++	int32_t z_index;
++
++	return box->style != NULL && box->type != BOX_TEXT &&
++		box->type != BOX_INLINE_END && box->type != BOX_BR &&
++		css_computed_position(box->style) != CSS_POSITION_STATIC &&
++		css_computed_z_index(box->style, &z_index) == CSS_Z_INDEX_SET;
++}
++
++
++/** Is the box drawn? Those with opacity 0 are not. */
++static bool box_is_drawn(const struct box *box)
++{
++	css_fixed opacity;
++
++	return box->style == NULL ||
++		css_computed_opacity(box->style, &opacity) !=
++		CSS_OPACITY_SET || opacity > 0;
++}
++
++
++/** Find the box with the highest z-index at a point, NULL if there is none */
++static struct box *
++box_find_stacked(const css_unit_ctx *unit_len_ctx, struct box *box,
++		 int x, int y)
++{
++	struct box *found = NULL;
++	int32_t highest = 0;
++	bool skip_children = false;
++	bool physically;
++	int box_x = 0, box_y = 0;
++
++	while ((box = box_next_xy(box, &box_x, &box_y, skip_children))) {
++		int32_t z_index;
++
++		skip_children = true;
++		if (!box_is_drawn(box) ||
++		    !box_contains_point(unit_len_ctx, box, x - box_x,
++					y - box_y, &physically)) {
++			continue;
++		}
++
++		z_index = html_box_z_index(box);
++		if (z_index > 0) {
++			/* Boxes in it do not matter for others */
++			if (physically && z_index >= highest) {
++				highest = z_index;
++				found = box;
++			}
++			continue;
++		}
++		if (html_box_is_stacking(box)) {
++			/* What is in it is not above other boxes */
++			continue;
++		}
++
++		box_x -= scrollbar_get_offset(box->scroll_x);
++		box_y -= scrollbar_get_offset(box->scroll_y);
++		skip_children = false;
++	}
++
++	return found;
++}
++
++
++/** Is one of the boxes in the other one, or are they the same? */
++static bool box_related(const struct box *a, const struct box *b)
++{
++	const struct box *p;
++
++	for (p = a; p != NULL; p = p->parent) {
++		if (p == b) {
++			return true;
++		}
++	}
++	for (p = b; p != NULL; p = p->parent) {
++		if (p == a) {
++			return true;
++		}
++	}
++
++	return false;
++}
++
++
+ /* Exported function documented in html/box.h */
+ struct box *
+ box_at_point(const css_unit_ctx *unit_len_ctx,
+@@ -585,14 +689,22 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
+ 	     const int x, const int y,
+ 	     int *box_x, int *box_y)
+ {
++	/* It covers other boxes while a point is looked for from the root */
++	static struct box *stacked;
+ 	bool skip_children;
+ 	bool physically;
+ 
+ 	assert(box);
+ 
++	if (box->parent == NULL) {
++		stacked = box_find_stacked(unit_len_ctx, box, x, y);
++	}
++
+ 	skip_children = false;
+ 	while ((box = box_next_xy(box, box_x, box_y, skip_children))) {
+-		if (box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
++		if (box_is_drawn(box) &&
++		    (stacked == NULL || box_related(box, stacked)) &&
++		    box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
+ 				       &physically)) {
+ 			*box_x -= scrollbar_get_offset(box->scroll_x);
+ 			*box_y -= scrollbar_get_offset(box->scroll_y);
+diff --git a/lib/netsurf/content/handlers/html/box_inspect.h b/lib/netsurf/content/handlers/html/box_inspect.h
+index a218326d8..1598b4cc5 100644
+--- a/lib/netsurf/content/handlers/html/box_inspect.h
++++ b/lib/netsurf/content/handlers/html/box_inspect.h
+@@ -24,6 +24,22 @@
+ #ifndef NETSURF_HTML_BOX_INSPECT_H
+ #define NETSURF_HTML_BOX_INSPECT_H
+ 
++/**
++ * Get z-index of a box
++ *
++ * \param box  Box which can have a style
++ * \return z-index or 0 if it is auto or the box is not positioned
++ */
++int32_t html_box_z_index(const struct box *box);
++
++/**
++ * Does z-index in the box matter only in it?
++ *
++ * \param box  Box which can have a style
++ * \return true if it is positioned and has z-index
++ */
++bool html_box_is_stacking(const struct box *box);
++
+ /**
+  * Find the absolute coordinates of a box.
+  *
+diff --git a/lib/netsurf/content/handlers/html/box_manipulate.c b/lib/netsurf/content/handlers/html/box_manipulate.c
+index d5e8b7bf9..bb738b274 100644
+--- a/lib/netsurf/content/handlers/html/box_manipulate.c
++++ b/lib/netsurf/content/handlers/html/box_manipulate.c
+@@ -113,6 +113,7 @@ box_create(css_select_results *styles,
+ 	box->style = style;
+ 	box->x = box->y = 0;
+ 	box->width = UNKNOWN_WIDTH;
++	box->flex_height = 0;
+ 	box->height = 0;
+ 	box->descendant_x0 = box->descendant_y0 = 0;
+ 	box->descendant_x1 = box->descendant_y1 = 0;
+diff --git a/lib/netsurf/content/handlers/html/html.c b/lib/netsurf/content/handlers/html/html.c
+index f92985b04..7be303195 100644
+--- a/lib/netsurf/content/handlers/html/html.c
++++ b/lib/netsurf/content/handlers/html/html.c
+@@ -337,6 +337,123 @@ static void html_get_dimensions(html_content *htmlc)
+ 	htmlc->unit_len_ctx.font_size_minimum = f_min;
+ }
+ 
++void (*port_web_font)(struct content *, const char *, int, bool,
++    struct nsurl *);
++
++/** Tell about fonts of the page, they are loaded when they are needed */
++static void html_announce_fonts(html_content *htmlc)
++{
++	css_select_font_faces_results *results = NULL;
++
++	if (port_web_font == NULL ||
++			css_select_font_faces(htmlc->select_ctx,
++			&htmlc->media, &htmlc->unit_len_ctx, NULL,
++			&results) != CSS_OK || results == NULL)
++		return;
++
++	for (uint32_t i = 0; i < results->n_font_faces; i++) {
++		const css_font_face *face = results->font_faces[i];
++		static const int weights[] = {
++			[CSS_FONT_WEIGHT_NORMAL] = 400,
++			[CSS_FONT_WEIGHT_BOLD] = 700,
++			[CSS_FONT_WEIGHT_100] = 100,
++			[CSS_FONT_WEIGHT_200] = 200,
++			[CSS_FONT_WEIGHT_300] = 300,
++			[CSS_FONT_WEIGHT_400] = 400,
++			[CSS_FONT_WEIGHT_500] = 500,
++			[CSS_FONT_WEIGHT_600] = 600,
++			[CSS_FONT_WEIGHT_700] = 700,
++			[CSS_FONT_WEIGHT_800] = 800,
++			[CSS_FONT_WEIGHT_900] = 900,
++		};
++		uint8_t weight = css_font_face_font_weight(face);
++		uint8_t style = css_font_face_font_style(face);
++		lwc_string *family;
++		uint32_t count = 0;
++
++		if (css_font_face_get_font_family(face, &family) != CSS_OK ||
++				family == NULL)
++			continue;
++		(void) css_font_face_count_srcs(face, &count);
++
++		for (uint32_t j = 0; j < count; j++) {
++			const css_font_face_src *src;
++			lwc_string *location;
++			nsurl *url;
++			int format;
++
++			if (css_font_face_get_src(face, j, &src) != CSS_OK ||
++					css_font_face_src_location_type(src) !=
++					CSS_FONT_FACE_LOCATION_TYPE_URI ||
++					css_font_face_src_get_location(src,
++					&location) != CSS_OK ||
++					location == NULL)
++				continue;
++
++			/* These can be read. The type is not always there. */
++			format = css_font_face_src_format(src);
++			if (format != CSS_FONT_FACE_FORMAT_UNSPECIFIED &&
++					(format & (CSS_FONT_FACE_FORMAT_WOFF |
++					CSS_FONT_FACE_FORMAT_OPENTYPE)) == 0)
++				continue;
++			if (format == CSS_FONT_FACE_FORMAT_UNSPECIFIED &&
++					(strstr(lwc_string_data(location),
++					".woff2") != NULL ||
++					strstr(lwc_string_data(location),
++					".eot") != NULL ||
++					strstr(lwc_string_data(location),
++					".svg") != NULL))
++				continue;
++
++			if (nsurl_join(htmlc->base_url,
++					lwc_string_data(location), &url) !=
++					NSERROR_OK)
++				continue;
++
++			port_web_font(&htmlc->base, lwc_string_data(family),
++					weight < sizeof(weights) /
++					sizeof(weights[0]) && weights[weight] ?
++					weights[weight] : 400,
++					style == CSS_FONT_STYLE_ITALIC ||
++					style == CSS_FONT_STYLE_OBLIQUE, url);
++			nsurl_unref(url);
++			break;
++		}
++	}
++
++	css_select_font_faces_results_destroy(results);
++}
++
++/** Forget sizes which depend on fonts */
++static void html_forget_text_sizes(struct box *box)
++{
++	for (; box != NULL; box = box->next) {
++		box->max_width = UNKNOWN_MAX_WIDTH;
++		if (box->text != NULL && box->type == BOX_TEXT) {
++			box->width = UNKNOWN_WIDTH;
++			if (box->space != 0)
++				box->space = UNKNOWN_WIDTH;
++		}
++		if (box->list_marker != NULL)
++			html_forget_text_sizes(box->list_marker);
++		html_forget_text_sizes(box->children);
++	}
++}
++
++/* exported function documented in netsurf_port.h */
++void port_web_fonts_loaded(struct content *c)
++{
++	html_content *htmlc = (html_content *) c;
++
++	if (htmlc->layout == NULL || (c->status != CONTENT_STATUS_READY &&
++			c->status != CONTENT_STATUS_DONE) ||
++			!htmlc->had_initial_layout)
++		return;
++
++	html_forget_text_sizes(htmlc->layout);
++	content__reformat(c, false, c->available_width, c->available_height);
++}
++
+ /* exported function documented in html/html_internal.h */
+ void html_finish_conversion(html_content *htmlc)
+ {
+@@ -375,7 +492,7 @@ void html_finish_conversion(html_content *htmlc)
+ 		content_set_error(&htmlc->base);
+ 		return;
+ 	}
+-
++	html_announce_fonts(htmlc);
+ 
+ 	/* fire a simple event named load at the Document's Window
+ 	 * object, but with its target set to the Document object (and
+diff --git a/lib/netsurf/content/handlers/html/layout.c b/lib/netsurf/content/handlers/html/layout.c
+index 387850ef9..331e9d7e6 100644
+--- a/lib/netsurf/content/handlers/html/layout.c
++++ b/lib/netsurf/content/handlers/html/layout.c
+@@ -246,8 +246,9 @@ static int layout_text_indent(
+ 
+ 	css_computed_text_indent(style, &value, &unit);
+ 
+-	if (unit == CSS_UNIT_PCT) {
+-		return FPCT_OF_INT_TOINT(value, width);
++	if (css_unit_is_pct(value, unit)) {
++		return css_unit_pct2px(style, unit_len_ctx,
++				value, unit, width);
+ 	} else {
+ 		return FIXTOINT(css_unit_len2device_px(style, unit_len_ctx,
+ 				value, unit));
+@@ -454,7 +455,7 @@ static inline bool box_has_percentage_max_width(struct box *b)
+ 	assert(b != NULL);
+ 
+ 	type = css_computed_max_width(b->style, &value, &unit);
+-	return ((type == CSS_MAX_WIDTH_SET) && (unit == CSS_UNIT_PCT));
++	return ((type == CSS_MAX_WIDTH_SET) && (css_unit_is_pct(value, unit)));
+ }
+ 
+ /**
+@@ -957,8 +958,20 @@ static void layout_minmax_block(
+ 			min = html_get_box_tree(block->object)->min_width;
+ 			max = html_get_box_tree(block->object)->max_width;
+ 		} else {
++			int image_height = html_object_height(
++					&content->unit_len_ctx, block->object);
++
+ 			min = max = html_object_width(&content->unit_len_ctx,
+ 					block->object);
++			if (htype == CSS_HEIGHT_SET && image_height > 0 &&
++					!css_unit_is_pct(height, hunit)) {
++				/* The width follows from the height */
++				min = max = (int64_t) max *
++					FIXTOINT(css_unit_len2device_px(
++						block->style,
++						&content->unit_len_ctx,
++						height, hunit)) / image_height;
++			}
+ 		}
+ 
+ 		block->flags |= HAS_HEIGHT;
+@@ -1058,7 +1071,7 @@ static void layout_minmax_block(
+ 		}
+ 
+ 		min_type = css_computed_min_width(block->style, &value, &unit);
+-		if (min_type == CSS_MIN_WIDTH_SET && unit != CSS_UNIT_PCT) {
++		if (min_type == CSS_MIN_WIDTH_SET && !css_unit_is_pct(value, unit)) {
+ 			int val = FIXTOINT(css_unit_len2device_px(block->style,
+ 					&content->unit_len_ctx, value, unit));
+ 
+@@ -1069,7 +1082,7 @@ static void layout_minmax_block(
+ 		}
+ 
+ 		max_type = css_computed_max_width(block->style, &value, &unit);
+-		if (max_type == CSS_MAX_WIDTH_SET && unit != CSS_UNIT_PCT) {
++		if (max_type == CSS_MAX_WIDTH_SET && !css_unit_is_pct(value, unit)) {
+ 			int val = FIXTOINT(css_unit_len2device_px(block->style,
+ 					&content->unit_len_ctx, value, unit));
+ 
+@@ -1080,7 +1093,7 @@ static void layout_minmax_block(
+ 		}
+ 	}
+ 
+-	if (htype == CSS_HEIGHT_SET && hunit != CSS_UNIT_PCT &&
++	if (htype == CSS_HEIGHT_SET && !css_unit_is_pct(height, hunit) &&
+ 			height > INTTOFIX(0)) {
+ 		block->flags |= MAKE_HEIGHT;
+ 		block->flags |= HAS_HEIGHT;
+@@ -1733,7 +1746,7 @@ bool layout_table(
+ 	/* Find any table height specified within CSS/HTML */
+ 	htype = css_computed_height(style, &value, &unit);
+ 	if (htype == CSS_HEIGHT_SET) {
+-		if (unit == CSS_UNIT_PCT) {
++		if (css_unit_is_pct(value, unit)) {
+ 			/* This is the minimum height for the table
+ 			 * (see 17.5.3) */
+ 			if (css_computed_position(table->style) ==
+@@ -1780,8 +1793,8 @@ bool layout_table(
+ 				/* Table is absolutely positioned or its
+ 				 * containing block has a valid specified
+ 				 * height. (CSS 2.1 Section 10.5) */
+-				min_height = FPCT_OF_INT_TOINT(value,
+-						containing_block->height);
++				min_height = css_unit_pct2px(style, &content->unit_len_ctx,
++				value, unit, containing_block->height);
+ 			}
+ 		} else {
+ 			/* This is the minimum height for the table
+@@ -1977,7 +1990,7 @@ bool layout_table(
+ 			int row_height = 0;
+ 
+ 			htype = css_computed_height(row->style, &value, &unit);
+-			if (htype == CSS_HEIGHT_SET && unit != CSS_UNIT_PCT) {
++			if (htype == CSS_HEIGHT_SET && !css_unit_is_pct(value, unit)) {
+ 				row_height = FIXTOINT(css_unit_len2device_px(
+ 						row->style,
+ 						&content->unit_len_ctx,
+@@ -2014,7 +2027,7 @@ bool layout_table(
+ 						&value, &unit);
+ 
+ 				if (htype == CSS_HEIGHT_SET &&
+-						unit != CSS_UNIT_PCT) {
++						!css_unit_is_pct(value, unit)) {
+ 					/* some sites use height="1" or similar
+ 					 * to attempt to make cells as small as
+ 					 * possible, so treat it as a minimum */
+@@ -2215,7 +2228,7 @@ static bool layout_apply_minmax_height(
+ 		/* max-height */
+ 		if (css_computed_max_height(box->style, &value, &unit) ==
+ 				CSS_MAX_HEIGHT_SET) {
+-			if (unit == CSS_UNIT_PCT) {
++			if (css_unit_is_pct(value, unit)) {
+ 				if (containing_block &&
+ 					containing_block->height != AUTO &&
+ 					(css_computed_position(box->style) ==
+@@ -2225,8 +2238,8 @@ static bool layout_apply_minmax_height(
+ 					 * containing block has a valid
+ 					 * specified height. (CSS 2.1
+ 					 * Section 10.5) */
+-					h = FPCT_OF_INT_TOINT(value,
+-						containing_block->height);
++					h = css_unit_pct2px(box->style, unit_len_ctx,
++				value, unit, containing_block->height);
+ 					if (h < box->height) {
+ 						box->height = h;
+ 						updated = true;
+@@ -2246,7 +2259,7 @@ static bool layout_apply_minmax_height(
+ 		/* min-height */
+ 		if (ns_computed_min_height(box->style, &value, &unit) ==
+ 				CSS_MIN_HEIGHT_SET) {
+-			if (unit == CSS_UNIT_PCT) {
++			if (css_unit_is_pct(value, unit)) {
+ 				if (containing_block &&
+ 					containing_block->height != AUTO &&
+ 					(css_computed_position(box->style) ==
+@@ -2256,8 +2269,8 @@ static bool layout_apply_minmax_height(
+ 					 * containing block has a valid
+ 					 * specified height. (CSS 2.1
+ 					 * Section 10.5) */
+-					h = FPCT_OF_INT_TOINT(value,
+-						containing_block->height);
++					h = css_unit_pct2px(box->style, unit_len_ctx,
++				value, unit, containing_block->height);
+ 					if (h > box->height) {
+ 						box->height = h;
+ 						updated = true;
+@@ -2686,6 +2699,13 @@ static int line_height(
+ 		lhtype = CSS_LINE_HEIGHT_NUMBER;
+ 	}
+ 
++	if (lhtype != CSS_LINE_HEIGHT_NUMBER) {
++		css_unit_resolve_calc(style, unit_len_ctx,
++				FIXTOINT(css_unit_len2device_px(style,
++				unit_len_ctx, INTTOFIX(1), CSS_UNIT_EM)),
++				&lhvalue, &lhunit);
++	}
++
+ 	if (lhtype == CSS_LINE_HEIGHT_NUMBER ||
+ 			lhunit == CSS_UNIT_PCT) {
+ 		line_height = css_unit_len2device_px(style, unit_len_ctx,
+@@ -2694,7 +2714,7 @@ static int line_height(
+ 		if (lhtype != CSS_LINE_HEIGHT_NUMBER)
+ 			line_height = FDIV(line_height, F_100);
+ 	} else {
+-		assert(lhunit != CSS_UNIT_PCT);
++		assert(!css_unit_is_pct(lhvalue, lhunit));
+ 
+ 		line_height = css_unit_len2device_px(style, unit_len_ctx,
+ 				lhvalue, lhunit);
+@@ -4507,9 +4527,9 @@ layout_compute_offsets(
+ 	/* left */
+ 	type = css_computed_left(box->style, &value, &unit);
+ 	if (type == CSS_LEFT_SET) {
+-		if (unit == CSS_UNIT_PCT) {
+-			*left = FPCT_OF_INT_TOINT(value,
+-					containing_block->width);
++		if (css_unit_is_pct(value, unit)) {
++			*left = css_unit_pct2px(box->style, unit_len_ctx,
++				value, unit, containing_block->width);
+ 		} else {
+ 			*left = FIXTOINT(css_unit_len2device_px(
+ 					box->style, unit_len_ctx,
+@@ -4522,9 +4542,9 @@ layout_compute_offsets(
+ 	/* right */
+ 	type = css_computed_right(box->style, &value, &unit);
+ 	if (type == CSS_RIGHT_SET) {
+-		if (unit == CSS_UNIT_PCT) {
+-			*right = FPCT_OF_INT_TOINT(value,
+-					containing_block->width);
++		if (css_unit_is_pct(value, unit)) {
++			*right = css_unit_pct2px(box->style, unit_len_ctx,
++				value, unit, containing_block->width);
+ 		} else {
+ 			*right = FIXTOINT(css_unit_len2device_px(
+ 					box->style, unit_len_ctx,
+@@ -4537,9 +4557,9 @@ layout_compute_offsets(
+ 	/* top */
+ 	type = css_computed_top(box->style, &value, &unit);
+ 	if (type == CSS_TOP_SET) {
+-		if (unit == CSS_UNIT_PCT) {
+-			*top = FPCT_OF_INT_TOINT(value,
+-					containing_block->height);
++		if (css_unit_is_pct(value, unit)) {
++			*top = css_unit_pct2px(box->style, unit_len_ctx,
++				value, unit, containing_block->height);
+ 		} else {
+ 			*top = FIXTOINT(css_unit_len2device_px(
+ 					box->style, unit_len_ctx,
+@@ -4552,9 +4572,9 @@ layout_compute_offsets(
+ 	/* bottom */
+ 	type = css_computed_bottom(box->style, &value, &unit);
+ 	if (type == CSS_BOTTOM_SET) {
+-		if (unit == CSS_UNIT_PCT) {
+-			*bottom = FPCT_OF_INT_TOINT(value,
+-					containing_block->height);
++		if (css_unit_is_pct(value, unit)) {
++			*bottom = css_unit_pct2px(box->style, unit_len_ctx,
++				value, unit, containing_block->height);
+ 		} else {
+ 			*bottom = FIXTOINT(css_unit_len2device_px(
+ 					box->style, unit_len_ctx,
+@@ -4584,7 +4604,12 @@ layout_absolute(struct box *box,
+ {
+ 	int static_left, static_top;  /* static position */
+ 	int top, right, bottom, left;
+-	int width, height, max_width, min_width;
++	int width, height, max_width, min_width, max_height, min_height;
++	bool block_like = containing_block->type == BOX_BLOCK ||
++			containing_block->type == BOX_INLINE_BLOCK ||
++			containing_block->type == BOX_FLEX ||
++			containing_block->type == BOX_INLINE_FLEX ||
++			containing_block->type == BOX_TABLE_CELL;
+ 	int *margin = box->margin;
+ 	int *padding = box->padding;
+ 	struct box_border *border = box->border;
+@@ -4602,9 +4627,7 @@ layout_absolute(struct box *box,
+ 	static_left = cx + box->x;
+ 	static_top = cy + box->y;
+ 
+-	if (containing_block->type == BOX_BLOCK ||
+-			containing_block->type == BOX_INLINE_BLOCK ||
+-			containing_block->type == BOX_TABLE_CELL) {
++	if (block_like) {
+ 		/* Block level container => temporarily increase containing
+ 		 * block dimensions to include padding (we restore this
+ 		 * again at the end) */
+@@ -4612,6 +4635,7 @@ layout_absolute(struct box *box,
+ 				containing_block->padding[RIGHT];
+ 		containing_block->height += containing_block->padding[TOP] +
+ 				containing_block->padding[BOTTOM];
++		available_width = containing_block->width;
+ 	}
+ 
+ 	layout_compute_offsets(&content->unit_len_ctx, box, containing_block,
+@@ -4623,10 +4647,19 @@ layout_absolute(struct box *box,
+ 	box->float_container = containing_block;
+ 	layout_find_dimensions(&content->unit_len_ctx, available_width, -1,
+ 			box, box->style, &width, &height,
+-			&max_width, &min_width, 0, 0,
++			&max_width, &min_width, &max_height, &min_height,
+ 			margin, padding, border);
+ 	box->float_container = NULL;
+ 
++	if (box->object != NULL && !(box->flags & REPLACE_DIM) &&
++			content_get_type(box->object) != CONTENT_HTML &&
++			(width == AUTO || height == AUTO)) {
++		/* The other size of an image follows from its ratio */
++		layout_get_object_dimensions(&content->unit_len_ctx, box,
++				&width, &height, min_width, max_width,
++				min_height, max_height);
++	}
++
+ 	/* 10.3.7 */
+ 	NSLOG(layout, DEBUG,
+ 	      "%i + %i + %i + %i + %i + %i + %i + %i + %i = %i",
+@@ -4803,9 +4836,7 @@ layout_absolute(struct box *box,
+ 	      containing_block->width);
+ 
+ 	box->x = left + margin[LEFT] + border[LEFT].width - cx;
+-	if (containing_block->type == BOX_BLOCK ||
+-			containing_block->type == BOX_INLINE_BLOCK ||
+-			containing_block->type == BOX_TABLE_CELL) {
++	if (block_like) {
+ 		/* Block-level ancestor => reset container's width */
+ 		containing_block->width -= containing_block->padding[LEFT] +
+ 				containing_block->padding[RIGHT];
+@@ -4936,9 +4967,7 @@ layout_absolute(struct box *box,
+ 	      containing_block->height);
+ 
+ 	box->y = top + margin[TOP] + border[TOP].width - cy;
+-	if (containing_block->type == BOX_BLOCK ||
+-			containing_block->type == BOX_INLINE_BLOCK ||
+-			containing_block->type == BOX_TABLE_CELL) {
++	if (block_like) {
+ 		/* Block-level ancestor => reset container's height */
+ 		containing_block->height -= containing_block->padding[TOP] +
+ 				containing_block->padding[BOTTOM];
+diff --git a/lib/netsurf/content/handlers/html/layout_flex.c b/lib/netsurf/content/handlers/html/layout_flex.c
+index bde3c5bd1..722066cb8 100644
+--- a/lib/netsurf/content/handlers/html/layout_flex.c
++++ b/lib/netsurf/content/handlers/html/layout_flex.c
+@@ -59,6 +59,9 @@ struct flex_item_data {
+ 	int min_cross;
+ 	int max_cross;
+ 
++	/** Height given by a column or 0 */
++	int column_height;
++
+ 	int target_main_size;
+ 	int base_size;
+ 	int main_size;
+@@ -79,6 +82,9 @@ struct flex_line_data {
+ 	int used_main_size;
+ 	int main_auto_margin_count;
+ 
++	/** Number of items which take space, others are absolute */
++	int placed_count;
++
+ 	int pos;
+ 
+ 	size_t first;
+@@ -100,6 +106,11 @@ struct flex_ctx {
+ 	int available_main;
+ 	int available_cross;
+ 
++	/** Space between items */
++	int gap_main;
++	/** Space between lines */
++	int gap_cross;
++
+ 	bool horizontal;
+ 	bool main_reversed;
+ 	enum css_flex_wrap_e wrap;
+@@ -130,6 +141,42 @@ static void layout_flex_ctx__destroy(struct flex_ctx *ctx)
+ 	}
+ }
+ 
++/**
++ * Get size of a gap
++ *
++ * \param[in] content    HTML content containing flex box
++ * \param[in] flex       Flex container
++ * \param[in] get        Function to read the gap
++ * \param[in] available  Size for percentages
++ * \return the size in pixels
++ */
++static int layout_flex__gap(
++		const html_content *content,
++		const struct box *flex,
++		uint8_t (*get)(const css_computed_style *, css_fixed *,
++				css_unit *),
++		int available)
++{
++	css_fixed value = 0;
++	css_unit unit = CSS_UNIT_PX;
++	int gap;
++
++	if (get(flex->style, &value, &unit) != CSS_COLUMN_GAP_SET) {
++		return 0;
++	}
++
++	if (css_unit_is_pct(value, unit)) {
++		gap = available == AUTO ? 0 : css_unit_pct2px(flex->style,
++				&content->unit_len_ctx, value, unit,
++				available);
++	} else {
++		gap = FIXTOINT(css_unit_len2device_px(flex->style,
++				&content->unit_len_ctx, value, unit));
++	}
++
++	return max(gap, 0);
++}
++
+ /**
+  * Create a flex layout context
+  *
+@@ -271,10 +318,10 @@ static inline bool layout_flex__base_and_main_sizes(
+ 			b, delta_outer_main);
+ 
+ 	if (item->basis == CSS_FLEX_BASIS_SET) {
+-		if (item->basis_unit == CSS_UNIT_PCT) {
+-			item->base_size = FPCT_OF_INT_TOINT(
+-					item->basis_length,
+-					available_width);
++		if (css_unit_is_pct(item->basis_length,
++				item->basis_unit)) {
++			item->base_size = css_unit_pct2px(b->style, ctx->unit_len_ctx,
++				item->basis_length, item->basis_unit, available_width);
+ 		} else {
+ 			item->base_size = FIXTOINT(css_unit_len2device_px(
+ 					b->style, ctx->unit_len_ctx,
+@@ -437,6 +484,10 @@ static struct flex_line_data *layout_flex__build_line(struct flex_ctx *ctx,
+ 				item->main_size :
+ 				b->height + lh__delta_outer_main(ctx->flex, b);
+ 
++		if (line->placed_count > 0) {
++			pos_main += ctx->gap_main;
++		}
++
+ 		if (ctx->wrap == CSS_FLEX_WRAP_NOWRAP ||
+ 		    pos_main + used_main <= ctx->available_main ||
+ 		    lh__box_is_absolute(item->box) ||
+@@ -446,6 +497,7 @@ static struct flex_line_data *layout_flex__build_line(struct flex_ctx *ctx,
+ 			if (lh__box_is_absolute(item->box) == false) {
+ 				line->main_size += item->main_size;
+ 				used_main += pos_main;
++				line->placed_count++;
+ 
+ 				if (b->margin[start_side] == AUTO) {
+ 					line->main_auto_margin_count++;
+@@ -586,7 +638,8 @@ static inline int layout_flex__get_min_max_violations(
+ 					item->min_main);
+ 		}
+ 
+-		if (target_main_size < item->box->min_width) {
++		if (ctx->horizontal &&
++		    target_main_size < item->box->min_width) {
+ 			target_main_size = item->box->min_width;
+ 			item->min_violation = true;
+ 			NSLOG(flex, DEEPDEBUG, "Violation: box min_width: %i",
+@@ -714,6 +767,8 @@ static bool layout_flex__resolve_line(
+ 
+ 	if (available_main == AUTO) {
+ 		available_main = INT_MAX;
++	} else if (line->placed_count > 1) {
++		available_main -= (line->placed_count - 1) * ctx->gap_main;
+ 	}
+ 
+ 	grow = (line->main_size < available_main);
+@@ -812,6 +867,10 @@ static bool layout_flex__place_line_items_main(
+ 	size_t item_count = line->first + line->count;
+ 	int extra_remainder = 0;
+ 	int extra = 0;
++	int between = ctx->gap_main;
++	int gaps = max(line->placed_count - 1, 0);
++	int before = 0;
++	int free_main;
+ 
+ 	if (ctx->main_reversed) {
+ 		main_pos = lh__box_size_main(ctx->horizontal, ctx->flex) -
+@@ -820,14 +879,49 @@ static bool layout_flex__place_line_items_main(
+ 
+ 	if (ctx->available_main != AUTO &&
+ 	    ctx->available_main != UNKNOWN_WIDTH &&
+-	    ctx->available_main > line->used_main_size) {
+-		if (line->main_auto_margin_count > 0) {
+-			extra = ctx->available_main - line->used_main_size;
++	    line->placed_count > 0) {
++		free_main = ctx->available_main - line->used_main_size -
++				gaps * ctx->gap_main;
+ 
+-			extra_remainder = extra % line->main_auto_margin_count;
+-			extra /= line->main_auto_margin_count;
++		if (line->main_auto_margin_count > 0) {
++			if (free_main > 0) {
++				extra = free_main;
++				extra_remainder = extra %
++						line->main_auto_margin_count;
++				extra /= line->main_auto_margin_count;
++			}
++		} else {
++			int count = line->placed_count;
++
++			switch (css_computed_justify_content(
++					ctx->flex->style)) {
++			case CSS_JUSTIFY_CONTENT_FLEX_END:
++				before = free_main;
++				break;
++			case CSS_JUSTIFY_CONTENT_CENTER:
++				before = free_main / 2;
++				break;
++			case CSS_JUSTIFY_CONTENT_SPACE_BETWEEN:
++				if (free_main > 0 && gaps > 0)
++					between += free_main / gaps;
++				break;
++			case CSS_JUSTIFY_CONTENT_SPACE_AROUND:
++				before = free_main / (2 * count);
++				if (free_main > 0)
++					between += free_main / count;
++				break;
++			case CSS_JUSTIFY_CONTENT_SPACE_EVENLY:
++				before = free_main / (count + 1);
++				if (free_main > 0)
++					between += free_main / (count + 1);
++				break;
++			default:
++				break;
++			}
++			main_pos += ctx->main_reversed ? -before : before;
+ 		}
+ 	}
++	gaps = 0;
+ 
+ 	for (size_t i = line->first; i < item_count; i++) {
+ 		enum box_side main_end = ctx->horizontal ? RIGHT : BOTTOM;
+@@ -847,12 +941,30 @@ static bool layout_flex__place_line_items_main(
+ 			if (!layout_flex_item(ctx, item, b->width)) {
+ 				return false;
+ 			}
++		} else if (ctx->available_main != AUTO &&
++				!lh__box_is_absolute(b)) {
++			int height = item->target_main_size -
++					lh__delta_outer_height(b);
++
++			if (height != b->height && height >= 0) {
++				b->height = b->flex_height = height;
++				if (!layout_flex_item(ctx, item, b->width)) {
++					return false;
++				}
++				b->height = height;
++				b->flex_height = 0;
++				item->column_height = height;
++			}
+ 		}
+ 
+ 		box_size_main = lh__box_size_main(ctx->horizontal, b);
+ 		box_pos_main = ctx->horizontal ? &b->x : &b->y;
+ 
+ 		if (!lh__box_is_absolute(b)) {
++			if (gaps++ > 0) {
++				main_pos += ctx->main_reversed ?
++						-between : between;
++			}
+ 			if (b->margin[main_start] == AUTO) {
+ 				extra_pre = extra + extra_remainder;
+ 			}
+@@ -924,6 +1036,13 @@ static bool layout_flex__collect_items_into_lines(
+ 		}
+ 
+ 		ctx->cross_size += line->cross_size;
++		if (ctx->line.count > 1) {
++			ctx->cross_size += ctx->gap_cross;
++		}
++		if (line->placed_count > 1) {
++			line->main_size += (line->placed_count - 1) *
++					ctx->gap_main;
++		}
+ 		if (ctx->main_size < line->main_size) {
+ 			ctx->main_size = line->main_size;
+ 		}
+@@ -961,13 +1080,18 @@ static void layout_flex__place_line_items_cross(struct flex_ctx *ctx,
+ 		switch (lh__box_align_self(ctx->flex, b)) {
+ 		default:
+ 		case CSS_ALIGN_SELF_STRETCH:
+-			if (lh__box_size_cross_is_auto(ctx->horizontal, b)) {
++			if (lh__box_size_cross_is_auto(ctx->horizontal, b) &&
++					cross_free_space != 0) {
+ 				*box_size_cross += cross_free_space;
+ 
+ 				/* Relayout children for stretch. */
++				b->flex_height = ctx->horizontal ?
++						max(b->height, 0) :
++						item->column_height;
+ 				if (!layout_flex_item(ctx, item, b->width)) {
+ 					return;
+ 				}
++				b->flex_height = 0;
+ 			}
+ 			fallthrough;
+ 		case CSS_ALIGN_SELF_FLEX_START:
+@@ -1024,7 +1148,8 @@ static void layout_flex__place_lines(struct flex_ctx *ctx)
+ 		line_pos += pre_multiplier * line->cross_size;
+ 		line->pos = line_pos;
+ 		line_pos += post_multiplier * line->cross_size +
+-				extra + extra_remainder;
++				extra + extra_remainder +
++				(reversed ? -ctx->gap_cross : ctx->gap_cross);
+ 
+ 		layout_flex__place_line_items_cross(ctx, line,
+ 				extra + extra_remainder);
+@@ -1047,7 +1172,9 @@ bool layout_flex(struct box *flex, int available_width,
+ 		html_content *content)
+ {
+ 	int max_height, min_height;
++	int original_width = available_width;
+ 	struct flex_ctx *ctx;
++	bool height_is_auto = false;
+ 	bool success = false;
+ 
+ 	ctx = layout_flex_ctx__create(content, flex);
+@@ -1065,6 +1192,14 @@ bool layout_flex(struct box *flex, int available_width,
+ 			NULL, NULL, &max_height, &min_height,
+ 			flex->margin, flex->padding, flex->border);
+ 
++	/* The container of this one knows better */
++	if (flex->flex_height > 0) {
++		flex->height = flex->flex_height;
++		flex->flex_height = 0;
++	} else {
++		height_is_auto = flex->height == AUTO;
++	}
++
+ 	available_width = min(available_width, flex->width);
+ 
+ 	if (ctx->horizontal) {
+@@ -1075,6 +1210,13 @@ bool layout_flex(struct box *flex, int available_width,
+ 		ctx->available_cross = available_width;
+ 	}
+ 
++	ctx->gap_main = layout_flex__gap(content, flex, ctx->horizontal ?
++			css_computed_column_gap : css_computed_row_gap,
++			ctx->available_main);
++	ctx->gap_cross = layout_flex__gap(content, flex, ctx->horizontal ?
++			css_computed_row_gap : css_computed_column_gap,
++			ctx->available_cross);
++
+ 	NSLOG(flex, DEEPDEBUG, "box %p: available_main: %i",
+ 			flex, ctx->available_main);
+ 	NSLOG(flex, DEEPDEBUG, "box %p: available_cross: %i",
+@@ -1102,6 +1244,14 @@ bool layout_flex(struct box *flex, int available_width,
+ 		}
+ 		if (min_height >  0 && flex->height < min_height) {
+ 			flex->height = min_height;
++
++			if (height_is_auto) {
++				/* Items have more space than they need */
++				layout_flex_ctx__destroy(ctx);
++				flex->flex_height = min_height;
++				return layout_flex(flex, original_width,
++						content);
++			}
+ 		}
+ 	}
+ 
+diff --git a/lib/netsurf/content/handlers/html/layout_internal.h b/lib/netsurf/content/handlers/html/layout_internal.h
+index f0550a85a..11adfd78c 100644
+--- a/lib/netsurf/content/handlers/html/layout_internal.h
++++ b/lib/netsurf/content/handlers/html/layout_internal.h
+@@ -294,6 +294,25 @@ static inline enum css_align_self_e lh__box_align_self(
+ 	return align_self;
+ }
+ 
++/**
++ * Add a percentage or calc() to a length with a fixed and a fractional part.
++ */
++static inline void lh__add_pct(const css_computed_style *style,
++		const css_unit_ctx *unit_len_ctx, css_fixed value,
++		css_unit unit, int *fixed, float *frac)
++{
++	if (unit == CSS_UNIT_PCT) {
++		*frac += FIXTOFLT(FDIV(value, F_100));
++	} else {
++		int zero = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, 0);
++
++		*fixed += zero;
++		*frac += (css_unit_pct2px(style, unit_len_ctx,
++				value, unit, 1000) - zero) / 1000.0f;
++	}
++}
++
+ /**
+  * Determine width of margin, borders, and padding on one side of a box.
+  *
+@@ -327,8 +346,9 @@ static inline void calculate_mbp_width(
+ 
+ 		type = margin_funcs[side](style, &value, &unit);
+ 		if (type == CSS_MARGIN_SET) {
+-			if (unit == CSS_UNIT_PCT) {
+-				*frac += FIXTOFLT(FDIV(value, F_100));
++			if (css_unit_is_pct(value, unit)) {
++				lh__add_pct(style, unit_len_ctx, value, unit,
++						fixed, frac);
+ 			} else {
+ 				*fixed += FIXTOINT(css_unit_len2device_px(
+ 						style, unit_len_ctx,
+@@ -348,8 +368,9 @@ static inline void calculate_mbp_width(
+ 	/* padding */
+ 	if (padding) {
+ 		padding_funcs[side](style, &value, &unit);
+-		if (unit == CSS_UNIT_PCT) {
+-			*frac += FIXTOFLT(FDIV(value, F_100));
++		if (css_unit_is_pct(value, unit)) {
++			lh__add_pct(style, unit_len_ctx, value, unit,
++						fixed, frac);
+ 		} else {
+ 			*fixed += FIXTOINT(css_unit_len2device_px(
+ 					style, unit_len_ctx,
+@@ -457,7 +478,7 @@ static inline void layout_find_dimensions(
+ 		htype = css_computed_height(style, &value, &unit);
+ 
+ 		if (htype == CSS_HEIGHT_SET) {
+-			if (unit == CSS_UNIT_PCT) {
++			if (css_unit_is_pct(value, unit)) {
+ 				enum css_height_e cbhtype;
+ 
+ 				if (css_computed_position(box->style) ==
+@@ -509,15 +530,15 @@ static inline void layout_find_dimensions(
+ 					 * containing block has a valid
+ 					 * specified height.
+ 					 * (CSS 2.1 Section 10.5) */
+-					*height = FPCT_OF_INT_TOINT(value,
+-						containing_block->height);
++					*height = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, containing_block->height);
+ 				} else if ((!box->parent ||
+ 						!box->parent->parent) &&
+ 						viewport_height >= 0) {
+ 					/* If root element or it's child
+ 					 * (HTML or BODY) */
+-					*height = FPCT_OF_INT_TOINT(value,
+-							viewport_height);
++					*height = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, viewport_height);
+ 				} else {
+ 					/* precentage height not permissible
+ 					 * treat height as auto */
+@@ -546,9 +567,9 @@ static inline void layout_find_dimensions(
+ 		type = css_computed_max_width(style, &value, &unit);
+ 
+ 		if (type == CSS_MAX_WIDTH_SET) {
+-			if (unit == CSS_UNIT_PCT) {
+-				*max_width = FPCT_OF_INT_TOINT(value,
+-						available_width);
++			if (css_unit_is_pct(value, unit)) {
++				*max_width = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, available_width);
+ 			} else {
+ 				*max_width = FIXTOINT(css_unit_len2device_px(
+ 						style, unit_len_ctx,
+@@ -573,9 +594,9 @@ static inline void layout_find_dimensions(
+ 		type = ns_computed_min_width(style, &value, &unit);
+ 
+ 		if (type == CSS_MIN_WIDTH_SET) {
+-			if (unit == CSS_UNIT_PCT) {
+-				*min_width = FPCT_OF_INT_TOINT(value,
+-						available_width);
++			if (css_unit_is_pct(value, unit)) {
++				*min_width = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, available_width);
+ 			} else {
+ 				*min_width = FIXTOINT(css_unit_len2device_px(
+ 						style, unit_len_ctx,
+@@ -600,7 +621,7 @@ static inline void layout_find_dimensions(
+ 		type = css_computed_max_height(style, &value, &unit);
+ 
+ 		if (type == CSS_MAX_HEIGHT_SET) {
+-			if (unit == CSS_UNIT_PCT) {
++			if (css_unit_is_pct(value, unit)) {
+ 				/* TODO: handle percentage */
+ 				*max_height = -1;
+ 			} else {
+@@ -622,7 +643,7 @@ static inline void layout_find_dimensions(
+ 		type = ns_computed_min_height(style, &value, &unit);
+ 
+ 		if (type == CSS_MIN_HEIGHT_SET) {
+-			if (unit == CSS_UNIT_PCT) {
++			if (css_unit_is_pct(value, unit)) {
+ 				/* TODO: handle percentage */
+ 				*min_height = 0;
+ 			} else {
+@@ -645,9 +666,9 @@ static inline void layout_find_dimensions(
+ 			type = margin_funcs[i](style, &value, &unit);
+ 
+ 			if (type == CSS_MARGIN_SET) {
+-				if (unit == CSS_UNIT_PCT) {
+-					margin[i] = FPCT_OF_INT_TOINT(value,
+-							available_width);
++				if (css_unit_is_pct(value, unit)) {
++					margin[i] = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, available_width);
+ 				} else {
+ 					margin[i] = FIXTOINT(css_unit_len2device_px(
+ 							style, unit_len_ctx,
+@@ -664,9 +685,9 @@ static inline void layout_find_dimensions(
+ 
+ 			padding_funcs[i](style, &value, &unit);
+ 
+-			if (unit == CSS_UNIT_PCT) {
+-				padding[i] = FPCT_OF_INT_TOINT(value,
+-						available_width);
++			if (css_unit_is_pct(value, unit)) {
++				padding[i] = css_unit_pct2px(style, unit_len_ctx,
++				value, unit, available_width);
+ 			} else {
+ 				padding[i] = FIXTOINT(css_unit_len2device_px(
+ 						style, unit_len_ctx,
+diff --git a/lib/netsurf/content/handlers/html/object.c b/lib/netsurf/content/handlers/html/object.c
+index 0616d7aff..748701aeb 100644
+--- a/lib/netsurf/content/handlers/html/object.c
++++ b/lib/netsurf/content/handlers/html/object.c
+@@ -262,6 +262,16 @@ html_object_callback(hlcache_handle *object,
+ 				css_computed_background_position(box->style,
+ 						&hpos, &hunit, &vpos, &vunit);
+ 
++				/* All of it is drawn if it changes its size */
++				css_fixed sw, sh;
++				css_unit swu, shu;
++				bool scaled = css_computed_background_size(
++						box->style, &sw, &swu, &sh,
++						&shu) !=
++						CSS_BACKGROUND_SIZE_AUTO ||
++						hunit == CSS_UNIT_CALC ||
++						vunit == CSS_UNIT_CALC;
++
+ 				/* Get dimensions in CSS pixels. */
+ 				css_w = content_get_width(box->background);
+ 				css_h = content_get_height(box->background);
+@@ -310,7 +320,8 @@ html_object_callback(hlcache_handle *object,
+ 				}
+ 
+ 				/* Redraw area depends on background-repeat */
+-				switch (css_computed_background_repeat(
++				switch (scaled ? CSS_BACKGROUND_REPEAT_REPEAT :
++						css_computed_background_repeat(
+ 						box->style)) {
+ 				case CSS_BACKGROUND_REPEAT_REPEAT:
+ 					data.redraw.x = 0;
+diff --git a/lib/netsurf/content/handlers/html/redraw.c b/lib/netsurf/content/handlers/html/redraw.c
+index 891f90f17..b81861b10 100644
+--- a/lib/netsurf/content/handlers/html/redraw.c
++++ b/lib/netsurf/content/handlers/html/redraw.c
+@@ -28,6 +28,7 @@
+  * Redrawing CONTENT_HTML implementation.
+  */
+ 
++#include "netsurf_port.h"
+ #include "utils/config.h"
+ #include <assert.h>
+ #include <stdbool.h>
+@@ -574,6 +575,75 @@ static bool html_redraw_file(int x, int y, int width, int height,
+ }
+ 
+ 
++/**
++ * Get size in which a background image is drawn
++ *
++ * \param  unit_len_ctx  Length conversion context
++ * \param  background    box containing background details
++ * \param  area_width    width of the padding box
++ * \param  area_height   height of the padding box
++ * \param  width         updated to width of the image
++ * \param  height        updated to height of the image
++ */
++static void html_background_size(const css_unit_ctx *unit_len_ctx,
++		const struct box *background, int area_width, int area_height,
++		int *width, int *height)
++{
++	int w = html_object_width(unit_len_ctx, background->background);
++	int h = html_object_height(unit_len_ctx, background->background);
++	css_fixed length[2] = { 0, 0 };
++	css_unit unit[2] = { CSS_UNIT_PX, CSS_UNIT_PX };
++	const int area[2] = { area_width, area_height };
++	int size[2];
++	uint8_t type;
++
++	type = css_computed_background_size(background->style,
++			&length[0], &unit[0], &length[1], &unit[1]);
++
++	*width = w;
++	*height = h;
++
++	if (type == CSS_BACKGROUND_SIZE_AUTO || w <= 0 || h <= 0 ||
++			area_width <= 0 || area_height <= 0)
++		return;
++
++	if (type == CSS_BACKGROUND_SIZE_COVER ||
++			type == CSS_BACKGROUND_SIZE_CONTAIN) {
++		bool wider = (int64_t) area_width * h >
++				(int64_t) area_height * w;
++
++		if (wider == (type == CSS_BACKGROUND_SIZE_COVER)) {
++			*width = area_width;
++			*height = ((int64_t) h * area_width + w / 2) / w;
++		} else {
++			*height = area_height;
++			*width = ((int64_t) w * area_height + h / 2) / h;
++		}
++	} else {
++		for (int i = 0; i < 2; i++) {
++			size[i] = css_unit_is_pct(length[i], unit[i]) ?
++				css_unit_pct2px(background->style,
++					unit_len_ctx, length[i], unit[i],
++					area[i]) :
++				FIXTOINT(css_unit_len2device_px(
++					background->style, unit_len_ctx,
++					length[i], unit[i]));
++		}
++		if (type != CSS_BACKGROUND_SIZE_SET_H)
++			*width = size[0];
++		else
++			*width = (int64_t) w * size[1] / h;
++		if (type != CSS_BACKGROUND_SIZE_SET_W)
++			*height = size[1];
++		else
++			*height = (int64_t) h * size[0] / w;
++	}
++
++	*width = max(*width, 1);
++	*height = max(*height, 1);
++}
++
++
+ /**
+  * Plot background images.
+  *
+@@ -607,6 +677,7 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 	struct box *clip_box = box;
+ 	int ox = x, oy = y;
+ 	int width, height;
++	int image_width = 0, image_height = 0;
+ 	css_fixed hpos = 0, vpos = 0;
+ 	css_unit hunit = CSS_UNIT_PX, vunit = CSS_UNIT_PX;
+ 	struct box *parent;
+@@ -665,12 +736,18 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 			break;
+ 		}
+ 
++		html_background_size(unit_len_ctx, background, width, height,
++				&image_width, &image_height);
++
+ 		/* handle background-position */
+ 		css_computed_background_position(background->style,
+ 				&hpos, &hunit, &vpos, &vunit);
++		css_unit_resolve_calc(background->style, unit_len_ctx,
++				width - image_width, &hpos, &hunit);
++		css_unit_resolve_calc(background->style, unit_len_ctx,
++				height - image_height, &vpos, &vunit);
+ 		if (hunit == CSS_UNIT_PCT) {
+-			x += (width - html_object_width(unit_len_ctx,
+-					background->background)) *
++			x += (width - image_width) *
+ 				scale * FIXTOFLT(hpos) / 100.;
+ 		} else {
+ 			x += (int) (FIXTOFLT(css_unit_len2device_px(
+@@ -679,8 +756,7 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 		}
+ 
+ 		if (vunit == CSS_UNIT_PCT) {
+-			y += (height - html_object_height(unit_len_ctx,
+-					background->background)) *
++			y += (height - image_height) *
+ 				scale * FIXTOFLT(vpos) / 100.;
+ 		} else {
+ 			y += (int) (FIXTOFLT(css_unit_len2device_px(
+@@ -757,10 +833,8 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 		}
+ 		/* and plot the image */
+ 		if (plot_content) {
+-			width = html_object_width(unit_len_ctx,
+-					background->background);
+-			height = html_object_height(unit_len_ctx,
+-					background->background);
++			width = image_width;
++			height = image_height;
+ 
+ 			/* ensure clip area only as large as required */
+ 			if (!repeat_x) {
+@@ -835,6 +909,7 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
+ 	bool repeat_y = false;
+ 	bool plot_colour = true;
+ 	bool plot_content;
++	int width = 0, height = 0;
+ 	css_fixed hpos = 0, vpos = 0;
+ 	css_unit hunit = CSS_UNIT_PX, vunit = CSS_UNIT_PX;
+ 	css_color bgcol;
+@@ -875,14 +950,19 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
+ 			break;
+ 		}
+ 
++		html_background_size(unit_len_ctx, box,
++				(b.x1 - b.x0) / scale, (b.y1 - b.y0) / scale,
++				&width, &height);
++
+ 		/* handle background-position */
+ 		css_computed_background_position(box->style,
+ 				&hpos, &hunit, &vpos, &vunit);
++		css_unit_resolve_calc(box->style, unit_len_ctx,
++				(b.x1 - b.x0) / scale - width, &hpos, &hunit);
++		css_unit_resolve_calc(box->style, unit_len_ctx,
++				(b.y1 - b.y0) / scale - height, &vpos, &vunit);
+ 		if (hunit == CSS_UNIT_PCT) {
+-			x += (b.x1 - b.x0 -
+-					html_object_width(unit_len_ctx,
+-						box->background) *
+-					scale) * FIXTOFLT(hpos) / 100.;
++			x += (b.x1 - b.x0 - width * scale) * FIXTOFLT(hpos) / 100.;
+ 
+ 			if (!repeat_x && ((hpos < 2 && !first) ||
+ 					(hpos > 98 && !last))){
+@@ -895,10 +975,7 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
+ 		}
+ 
+ 		if (vunit == CSS_UNIT_PCT) {
+-			y += (b.y1 - b.y0 -
+-					html_object_height(unit_len_ctx,
+-						box->background) *
+-					scale) * FIXTOFLT(vpos) / 100.;
++			y += (b.y1 - b.y0 - height * scale) * FIXTOFLT(vpos) / 100.;
+ 		} else {
+ 			y += (int) (FIXTOFLT(css_unit_len2device_px(
+ 					box->style, unit_len_ctx,
+@@ -922,9 +999,6 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
+ 	}
+ 	/* and plot the image */
+ 	if (plot_content) {
+-		int width = html_object_width(unit_len_ctx, box->background);
+-		int height = html_object_height(unit_len_ctx, box->background);
+-
+ 		if (!repeat_x) {
+ 			if (r.x0 < x)
+ 				r.x0 = x;
+@@ -1217,6 +1291,124 @@ static bool html_redraw_box_children(const html_content *html, struct box *box,
+ 	return true;
+ }
+ 
++/** Box with z-index, it is drawn after the rest of its stacking context */
++struct stacked_box {
++	struct box *box;
++	int x_parent;
++	int y_parent;
++	struct rect clip;
++	colour background_colour;
++	int opacity;
++	int32_t z_index;
++};
++
++/** Boxes of a stacking context which wait to be drawn */
++struct stacking_context {
++	struct stacked_box *boxes;
++	size_t count;
++	size_t allocated;
++};
++
++/** Context whose boxes are drawn now */
++static struct stacking_context *stacking;
++
++static bool html_redraw_box_now(const html_content *html, struct box *box,
++		int x_parent, int y_parent,
++		const struct rect *clip, const float scale,
++		colour current_background_color,
++		const struct redraw_context *ctx);
++
++/** Get opacity of a box as 0 to 256 */
++static int html_box_opacity(const struct box *box)
++{
++	css_fixed opacity;
++
++	if (box->style == NULL || box->type == BOX_INLINE_END ||
++			box->type == BOX_BR)
++		return 256;
++
++	if (css_computed_opacity(box->style, &opacity) != CSS_OPACITY_SET)
++		return 256;
++
++	/* Text has the style of its element, which could be drawn already */
++	if (box->type == BOX_TEXT) {
++		const struct box *b = box->parent;
++		css_fixed drawn;
++
++		while (b != NULL && b->style == NULL)
++			b = b->parent;
++		if (b == NULL || (css_computed_opacity(b->style, &drawn) ==
++				CSS_OPACITY_SET && drawn == opacity))
++			return 256;
++	}
++
++	return min(max(FIXTOINT(opacity * 256), 0), 256);
++}
++
++/** Draw a box with its own stacking context */
++static bool html_redraw_box_stack(const html_content *html,
++		const struct stacked_box *s, float scale,
++		const struct redraw_context *ctx)
++{
++	struct stacking_context context = { NULL, 0, 0 };
++	struct stacking_context *old_stacking = stacking;
++	int old_opacity = port_opacity;
++	void *group = NULL;
++	bool result;
++
++	stacking = &context;
++	if (s->opacity != 256 && port_group_start != NULL) {
++		const struct box *b = s->box;
++		int x = s->x_parent + b->x;
++		int y = s->y_parent + b->y;
++		/* Letters can be a bit greater than their boxes */
++		int more = 16 + b->height / 2;
++		struct rect area = {
++			.x0 = max(s->clip.x0, (int) ((x + b->descendant_x0 -
++					more) * scale)),
++			.y0 = max(s->clip.y0, (int) ((y + b->descendant_y0 -
++					more) * scale)),
++			.x1 = min(s->clip.x1, (int) ((x + b->descendant_x1 +
++					more) * scale)),
++			.y1 = min(s->clip.y1, (int) ((y + b->descendant_y1 +
++					more) * scale)),
++		};
++
++		group = port_group_start(ctx, &area);
++	}
++	if (group == NULL)
++		port_opacity = port_opacity * s->opacity / 256;
++	result = html_redraw_box_now(html, s->box, s->x_parent, s->y_parent,
++			&s->clip, scale, s->background_colour, ctx);
++
++	/* From the lowest, equal ones in the order of the document */
++	while (result && context.count > 0) {
++		struct stacked_box next;
++		size_t lowest = 0;
++
++		for (size_t i = 1; i < context.count; i++) {
++			if (context.boxes[i].z_index <
++					context.boxes[lowest].z_index)
++				lowest = i;
++		}
++		next = context.boxes[lowest];
++		context.count--;
++		memmove(&context.boxes[lowest], &context.boxes[lowest + 1],
++				(context.count - lowest) *
++				sizeof(context.boxes[0]));
++		result = html_redraw_box_stack(html, &next, scale, ctx);
++	}
++
++	if (group != NULL)
++		port_group_end(ctx, group, s->opacity);
++
++	free(context.boxes);
++	stacking = old_stacking;
++	port_opacity = old_opacity;
++
++	return result;
++}
++
+ /**
+  * Recursively draw a box.
+  *
+@@ -1238,6 +1430,49 @@ bool html_redraw_box(const html_content *html, struct box *box,
+ 		const struct rect *clip, const float scale,
+ 		colour current_background_color,
+ 		const struct redraw_context *ctx)
++{
++	int opacity = html_box_opacity(box);
++	struct stacked_box s = {
++		.box = box,
++		.x_parent = x_parent,
++		.y_parent = y_parent,
++		.clip = *clip,
++		.background_colour = current_background_color,
++		.opacity = opacity,
++		.z_index = html_box_z_index(box),
++	};
++
++	if (opacity == 0)
++		return true;
++
++	if (stacking != NULL && s.z_index > 0) {
++		if (stacking->count == stacking->allocated) {
++			size_t n = stacking->allocated * 2 + 16;
++			struct stacked_box *more = realloc(stacking->boxes,
++					n * sizeof(*more));
++
++			if (more == NULL)
++				return false;
++			stacking->boxes = more;
++			stacking->allocated = n;
++		}
++		stacking->boxes[stacking->count++] = s;
++		return true;
++	}
++
++	if (stacking == NULL || opacity != 256 || html_box_is_stacking(box))
++		return html_redraw_box_stack(html, &s, scale, ctx);
++
++	return html_redraw_box_now(html, box, x_parent, y_parent, clip, scale,
++			current_background_color, ctx);
++}
++
++/** Draw a box without z-index, see html_redraw_box() */
++static bool html_redraw_box_now(const html_content *html, struct box *box,
++		int x_parent, int y_parent,
++		const struct rect *clip, const float scale,
++		colour current_background_color,
++		const struct redraw_context *ctx)
+ {
+ 	const struct plotter_table *plot = ctx->plot;
+ 	int x, y;

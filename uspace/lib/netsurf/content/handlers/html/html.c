@@ -337,6 +337,123 @@ static void html_get_dimensions(html_content *htmlc)
 	htmlc->unit_len_ctx.font_size_minimum = f_min;
 }
 
+void (*port_web_font)(struct content *, const char *, int, bool,
+    struct nsurl *);
+
+/** Tell about fonts of the page, they are loaded when they are needed */
+static void html_announce_fonts(html_content *htmlc)
+{
+	css_select_font_faces_results *results = NULL;
+
+	if (port_web_font == NULL ||
+			css_select_font_faces(htmlc->select_ctx,
+			&htmlc->media, &htmlc->unit_len_ctx, NULL,
+			&results) != CSS_OK || results == NULL)
+		return;
+
+	for (uint32_t i = 0; i < results->n_font_faces; i++) {
+		const css_font_face *face = results->font_faces[i];
+		static const int weights[] = {
+			[CSS_FONT_WEIGHT_NORMAL] = 400,
+			[CSS_FONT_WEIGHT_BOLD] = 700,
+			[CSS_FONT_WEIGHT_100] = 100,
+			[CSS_FONT_WEIGHT_200] = 200,
+			[CSS_FONT_WEIGHT_300] = 300,
+			[CSS_FONT_WEIGHT_400] = 400,
+			[CSS_FONT_WEIGHT_500] = 500,
+			[CSS_FONT_WEIGHT_600] = 600,
+			[CSS_FONT_WEIGHT_700] = 700,
+			[CSS_FONT_WEIGHT_800] = 800,
+			[CSS_FONT_WEIGHT_900] = 900,
+		};
+		uint8_t weight = css_font_face_font_weight(face);
+		uint8_t style = css_font_face_font_style(face);
+		lwc_string *family;
+		uint32_t count = 0;
+
+		if (css_font_face_get_font_family(face, &family) != CSS_OK ||
+				family == NULL)
+			continue;
+		(void) css_font_face_count_srcs(face, &count);
+
+		for (uint32_t j = 0; j < count; j++) {
+			const css_font_face_src *src;
+			lwc_string *location;
+			nsurl *url;
+			int format;
+
+			if (css_font_face_get_src(face, j, &src) != CSS_OK ||
+					css_font_face_src_location_type(src) !=
+					CSS_FONT_FACE_LOCATION_TYPE_URI ||
+					css_font_face_src_get_location(src,
+					&location) != CSS_OK ||
+					location == NULL)
+				continue;
+
+			/* These can be read. The type is not always there. */
+			format = css_font_face_src_format(src);
+			if (format != CSS_FONT_FACE_FORMAT_UNSPECIFIED &&
+					(format & (CSS_FONT_FACE_FORMAT_WOFF |
+					CSS_FONT_FACE_FORMAT_OPENTYPE)) == 0)
+				continue;
+			if (format == CSS_FONT_FACE_FORMAT_UNSPECIFIED &&
+					(strstr(lwc_string_data(location),
+					".woff2") != NULL ||
+					strstr(lwc_string_data(location),
+					".eot") != NULL ||
+					strstr(lwc_string_data(location),
+					".svg") != NULL))
+				continue;
+
+			if (nsurl_join(htmlc->base_url,
+					lwc_string_data(location), &url) !=
+					NSERROR_OK)
+				continue;
+
+			port_web_font(&htmlc->base, lwc_string_data(family),
+					weight < sizeof(weights) /
+					sizeof(weights[0]) && weights[weight] ?
+					weights[weight] : 400,
+					style == CSS_FONT_STYLE_ITALIC ||
+					style == CSS_FONT_STYLE_OBLIQUE, url);
+			nsurl_unref(url);
+			break;
+		}
+	}
+
+	css_select_font_faces_results_destroy(results);
+}
+
+/** Forget sizes which depend on fonts */
+static void html_forget_text_sizes(struct box *box)
+{
+	for (; box != NULL; box = box->next) {
+		box->max_width = UNKNOWN_MAX_WIDTH;
+		if (box->text != NULL && box->type == BOX_TEXT) {
+			box->width = UNKNOWN_WIDTH;
+			if (box->space != 0)
+				box->space = UNKNOWN_WIDTH;
+		}
+		if (box->list_marker != NULL)
+			html_forget_text_sizes(box->list_marker);
+		html_forget_text_sizes(box->children);
+	}
+}
+
+/* exported function documented in netsurf_port.h */
+void port_web_fonts_loaded(struct content *c)
+{
+	html_content *htmlc = (html_content *) c;
+
+	if (htmlc->layout == NULL || (c->status != CONTENT_STATUS_READY &&
+			c->status != CONTENT_STATUS_DONE) ||
+			!htmlc->had_initial_layout)
+		return;
+
+	html_forget_text_sizes(htmlc->layout);
+	content__reformat(c, false, c->available_width, c->available_height);
+}
+
 /* exported function documented in html/html_internal.h */
 void html_finish_conversion(html_content *htmlc)
 {
@@ -375,7 +492,7 @@ void html_finish_conversion(html_content *htmlc)
 		content_set_error(&htmlc->base);
 		return;
 	}
-
+	html_announce_fonts(htmlc);
 
 	/* fire a simple event named load at the Document's Window
 	 * object, but with its target set to the Document object (and

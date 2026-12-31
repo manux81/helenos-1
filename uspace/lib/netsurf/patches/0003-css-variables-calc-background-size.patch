@@ -1,0 +1,2672 @@
+diff --git a/lib/nscss/include/libcss/computed.h b/lib/nscss/include/libcss/computed.h
+index 374f05466..41f412d34 100644
+--- a/lib/nscss/include/libcss/computed.h
++++ b/lib/nscss/include/libcss/computed.h
+@@ -437,6 +437,11 @@ uint8_t css_computed_text_indent(
+ uint8_t css_computed_white_space(
+ 		const css_computed_style *style);
+ 
++uint8_t css_computed_background_size(
++		const css_computed_style *style,
++		css_fixed *width, css_unit *wunit,
++		css_fixed *height, css_unit *hunit);
++
+ uint8_t css_computed_background_position(
+ 		const css_computed_style *style,
+ 		css_fixed *hlength, css_unit *hunit,
+diff --git a/lib/nscss/include/libcss/properties.h b/lib/nscss/include/libcss/properties.h
+index 312581e37..49575fc83 100644
+--- a/lib/nscss/include/libcss/properties.h
++++ b/lib/nscss/include/libcss/properties.h
+@@ -141,6 +141,7 @@ enum css_properties_e {
+ 	CSS_PROP_FILL_OPACITY			= 0x07c,
+ 	CSS_PROP_STROKE_OPACITY			= 0x07d,
+ 	CSS_PROP_ROW_GAP			= 0x07e,
++	CSS_PROP_BACKGROUND_SIZE		= 0x07f,
+ 
+ 	CSS_N_PROPERTIES
+ };
+@@ -194,6 +195,17 @@ enum css_background_image_e {
+ 	CSS_BACKGROUND_IMAGE_IMAGE		= 0x1
+ };
+ 
++/** Letters W and H tell which of the sizes is not auto */
++enum css_background_size_e {
++	CSS_BACKGROUND_SIZE_INHERIT		= 0x0,
++	CSS_BACKGROUND_SIZE_AUTO		= 0x1,
++	CSS_BACKGROUND_SIZE_COVER		= 0x2,
++	CSS_BACKGROUND_SIZE_CONTAIN		= 0x3,
++	CSS_BACKGROUND_SIZE_SET_W		= 0x4,
++	CSS_BACKGROUND_SIZE_SET_H		= 0x5,
++	CSS_BACKGROUND_SIZE_SET_WH		= 0x6
++};
++
+ enum css_background_position_e {
+ 	CSS_BACKGROUND_POSITION_INHERIT		= 0x0,
+ 	CSS_BACKGROUND_POSITION_SET		= 0x1
+diff --git a/lib/nscss/include/libcss/unit.h b/lib/nscss/include/libcss/unit.h
+index 67194c1de..925edb988 100644
+--- a/lib/nscss/include/libcss/unit.h
++++ b/lib/nscss/include/libcss/unit.h
+@@ -13,6 +13,8 @@ extern "C"
+ {
+ #endif
+ 
++#include <stdbool.h>
++
+ #include <libcss/types.h>
+ 
+ /**
+@@ -148,6 +150,52 @@ css_fixed css_unit_len2device_px(
+ 		const css_fixed length,
+ 		const css_unit unit);
+ 
++/**
++ * Get value of a calc() expression with percentages in it
++ *
++ * Other values are not changed. If the available space has to be known and it
++ * is not, the result is 0 %, as if the length was a percentage.
++ *
++ * \param[in]      style      Style that has the length.
++ * \param[in]      ctx        Length unit conversion context.
++ * \param[in]      available  Size for percentages in pixels, negative if it
++ *                            is not known.
++ * \param[in,out]  value      Length.
++ * \param[in,out]  unit       Unit of the length.
++ */
++void css_unit_resolve_calc(
++		const css_computed_style *style,
++		const css_unit_ctx *ctx,
++		int available,
++		css_fixed *value,
++		css_unit *unit);
++
++/** Does the length depend on the size for percentages? */
++bool css_unit_is_pct(css_fixed value, css_unit unit);
++
++/**
++ * Convert a percentage or a calc() expression with percentages to pixels
++ *
++ * \param[in] style      Style that has the length.
++ * \param[in] ctx        Length unit conversion context.
++ * \param[in] value      Length.
++ * \param[in] unit       Its unit, css_unit_is_pct() is true for it.
++ * \param[in] available  Size for percentages in pixels.
++ * \return The length in pixels.
++ */
++static inline int css_unit_pct2px(
++		const css_computed_style *style,
++		const css_unit_ctx *ctx,
++		css_fixed value,
++		css_unit unit,
++		int available)
++{
++	css_unit_resolve_calc(style, ctx, available, &value, &unit);
++
++	return unit == CSS_UNIT_PCT ?
++			FPCT_OF_INT_TOINT(value, available) : FIXTOINT(value);
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/lib/nscss/meson.build b/lib/nscss/meson.build
+index 99a9ef1fe..1a28b5166 100644
+--- a/lib/nscss/meson.build
++++ b/lib/nscss/meson.build
+@@ -138,6 +138,7 @@ src = files(
+ 	'src/parse/properties/azimuth.c',
+ 	'src/parse/properties/background.c',
+ 	'src/parse/properties/background_position.c',
++	'src/parse/properties/background_size.c',
+ 	'src/parse/properties/border.c',
+ 	'src/parse/properties/border_color.c',
+ 	'src/parse/properties/border_spacing.c',
+@@ -189,6 +190,7 @@ src = files(
+ 	'src/select/properties/background_image.c',
+ 	'src/select/properties/background_position.c',
+ 	'src/select/properties/background_repeat.c',
++	'src/select/properties/background_size.c',
+ 	'src/select/properties/border_bottom_color.c',
+ 	'src/select/properties/border_bottom_style.c',
+ 	'src/select/properties/border_bottom_width.c',
+@@ -311,6 +313,7 @@ src = files(
+ 	'src/select/select.c',
+ 	'src/select/strings.c',
+ 	'src/select/unit.c',
++	'src/select/variables.c',
+ 	'src/stylesheet.c',
+ 	'src/utils/errors.c',
+ 	'src/utils/utils.c',
+diff --git a/lib/nscss/src/bytecode/bytecode.h b/lib/nscss/src/bytecode/bytecode.h
+index d7991946a..f7ec5f5a6 100644
+--- a/lib/nscss/src/bytecode/bytecode.h
++++ b/lib/nscss/src/bytecode/bytecode.h
+@@ -18,6 +18,12 @@
+ 
+ typedef uint32_t css_code_t;
+ 
++/**
++ * Operations which are not properties. They have two string numbers as
++ * arguments: name of a property and its value as text with var() in it.
++ */
++#define CSS_OP_WITH_VARIABLES 0x3f0
++
+ typedef enum css_properties_e opcode_t;
+ 
+ enum flag_value {
+@@ -43,6 +49,8 @@ enum calc_opcodes {
+ 	CALC_SUBTRACT    = '-',
+ 	CALC_MULTIPLY    = '*',
+ 	CALC_DIVIDE      = '/',
++	CALC_MIN         = 'm',
++	CALC_MAX         = 'M',
+ 	CALC_FINISH      = '=',
+ };
+ 
+@@ -67,6 +75,9 @@ typedef enum unit {
+ 	UNIT_VMAX = (1u << 8) + 16,
+ 	UNIT_Q    = (1u << 8) + 17,
+ 
++	/* The value is a number of an expression, see css__calc_expr_add() */
++	UNIT_CALC_EXPR = (1u << 8) + 31,
++
+ 	UNIT_PCT = (1 << 9),
+ 
+ 	UNIT_ANGLE = (1 << 10),
+diff --git a/lib/nscss/src/bytecode/opcodes.h b/lib/nscss/src/bytecode/opcodes.h
+index 504e2148f..f0f25adfe 100644
+--- a/lib/nscss/src/bytecode/opcodes.h
++++ b/lib/nscss/src/bytecode/opcodes.h
+@@ -73,6 +73,16 @@ enum op_background_image {
+ 	BACKGROUND_IMAGE_NONE		= 0x0000
+ };
+ 
++/** The same as enum css_background_size_e, lengths follow for each letter */
++enum op_background_size {
++	BACKGROUND_SIZE_AUTO		= 0x0001,
++	BACKGROUND_SIZE_COVER		= 0x0002,
++	BACKGROUND_SIZE_CONTAIN		= 0x0003,
++	BACKGROUND_SIZE_SET_W		= 0x0004,
++	BACKGROUND_SIZE_SET_H		= 0x0005,
++	BACKGROUND_SIZE_SET_WH		= 0x0006
++};
++
+ enum op_background_position {
+ 	BACKGROUND_POSITION_HORZ_SET	= 0x0080,
+ 	BACKGROUND_POSITION_HORZ_CENTER	= 0x0000,
+diff --git a/lib/nscss/src/lex/lex.c b/lib/nscss/src/lex/lex.c
+index 216b17c4a..c2dc5b8e8 100644
+--- a/lib/nscss/src/lex/lex.c
++++ b/lib/nscss/src/lex/lex.c
+@@ -636,6 +636,11 @@ css_error CDCOrIdentOrFunctionOrNPD(css_lexer *lexer, css_token **token)
+ 			APPEND(lexer, cptr, clen);
+ 
+ 			t->type = CSS_TOKEN_CDC;
++		} else if (startNMChar(c)) {
++			/* Name of a custom property */
++			lexer->state = sIDENT;
++			lexer->substate = 0;
++			return IdentOrFunction(lexer, token);
+ 		} else {
+ 			/* Remove the '-' we read above */
+ 			lexer->bytesReadForToken -= 1;
+diff --git a/lib/nscss/src/parse/important.c b/lib/nscss/src/parse/important.c
+index bd1c50817..7896969a1 100644
+--- a/lib/nscss/src/parse/important.c
++++ b/lib/nscss/src/parse/important.c
+@@ -135,6 +135,13 @@ void css__make_style_important(css_style *style)
+ 					offset += 2; /* length + units */
+ 				break;
+ 
++			case CSS_PROP_BACKGROUND_SIZE:
++				if (value == BACKGROUND_SIZE_SET_WH)
++					offset += 4;
++				else if (value >= BACKGROUND_SIZE_SET_W)
++					offset += 2;
++				break;
++
+ 			case CSS_PROP_BORDER_SPACING:
+ 				if (value == BORDER_SPACING_SET)
+ 					offset += 4; /* two length + units */
+diff --git a/lib/nscss/src/parse/language.c b/lib/nscss/src/parse/language.c
+index 58bd15e50..0433534ad 100644
+--- a/lib/nscss/src/parse/language.c
++++ b/lib/nscss/src/parse/language.c
+@@ -7,6 +7,7 @@
+ 
+ #include <assert.h>
+ #include <string.h>
++#include <strings.h>
+ 
+ #include <parserutils/utils/stack.h>
+ 
+@@ -838,6 +839,155 @@ css_error handleDeclaration(css_language *c, const parserutils_vector *vector)
+ 	return CSS_OK;
+ }
+ 
++/** Write a token in the way it can be parsed again */
++static css_error append_token(parserutils_buffer *buffer,
++		const css_token *token)
++{
++	const char *before = "";
++	const char *after = "";
++	const char *data = "";
++	size_t len = 0;
++
++	if (token->idata != NULL) {
++		data = lwc_string_data(token->idata);
++		len = lwc_string_length(token->idata);
++	}
++
++	switch (token->type) {
++	case CSS_TOKEN_ATKEYWORD:
++		before = "@";
++		break;
++	case CSS_TOKEN_HASH:
++		before = "#";
++		break;
++	case CSS_TOKEN_FUNCTION:
++		after = "(";
++		break;
++	case CSS_TOKEN_STRING:
++		before = after = memchr(data, '"', len) != NULL ? "'" : "\"";
++		break;
++	case CSS_TOKEN_URI:
++		before = "url(\"";
++		after = "\")";
++		break;
++	case CSS_TOKEN_PERCENTAGE:
++		after = "%";
++		break;
++	case CSS_TOKEN_S:
++		before = " ";
++		len = 0;
++		break;
++	case CSS_TOKEN_IDENT:
++	case CSS_TOKEN_NUMBER:
++	case CSS_TOKEN_DIMENSION:
++	case CSS_TOKEN_UNICODE_RANGE:
++	case CSS_TOKEN_CHAR:
++		break;
++	default:
++		/* Nothing that can be a part of values of known properties */
++		return CSS_INVALID;
++	}
++
++	if (memchr(data, '\\', len) != NULL ||
++			(len > 0 && memchr(data, '\n', len) != NULL))
++		return CSS_INVALID;
++
++	return css_error_from_parserutils_error(parserutils_buffer_appendv(
++			buffer, 3, before, strlen(before), data, len,
++			after, strlen(after)));
++}
++
++/**
++ * Parse a custom property or a declaration with var()
++ *
++ * \param c         Parsing context
++ * \param property  Name of the property
++ * \param vector    Vector of tokens
++ * \param ctx       Pointer to vector iteration context, at the value
++ * \param rule      Rule to process the property into
++ * \param custom    Is it a custom property?
++ * \return CSS_OK on success, appropriate error otherwise
++ */
++static css_error parseVariable(css_language *c, const css_token *property,
++		const parserutils_vector *vector, int32_t *ctx, css_rule *rule,
++		bool custom)
++{
++	parserutils_buffer *buffer;
++	css_style *style = NULL;
++	css_rule_selector *s = (css_rule_selector *) rule;
++	const css_token *token;
++	lwc_string *value;
++	uint32_t name_number, value_number;
++	size_t length = 0;
++	uint8_t flags = 0;
++	css_error error;
++	int32_t i;
++
++	if (rule->type != CSS_RULE_SELECTOR)
++		return CSS_INVALID;
++
++	if (parserutils_buffer_create(&buffer) != PARSERUTILS_OK)
++		return CSS_NOMEM;
++
++	for (i = *ctx; (token = parserutils_vector_peek(vector, i)) != NULL;
++			i++) {
++		int32_t end = i;
++
++		if (tokenIsChar(token, '!') && css__parse_important(c, vector,
++				&end, &flags) == CSS_OK && flags != 0)
++			break;
++
++		error = append_token(buffer, token);
++		if (error != CSS_OK) {
++			parserutils_buffer_destroy(buffer);
++			return error;
++		}
++		if (token->type != CSS_TOKEN_S)
++			length = buffer->length;
++	}
++
++	/* The name is needed twice, once by the sheet */
++	error = css_error_from_lwc_error(lwc_intern_string(
++			(const char *) buffer->data, length, &value));
++	parserutils_buffer_destroy(buffer);
++	if (error != CSS_OK)
++		return error;
++
++	error = css__stylesheet_string_add(c->sheet, value, &value_number);
++	if (error != CSS_OK)
++		return error;
++
++	error = css__stylesheet_string_add(c->sheet,
++			lwc_string_ref(property->idata), &name_number);
++	if (error != CSS_OK)
++		return error;
++
++	error = css__stylesheet_style_create(c->sheet, &style);
++	if (error != CSS_OK)
++		return error;
++
++	error = css__stylesheet_style_vappend(style, 3,
++			buildOPV(CSS_OP_WITH_VARIABLES, flags, 0),
++			(css_code_t) name_number, (css_code_t) value_number);
++	if (error == CSS_OK) {
++		if (!custom) {
++			error = css__stylesheet_rule_append_style(c->sheet,
++					rule, style);
++			if (error == CSS_OK)
++				return CSS_OK;
++		} else if (s->variables == NULL) {
++			s->variables = style;
++			return CSS_OK;
++		} else {
++			error = css__stylesheet_merge_style(s->variables,
++					style);
++		}
++	}
++
++	css__stylesheet_style_destroy(style);
++	return error;
++}
++
+ /******************************************************************************
+  * At-rule parsing functions						      *
+  ******************************************************************************/
+@@ -1850,6 +2000,10 @@ css_error parseProperty(css_language *c, const css_token *property,
+ 	css_style *style = NULL;
+ 	const css_token *token;
+ 
++	if (lwc_string_length(property->idata) > 2 &&
++			strncmp(lwc_string_data(property->idata), "--", 2) == 0)
++		return parseVariable(c, property, vector, ctx, rule, true);
++
+ 	/* Find property index */
+ 	/** \todo improve on this linear search */
+ 	for (i = FIRST_PROP; i <= LAST_PROP; i++) {
+@@ -1862,6 +2016,17 @@ css_error parseProperty(css_language *c, const css_token *property,
+ 	if (i == LAST_PROP + 1)
+ 		return CSS_INVALID;
+ 
++	/* The value cannot be parsed before variables are known */
++	for (int32_t j = *ctx; (token = parserutils_vector_peek(vector, j)) !=
++			NULL; j++) {
++		if (token->type == CSS_TOKEN_FUNCTION &&
++				lwc_string_length(token->idata) == 3 &&
++				strncasecmp(lwc_string_data(token->idata),
++				"var", 3) == 0)
++			return parseVariable(c, property, vector, ctx, rule,
++					false);
++	}
++
+ 	/* Get handler */
+ 	handler = property_handlers[i - FIRST_PROP];
+ 	assert(handler != NULL);
+diff --git a/lib/nscss/src/parse/properties/autogenerated_line_height.c b/lib/nscss/src/parse/properties/autogenerated_line_height.c
+index 8a9b0c92e..0f1edc45c 100644
+--- a/lib/nscss/src/parse/properties/autogenerated_line_height.c
++++ b/lib/nscss/src/parse/properties/autogenerated_line_height.c
+@@ -83,8 +83,6 @@ css_error css__parse_line_height(css_language *c,
+ 				CSS_PROP_LINE_HEIGHT,
+ 				0,LINE_HEIGHT_NORMAL);
+ 
+-	} else if ((token->type == CSS_TOKEN_FUNCTION) && (lwc_string_caseless_isequal(token->idata, c->strings[CALC], &match) == lwc_error_ok && match)) {
+-		error = css__parse_calc(c, vector, ctx, result, buildOPV(CSS_PROP_LINE_HEIGHT, 0, LINE_HEIGHT_CALC), UNIT_CALC_ANY);
+ 	} else if (token->type == CSS_TOKEN_NUMBER) {
+ 		css_fixed num = 0;
+ 		size_t consumed = 0;
+diff --git a/lib/nscss/src/parse/properties/background.c b/lib/nscss/src/parse/properties/background.c
+index 20aeb309c..9152fc338 100644
+--- a/lib/nscss/src/parse/properties/background.c
++++ b/lib/nscss/src/parse/properties/background.c
+@@ -40,11 +40,13 @@ css_error css__parse_background(css_language *c,
+ 	bool image = true;
+ 	bool position = true;
+ 	bool repeat = true;
++	bool size = true;
+ 	css_style * attachment_style;
+ 	css_style * color_style;
+ 	css_style * image_style;
+ 	css_style * position_style;
+ 	css_style * repeat_style;
++	css_style * size_style;
+ 	enum flag_value flag_value;
+ 
+ 	/* Firstly, handle inherit */
+@@ -77,6 +79,11 @@ css_error css__parse_background(css_language *c,
+ 
+ 		error = css_stylesheet_style_flag_value(result, flag_value,
+ 				CSS_PROP_BACKGROUND_REPEAT);
++		if (error != CSS_OK)
++			return error;
++
++		error = css_stylesheet_style_flag_value(result, flag_value,
++				CSS_PROP_BACKGROUND_SIZE);
+ 		if (error == CSS_OK)
+ 			parserutils_vector_iterate(vector, ctx);
+ 
+@@ -118,6 +125,16 @@ css_error css__parse_background(css_language *c,
+ 		return error;
+ 	}
+ 
++	error = css__stylesheet_style_create(c->sheet, &size_style);
++	if (error != CSS_OK) {
++		css__stylesheet_style_destroy(attachment_style);
++		css__stylesheet_style_destroy(color_style);
++		css__stylesheet_style_destroy(image_style);
++		css__stylesheet_style_destroy(position_style);
++		css__stylesheet_style_destroy(repeat_style);
++		return error;
++	}
++
+ 	/* Attempt to parse the various longhand properties */
+ 	do {
+ 		prev_ctx = *ctx;
+@@ -147,6 +164,19 @@ css_error css__parse_background(css_language *c,
+ 			   (error = css__parse_background_position(c, vector, ctx,
+ 					position_style)) == CSS_OK) {
+ 			position = false;
++
++			/* Position can be followed by size */
++			consumeWhitespace(vector, ctx);
++			token = parserutils_vector_peek(vector, *ctx);
++			if (token != NULL && tokenIsChar(token, '/')) {
++				parserutils_vector_iterate(vector, ctx);
++				consumeWhitespace(vector, ctx);
++				error = css__parse_background_size(c, vector,
++						ctx, size_style);
++				if (error != CSS_OK)
++					goto css__parse_background_cleanup;
++				size = false;
++			}
+ 		} else if ((repeat) &&
+ 			   (error = css__parse_background_repeat(c, vector, ctx,
+ 					repeat_style)) == CSS_OK) {
+@@ -204,6 +234,14 @@ css_error css__parse_background(css_language *c,
+ 			goto css__parse_background_cleanup;
+ 	}
+ 
++	if (size) {
++		error = css__stylesheet_style_appendOPV(size_style,
++				CSS_PROP_BACKGROUND_SIZE,
++				0, BACKGROUND_SIZE_AUTO);
++		if (error != CSS_OK)
++			goto css__parse_background_cleanup;
++	}
++
+ 	error = css__stylesheet_merge_style(result, attachment_style);
+ 	if (error != CSS_OK)
+ 		goto css__parse_background_cleanup;
+@@ -221,6 +259,10 @@ css_error css__parse_background(css_language *c,
+ 		goto css__parse_background_cleanup;
+ 
+ 	error = css__stylesheet_merge_style(result, repeat_style);
++	if (error != CSS_OK)
++		goto css__parse_background_cleanup;
++
++	error = css__stylesheet_merge_style(result, size_style);
+ 
+ css__parse_background_cleanup:
+ 	css__stylesheet_style_destroy(attachment_style);
+@@ -228,6 +270,7 @@ css__parse_background_cleanup:
+ 	css__stylesheet_style_destroy(image_style);
+ 	css__stylesheet_style_destroy(position_style);
+ 	css__stylesheet_style_destroy(repeat_style);
++	css__stylesheet_style_destroy(size_style);
+ 
+ 	if (error != CSS_OK)
+ 		*ctx = orig_ctx;
+diff --git a/lib/nscss/src/parse/properties/background_position.c b/lib/nscss/src/parse/properties/background_position.c
+index 1d87e6ade..b1d674d26 100644
+--- a/lib/nscss/src/parse/properties/background_position.c
++++ b/lib/nscss/src/parse/properties/background_position.c
+@@ -125,6 +125,7 @@ css_error css__parse_background_position(css_language *c,
+ 				parserutils_vector_iterate(vector, ctx);
+ 			} else if (token->type == CSS_TOKEN_DIMENSION ||
+ 					token->type == CSS_TOKEN_NUMBER ||
++					css__is_calc(token) ||
+ 					token->type == CSS_TOKEN_PERCENTAGE) {
+ 				error = css__parse_unit_specifier(c, vector, ctx,
+ 						UNIT_PX, &length[i], &unit[i]);
+diff --git a/lib/nscss/src/parse/properties/background_size.c b/lib/nscss/src/parse/properties/background_size.c
+new file mode 100644
+index 000000000..115107ef9
+--- /dev/null
++++ b/lib/nscss/src/parse/properties/background_size.c
+@@ -0,0 +1,127 @@
++/*
++ * This file is part of LibCSS.
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include <assert.h>
++#include <string.h>
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "parse/properties/properties.h"
++#include "parse/properties/utils.h"
++
++/**
++ * Parse background-size
++ *
++ * \param c       Parsing context
++ * \param vector  Vector of tokens to process
++ * \param ctx     Pointer to vector iteration context
++ * \param result  Resulting style
++ * \return CSS_OK on success,
++ *         CSS_NOMEM on memory exhaustion,
++ *         CSS_INVALID if the input is not valid
++ *
++ * Post condition: \a *ctx is updated with the next token to process
++ *                 If the input is invalid, then \a *ctx remains unchanged.
++ */
++css_error css__parse_background_size(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	int32_t orig_ctx = *ctx;
++	const css_token *token;
++	enum flag_value flag_value;
++	css_fixed length[2] = { 0, 0 };
++	uint32_t unit[2] = { UNIT_PX, UNIT_PX };
++	bool set[2] = { false, false };
++	uint16_t value;
++	css_error error;
++	bool match;
++	int i;
++
++	token = parserutils_vector_peek(vector, *ctx);
++	if (token == NULL)
++		return CSS_INVALID;
++
++	flag_value = get_css_flag_value(c, token);
++	if (flag_value != FLAG_VALUE__NONE) {
++		parserutils_vector_iterate(vector, ctx);
++		return css_stylesheet_style_flag_value(result, flag_value,
++				CSS_PROP_BACKGROUND_SIZE);
++	}
++
++	if (token->type == CSS_TOKEN_IDENT) {
++		const char *s = lwc_string_data(token->idata);
++		size_t len = lwc_string_length(token->idata);
++
++		value = BACKGROUND_SIZE_AUTO;
++		if (len == 5 && strncasecmp(s, "cover", 5) == 0)
++			value = BACKGROUND_SIZE_COVER;
++		else if (len == 7 && strncasecmp(s, "contain", 7) == 0)
++			value = BACKGROUND_SIZE_CONTAIN;
++
++		if (value != BACKGROUND_SIZE_AUTO) {
++			parserutils_vector_iterate(vector, ctx);
++			return css__stylesheet_style_appendOPV(result,
++					CSS_PROP_BACKGROUND_SIZE, 0, value);
++		}
++	}
++
++	/* [ <length-percentage> | auto ]{1,2} */
++	for (i = 0; i < 2; i++) {
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++		if (token == NULL)
++			break;
++
++		if (token->type == CSS_TOKEN_IDENT &&
++				lwc_string_caseless_isequal(token->idata,
++				c->strings[AUTO], &match) == lwc_error_ok &&
++				match) {
++			parserutils_vector_iterate(vector, ctx);
++			continue;
++		}
++
++		error = css__parse_unit_specifier(c, vector, ctx, UNIT_PX,
++				&length[i], &unit[i]);
++		if (error != CSS_OK) {
++			if (i == 1)
++				break;
++			*ctx = orig_ctx;
++			return error;
++		}
++		if ((unit[i] & UNIT_MASK_BACKGROUND_SIZE) == 0 ||
++				length[i] < 0) {
++			*ctx = orig_ctx;
++			return CSS_INVALID;
++		}
++		set[i] = true;
++	}
++
++	if (set[0] && set[1])
++		value = BACKGROUND_SIZE_SET_WH;
++	else if (set[0])
++		value = BACKGROUND_SIZE_SET_W;
++	else if (set[1])
++		value = BACKGROUND_SIZE_SET_H;
++	else
++		value = BACKGROUND_SIZE_AUTO;
++
++	error = css__stylesheet_style_appendOPV(result,
++			CSS_PROP_BACKGROUND_SIZE, 0, value);
++	for (i = 0; i < 2 && error == CSS_OK; i++) {
++		if (set[i]) {
++			error = css__stylesheet_style_vappend(result, 2,
++					(css_code_t) length[i],
++					(css_code_t) unit[i]);
++		}
++	}
++
++	if (error != CSS_OK)
++		*ctx = orig_ctx;
++
++	return error;
++}
+diff --git a/lib/nscss/src/parse/properties/properties.c b/lib/nscss/src/parse/properties/properties.c
+index ddae9c79d..e04a807ec 100644
+--- a/lib/nscss/src/parse/properties/properties.c
++++ b/lib/nscss/src/parse/properties/properties.c
+@@ -22,6 +22,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_background_image,
+ 	css__parse_background_position,
+ 	css__parse_background_repeat,
++	css__parse_background_size,
+ 	css__parse_border,
+ 	css__parse_border_bottom,
+ 	css__parse_border_bottom_color,
+@@ -268,6 +269,7 @@ const uint32_t property_unit_mask[CSS_N_PROPERTIES] = {
+ 	[CSS_PROP_FILL_OPACITY]          = UNIT_MASK_FILL_OPACITY,
+ 	[CSS_PROP_STROKE_OPACITY]        = UNIT_MASK_STROKE_OPACITY,
+ 	[CSS_PROP_ROW_GAP]               = UNIT_MASK_ROW_GAP,
++	[CSS_PROP_BACKGROUND_SIZE]       = UNIT_MASK_BACKGROUND_SIZE,
+ 	[CSS_PROP_BREAK_AFTER]           = UNIT_MASK_BREAK_AFTER,
+ 	[CSS_PROP_BREAK_BEFORE]          = UNIT_MASK_BREAK_BEFORE,
+ 	[CSS_PROP_BREAK_INSIDE]          = UNIT_MASK_BREAK_INSIDE,
+diff --git a/lib/nscss/src/parse/properties/properties.h b/lib/nscss/src/parse/properties/properties.h
+index 03b631b77..90146a996 100644
+--- a/lib/nscss/src/parse/properties/properties.h
++++ b/lib/nscss/src/parse/properties/properties.h
+@@ -46,6 +46,10 @@ css_error css__parse_background_color(css_language *c,
+ css_error css__parse_background_image(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
++css_error css__parse_background_size(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++
+ css_error css__parse_background_position(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
+@@ -477,6 +481,7 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
+ #define UNIT_MASK_BACKGROUND_ATTACHMENT (0)
+ #define UNIT_MASK_BACKGROUND_COLOR      (0)
+ #define UNIT_MASK_BACKGROUND_IMAGE      (0)
++#define UNIT_MASK_BACKGROUND_SIZE          (UNIT_LENGTH|UNIT_PCT)
+ #define UNIT_MASK_BACKGROUND_POSITION   (UNIT_LENGTH | UNIT_PCT)
+ #define UNIT_MASK_BACKGROUND_REPEAT     (0)
+ #define UNIT_MASK_BORDER_COLLAPSE       (0)
+diff --git a/lib/nscss/src/parse/properties/utils.c b/lib/nscss/src/parse/properties/utils.c
+index d377a4057..d3cc9d99b 100644
+--- a/lib/nscss/src/parse/properties/utils.c
++++ b/lib/nscss/src/parse/properties/utils.c
+@@ -14,6 +14,7 @@
+ #include "bytecode/opcodes.h"
+ #include "parse/properties/properties.h"
+ #include "parse/properties/utils.h"
++#include "select/calc.h"
+ #include "utils/parserutilserror.h"
+ 
+ 
+@@ -1339,6 +1340,75 @@ css_error css__parse_hash_colour(lwc_string *data, uint32_t *result)
+ 	return CSS_OK;
+ }
+ 
++static css_error css__parse_calc_function(css_language *c,
++		enum css_properties_e property,
++		const parserutils_vector *vector, int *ctx,
++		const css_token *function, parserutils_buffer *result);
++
++/** Is it calc() or another function which can be used in it? */
++bool css__is_calc(const css_token *token)
++{
++	const char *s;
++
++	if (token->type != CSS_TOKEN_FUNCTION)
++		return false;
++
++	s = lwc_string_data(token->idata);
++
++	switch (lwc_string_length(token->idata)) {
++	case 3:
++		return strncasecmp(s, "min", 3) == 0 ||
++				strncasecmp(s, "max", 3) == 0;
++	case 4:
++		return strncasecmp(s, "calc", 4) == 0;
++	case 5:
++		return strncasecmp(s, "clamp", 5) == 0;
++	default:
++		return false;
++	}
++}
++
++/**
++ * Parse an expression, which is a length or a percentage
++ *
++ * \param c       Parsing context
++ * \param vector  Vector of tokens, name of the function was just read
++ * \param ctx     Pointer to vector iteration context
++ * \param index   Filled with number of the expression
++ * \return CSS_OK on success, appropriate error otherwise
++ */
++css_error css__parse_calc_expr(css_language *c,
++		const parserutils_vector *vector, int *ctx, css_fixed *index)
++{
++	css_code_t finish = CALC_FINISH;
++	parserutils_buffer *buffer;
++	lwc_string *expr;
++	css_error error;
++
++	if (parserutils_buffer_create(&buffer) != PARSERUTILS_OK)
++		return CSS_NOMEM;
++
++	/* Any property that takes both lengths and percentages does */
++	error = css__parse_calc_function(c, CSS_PROP_WIDTH, vector, ctx,
++			parserutils_vector_peek(vector, *ctx - 1), buffer);
++	if (error == CSS_OK) {
++		error = css_error_from_parserutils_error(
++				parserutils_buffer_append(buffer,
++						(const uint8_t *) &finish,
++						sizeof(finish)));
++	}
++	if (error == CSS_OK) {
++		error = css_error_from_lwc_error(lwc_intern_string(
++				(const char *) buffer->data, buffer->length,
++				&expr));
++	}
++	if (error == CSS_OK)
++		error = css__calc_expr_add(expr, index);
++
++	parserutils_buffer_destroy(buffer);
++	return error;
++}
++
+ /**
+  * Parse a unit specifier
+  *
+@@ -1368,6 +1438,15 @@ css_error css__parse_unit_specifier(css_language *c,
+ 	consumeWhitespace(vector, ctx);
+ 
+ 	token = parserutils_vector_iterate(vector, ctx);
++	if (token != NULL && css__is_calc(token)) {
++		error = css__parse_calc_expr(c, vector, ctx, length);
++		if (error != CSS_OK) {
++			*ctx = orig_ctx;
++			return error;
++		}
++		*unit = UNIT_CALC_EXPR;
++		return CSS_OK;
++	}
+ 	if (token == NULL || (token->type != CSS_TOKEN_DIMENSION &&
+ 			token->type != CSS_TOKEN_NUMBER &&
+ 			token->type != CSS_TOKEN_PERCENTAGE)) {
+@@ -1885,6 +1964,13 @@ css__parse_calc_value(css_language *c,
+ 		}
+ 		/* Consume the close-paren to complete this value */
+ 		parserutils_vector_iterate(vector, ctx);
++	} else if (css__is_calc(token)) {
++		parserutils_vector_iterate(vector, ctx);
++		error = css__parse_calc_function(c, property, vector, ctx,
++				token, result);
++		if (error != CSS_OK) {
++			return error;
++		}
+ 	} else switch (token->type) {
+ 	case CSS_TOKEN_NUMBER:
+ 		error = css__parse_calc_number(vector, ctx, result);
+@@ -1960,6 +2046,7 @@ css__parse_calc_product(css_language *c,
+ 			break;
+ 		} else if (
+ 				tokenIsChar(token, ')') ||
++				tokenIsChar(token, ',') ||
+ 				tokenIsChar(token, '+') ||
+ 				tokenIsChar(token, '-'))
+ 			break;
+@@ -2019,7 +2106,7 @@ css__parse_calc_sum(css_language *c,
+ 		if (token == NULL) {
+ 			error = CSS_INVALID;
+ 			break;
+-		} else if (tokenIsChar(token, ')'))
++		} else if (tokenIsChar(token, ')') || tokenIsChar(token, ','))
+ 			break;
+ 		else if (tokenIsChar(token, '+'))
+ 			operator = CALC_ADD;
+@@ -2047,6 +2134,54 @@ css__parse_calc_sum(css_language *c,
+ 	return error;
+ }
+ 
++/** Parse arguments of calc(), min(), max() or clamp() */
++css_error css__parse_calc_function(css_language *c,
++		enum css_properties_e property,
++		const parserutils_vector *vector, int *ctx,
++		const css_token *function, parserutils_buffer *result)
++{
++	size_t length = lwc_string_length(function->idata);
++	char second = lwc_string_data(function->idata)[1] | 0x20;
++	bool more = length != 4;
++	css_code_t op = length == 5 || second == 'a' ? CALC_MAX : CALC_MIN;
++	unsigned int count = 0;
++	css_error error;
++
++	while (true) {
++		const css_token *token;
++
++		consumeWhitespace(vector, ctx);
++		error = css__parse_calc_sum(c, property, vector, ctx, result);
++		if (error != CSS_OK)
++			return error;
++
++		/* clamp(a, b, c) is min(max(a, b), c), a wins over c */
++		if (count++ > 0) {
++			if (length == 5 && count == 3)
++				op = CALC_MIN;
++			error = css_error_from_parserutils_error(
++					parserutils_buffer_append(result,
++						(const uint8_t *) &op,
++						sizeof(op)));
++			if (error != CSS_OK)
++				return error;
++		}
++
++		token = parserutils_vector_iterate(vector, ctx);
++		if (token == NULL)
++			return CSS_INVALID;
++		if (tokenIsChar(token, ')'))
++			break;
++		if (!more || !tokenIsChar(token, ','))
++			return CSS_INVALID;
++	}
++
++	if (length == 5 && count != 3)
++		return CSS_INVALID;
++
++	return CSS_OK;
++}
++
+ /* Documented in utils.h */
+ css_error css__parse_calc(css_language *c,
+ 		const parserutils_vector *vector, int *ctx,
+@@ -2064,6 +2199,24 @@ css_error css__parse_calc(css_language *c,
+ 	css_code_t finish = CALC_FINISH;
+ 	enum css_properties_e property = getOpcode(OPV);
+ 
++	if (unit == UNIT_PX && property != CSS_PROP_WIDTH) {
++		css_fixed index;
++
++		/* Lengths of other properties are numbers of expressions */
++		error = css__parse_calc_expr(c, vector, ctx, &index);
++		if (error != CSS_OK) {
++			*ctx = orig_ctx;
++			return error;
++		}
++		error = css__stylesheet_style_appendOPV(result, property,
++				getFlags(OPV), MARGIN_SET);
++		if (error != CSS_OK)
++			return error;
++		return css__stylesheet_style_vappend(result, 2,
++				(css_code_t) index,
++				(css_code_t) UNIT_CALC_EXPR);
++	}
++
+ 	consumeWhitespace(vector, ctx);
+ 
+ 	token = parserutils_vector_peek(vector, *ctx);
+diff --git a/lib/nscss/src/parse/properties/utils.h b/lib/nscss/src/parse/properties/utils.h
+index a079f3565..4cb35d18b 100644
+--- a/lib/nscss/src/parse/properties/utils.h
++++ b/lib/nscss/src/parse/properties/utils.h
+@@ -202,6 +202,11 @@ css_error css__parse_named_colour(css_language *c, lwc_string *data,
+ 
+ css_error css__parse_hash_colour(lwc_string *data, uint32_t *result);
+ 
++bool css__is_calc(const css_token *token);
++
++css_error css__parse_calc_expr(css_language *c,
++		const parserutils_vector *vector, int *ctx, css_fixed *index);
++
+ css_error css__parse_unit_specifier(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		uint32_t default_unit,
+diff --git a/lib/nscss/src/parse/propstrings.c b/lib/nscss/src/parse/propstrings.c
+index 30093a598..b343a4f34 100644
+--- a/lib/nscss/src/parse/propstrings.c
++++ b/lib/nscss/src/parse/propstrings.c
+@@ -96,6 +96,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("background-image"),
+ 	SMAP("background-position"),
+ 	SMAP("background-repeat"),
++	SMAP("background-size"),
+ 	SMAP("border"),
+ 	SMAP("border-bottom"),
+ 	SMAP("border-bottom-color"),
+diff --git a/lib/nscss/src/parse/propstrings.h b/lib/nscss/src/parse/propstrings.h
+index 863082e7c..7e4c29bd7 100644
+--- a/lib/nscss/src/parse/propstrings.h
++++ b/lib/nscss/src/parse/propstrings.h
+@@ -40,7 +40,7 @@ enum {
+ 
+ 	ALIGN_CONTENT = FIRST_PROP, ALIGN_ITEMS, ALIGN_SELF, AZIMUTH,
+ 	BACKGROUND, BACKGROUND_ATTACHMENT, BACKGROUND_COLOR, BACKGROUND_IMAGE,
+-	BACKGROUND_POSITION, BACKGROUND_REPEAT, BORDER, BORDER_BOTTOM,
++	BACKGROUND_POSITION, BACKGROUND_REPEAT, BACKGROUND_SIZE, BORDER, BORDER_BOTTOM,
+ 	BORDER_BOTTOM_COLOR, BORDER_BOTTOM_STYLE, BORDER_BOTTOM_WIDTH,
+ 	BORDER_COLLAPSE, BORDER_COLOR, BORDER_LEFT, BORDER_LEFT_COLOR,
+ 	BORDER_LEFT_STYLE, BORDER_LEFT_WIDTH, BORDER_RIGHT, BORDER_RIGHT_COLOR,
+diff --git a/lib/nscss/src/select/autogenerated_computed.h b/lib/nscss/src/select/autogenerated_computed.h
+index f6c3c460c..56a934809 100644
+--- a/lib/nscss/src/select/autogenerated_computed.h
++++ b/lib/nscss/src/select/autogenerated_computed.h
+@@ -217,6 +217,11 @@ struct css_computed_style_i {
+  */
+ 	uint32_t bits[15];
+ 
++	/* background_size: aaaaabbbbbttt : unit_a | unit_b | type */
++	uint32_t background_size;
++	css_fixed background_size_a;
++	css_fixed background_size_b;
++
+ 	css_color background_color;
+ 	lwc_string *background_image;
+ 	css_fixed background_position_a;
+diff --git a/lib/nscss/src/select/autogenerated_propget.h b/lib/nscss/src/select/autogenerated_propget.h
+index 91695aa6b..102da360e 100644
+--- a/lib/nscss/src/select/autogenerated_propget.h
++++ b/lib/nscss/src/select/autogenerated_propget.h
+@@ -154,6 +154,20 @@ static inline uint8_t get_background_position(const css_computed_style *style,
+ #undef BACKGROUND_POSITION_SHIFT
+ #undef BACKGROUND_POSITION_MASK
+ 
++static inline uint8_t get_background_size(const css_computed_style *style,
++		css_fixed *length_a, css_unit *unit_a, css_fixed *length_b,
++		css_unit *unit_b)
++{
++	uint32_t bits = style->i.background_size;
++
++	*length_a = style->i.background_size_a;
++	*length_b = style->i.background_size_b;
++	*unit_a = bits >> 8;
++	*unit_b = (bits >> 3) & 0x1f;
++
++	return bits & 0x7;
++}
++
+ #define BACKGROUND_REPEAT_INDEX 13
+ #define BACKGROUND_REPEAT_SHIFT 14
+ #define BACKGROUND_REPEAT_MASK 0x1c000
+diff --git a/lib/nscss/src/select/autogenerated_propset.h b/lib/nscss/src/select/autogenerated_propset.h
+index 651e6ff02..21525c54b 100644
+--- a/lib/nscss/src/select/autogenerated_propset.h
++++ b/lib/nscss/src/select/autogenerated_propset.h
+@@ -160,6 +160,18 @@ static inline css_error set_background_position(css_computed_style *style,
+ #undef BACKGROUND_POSITION_SHIFT
+ #undef BACKGROUND_POSITION_MASK
+ 
++static inline css_error set_background_size(css_computed_style *style,
++		uint8_t type, css_fixed length_a, css_unit unit_a, css_fixed
++		length_b, css_unit unit_b)
++{
++	style->i.background_size = (uint32_t) type | (unit_b << 3) |
++			(unit_a << 8);
++	style->i.background_size_a = length_a;
++	style->i.background_size_b = length_b;
++
++	return CSS_OK;
++}
++
+ #define BACKGROUND_REPEAT_INDEX 13
+ #define BACKGROUND_REPEAT_SHIFT 14
+ #define BACKGROUND_REPEAT_MASK 0x1c000
+diff --git a/lib/nscss/src/select/calc.c b/lib/nscss/src/select/calc.c
+index ca829d500..05d53b2ba 100644
+--- a/lib/nscss/src/select/calc.c
++++ b/lib/nscss/src/select/calc.c
+@@ -239,6 +239,18 @@ css_error css_calculator_calculate(css_calculator *calc,
+ 			CALC_PUSH(u_left, v_left);
+ 			break;
+ 		}
++		case CALC_MIN: /* fallthrough */
++		case CALC_MAX: {
++			unit u_left, u_right;
++			css_fixed v_left, v_right;
++			CALC_POP(u_right, v_right);
++			CALC_POP(u_left, v_left);
++			if ((op == CALC_MIN) == (v_right < v_left)) {
++				v_left = v_right;
++			}
++			CALC_PUSH(u_left, v_left);
++			break;
++		}
+ 		case CALC_MULTIPLY: /* fallthrough */
+ 		case CALC_DIVIDE: {
+ 			unit u_left, u_right;
+@@ -292,3 +304,117 @@ css_error css_calculator_calculate(css_calculator *calc,
+ 
+ 	return CSS_OK;
+ }
++
++/***************************** Expressions **********************************/
++
++#define EXPR_MAX 8192
++
++static lwc_string **exprs;
++static size_t expr_count;
++
++/* Internal function, documented in calc.h */
++css_error css__calc_expr_add(lwc_string *expr, css_fixed *index)
++{
++	size_t i;
++
++	for (i = 0; i < expr_count; i++) {
++		if (exprs[i] == expr) {
++			lwc_string_unref(expr);
++			*index = i;
++			return CSS_OK;
++		}
++	}
++
++	if (expr_count % 64 == 0) {
++		lwc_string **more = NULL;
++
++		if (expr_count < EXPR_MAX) {
++			more = realloc(exprs,
++					(expr_count + 64) * sizeof(*exprs));
++		}
++		if (more == NULL) {
++			lwc_string_unref(expr);
++			return CSS_NOMEM;
++		}
++		exprs = more;
++	}
++
++	exprs[expr_count] = expr;
++	*index = expr_count++;
++
++	return CSS_OK;
++}
++
++/* Internal function, documented in calc.h */
++lwc_string *css__calc_expr_get(css_fixed index)
++{
++	return exprs[index];
++}
++
++/* Internal function, documented in calc.h */
++unsigned int css__calc_expr_flags(lwc_string *expr)
++{
++	const css_code_t *code = (const void *) lwc_string_data(expr);
++	unsigned int flags = 0;
++
++	while (*code != CALC_FINISH) {
++		switch (*code) {
++		case CALC_PUSH_NUMBER:
++			code += 2;
++			break;
++		case CALC_PUSH_VALUE:
++			switch (code[2]) {
++			case UNIT_PCT:
++				flags |= CALC_HAS_PCT;
++				break;
++			case UNIT_VH:
++			case UNIT_VW:
++			case UNIT_VI:
++			case UNIT_VB:
++			case UNIT_VMIN:
++			case UNIT_VMAX:
++				flags |= CALC_HAS_VIEWPORT;
++				break;
++			}
++			code += 3;
++			break;
++		default:
++			code++;
++			break;
++		}
++	}
++
++	return flags;
++}
++
++/* Exported function, documented in libcss/unit.h */
++bool css_unit_is_pct(css_fixed value, css_unit unit)
++{
++	return unit == CSS_UNIT_PCT || (unit == CSS_UNIT_CALC &&
++			(css__calc_expr_flags(css__calc_expr_get(value)) &
++			CALC_HAS_PCT) != 0);
++}
++
++/* Exported function, documented in libcss/unit.h */
++void css_unit_resolve_calc(const css_computed_style *style,
++		const css_unit_ctx *ctx, int available,
++		css_fixed *value, css_unit *unit)
++{
++	static css_calculator *calc;
++	css_unit u;
++	css_fixed v;
++
++	if (*unit != CSS_UNIT_CALC)
++		return;
++
++	if ((calc != NULL || css_calculator_create(&calc) == CSS_OK) &&
++			css_calculator_calculate(calc, ctx, available,
++					css__calc_expr_get(*value), style,
++					&u, &v) == CSS_OK && u == CSS_UNIT_PX) {
++		*value = v;
++		*unit = CSS_UNIT_PX;
++	} else {
++		*value = 0;
++		*unit = CSS_UNIT_PCT;
++	}
++}
+diff --git a/lib/nscss/src/select/calc.h b/lib/nscss/src/select/calc.h
+index 4f5fd4d56..af7c7adce 100644
+--- a/lib/nscss/src/select/calc.h
++++ b/lib/nscss/src/select/calc.h
+@@ -89,4 +89,32 @@ css_error css_calculator_calculate(css_calculator *calc,
+ 				   const css_computed_style *style,
+ 				   css_unit *unit_out, css_fixed *value_out);
+ 
++/**
++ * Keep an expression, so that computed styles can use its number
++ *
++ * Expressions are never forgotten, but equal ones are kept only once.
++ *
++ * \param expr   Bytecode of the expression, the reference is taken over
++ * \param index  Filled with number of the expression
++ * \return CSS_OK on success, CSS_NOMEM otherwise
++ */
++css_error css__calc_expr_add(lwc_string *expr, css_fixed *index);
++
++/** What an expression depends on */
++enum css_calc_flags {
++	CALC_HAS_PCT		= (1 << 0),
++	/** Size of the window, which can change later */
++	CALC_HAS_VIEWPORT	= (1 << 1)
++};
++
++/**
++ * Find what an expression depends on
++ */
++unsigned int css__calc_expr_flags(lwc_string *expr);
++
++/**
++ * Get an expression by its number
++ */
++lwc_string *css__calc_expr_get(css_fixed index);
++
+ #endif /* css_select_calc_h_ */
+diff --git a/lib/nscss/src/select/computed.c b/lib/nscss/src/select/computed.c
+index a62b39d52..bc0b09529 100644
+--- a/lib/nscss/src/select/computed.c
++++ b/lib/nscss/src/select/computed.c
+@@ -70,6 +70,35 @@ static css_error compute_absolute_length_pair(css_computed_style *style,
+ 				css_fixed len1, css_unit unit1,
+ 				css_fixed len2, css_unit unit2));
+ 
++/** Conversion context for the style whose absolute values are computed */
++static const css_unit_ctx *absolute_ctx;
++
++/**
++ * Compute value of calc() unless it needs a size which is not known now
++ *
++ * \param style  Style to process, its font size is absolute
++ * \param value  Length
++ * \param unit   Unit of the length
++ * \return true if the length has changed
++ */
++static bool resolve_calc(const css_computed_style *style, css_fixed *value,
++		css_unit *unit)
++{
++	css_fixed v = *value;
++	css_unit u = *unit;
++
++	if (u != CSS_UNIT_CALC)
++		return false;
++
++	if (css__calc_expr_flags(css__calc_expr_get(v)) != 0)
++		return false;
++
++	css_unit_resolve_calc(style, absolute_ctx, 0, &v, &u);
++
++	*value = v;
++	*unit = u;
++	return true;
++}
+ 
+ /**
+  * Create a computed style
+@@ -972,6 +1001,13 @@ uint8_t css_computed_min_width(const css_computed_style *style,
+ 	return min_width;
+ }
+ 
++uint8_t css_computed_background_size(const css_computed_style *style,
++		css_fixed *width, css_unit *wunit,
++		css_fixed *height, css_unit *hunit)
++{
++	return get_background_size(style, width, wunit, height, hunit);
++}
++
+ uint8_t css_computed_background_repeat(const css_computed_style *style)
+ {
+ 	return get_background_repeat(style);
+@@ -1379,6 +1415,19 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
+ 			&size.data.length.value,
+ 			&size.data.length.unit);
+ 
++	absolute_ctx = unit_ctx;
++
++	if (size.status == CSS_FONT_SIZE_DIMENSION &&
++			size.data.length.unit == CSS_UNIT_CALC) {
++		/* Both em and percentages are from the parent */
++		css_fixed em = css_unit_len2css_px(parent, unit_ctx,
++				INTTOFIX(1), CSS_UNIT_EM);
++
++		css_unit_resolve_calc(parent, unit_ctx, FIXTOINT(em),
++				&size.data.length.value,
++				&size.data.length.unit);
++	}
++
+ 	error = css_unit_compute_absolute_font_size(ref_length,
+ 			unit_ctx->root_style,
+ 			unit_ctx->font_size_default,
+@@ -1420,6 +1469,20 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
+ 	if (error != CSS_OK)
+ 		return error;
+ 
++	/* Fix up background-size */
++	{
++		css_fixed w = 0, h = 0;
++		css_unit wu = CSS_UNIT_PX, hu = CSS_UNIT_PX;
++		uint8_t type = get_background_size(style, &w, &wu, &h, &hu);
++		bool changed = resolve_calc(style, &w, &wu);
++
++		if (resolve_calc(style, &h, &hu) || changed) {
++			error = set_background_size(style, type, w, wu, h, hu);
++			if (error != CSS_OK)
++				return error;
++		}
++	}
++
+ 	/* Fix up background-color */
+ 	error = compute_absolute_color(style,
+ 			get_background_color,
+@@ -1739,6 +1802,7 @@ css_error compute_absolute_border_side_width(css_computed_style *style,
+ 		unit = CSS_UNIT_PX;
+ 		break;
+ 	case CSS_BORDER_WIDTH_WIDTH:
++		resolve_calc(style, &length, &unit);
+ 		if (unit == CSS_UNIT_EX) {
+ 			length = FMUL(length, ex_size->value);
+ 			unit = ex_size->unit;
+@@ -1786,6 +1850,8 @@ css_error compute_absolute_gap(css_computed_style *style,
+ 		unit = CSS_UNIT_PX;
+ 		break;
+ 	case CSS_COLUMN_GAP_SET:
++		if (resolve_calc(style, &length, &unit))
++			break;
+ 		if (unit != CSS_UNIT_EX)
+ 			return CSS_OK;
+ 		length = FMUL(length, ex_size->value);
+@@ -1867,6 +1933,7 @@ css_error compute_absolute_line_height(css_computed_style *style,
+ 	type = get_line_height(style, &length, &unit);
+ 
+ 	if (type == CSS_LINE_HEIGHT_DIMENSION) {
++		resolve_calc(style, &length, &unit);
+ 		if (unit == CSS_UNIT_EX) {
+ 			length = FMUL(length, ex_size->value);
+ 			unit = ex_size->unit;
+@@ -2004,6 +2071,7 @@ css_error compute_absolute_vertical_align(css_computed_style *style,
+ 	type = get_vertical_align(style, &length, &unit);
+ 
+ 	if (type == CSS_VERTICAL_ALIGN_SET) {
++		resolve_calc(style, &length, &unit);
+ 		if (unit == CSS_UNIT_EX) {
+ 			length = FMUL(length, ex_size->value);
+ 			unit = ex_size->unit;
+@@ -2039,6 +2107,9 @@ css_error compute_absolute_length(css_computed_style *style,
+ 
+ 	type = get(style, &length, &unit);
+ 
++	if (resolve_calc(style, &length, &unit))
++		return set(style, type, length, unit);
++
+ 	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_EX) {
+ 		length = FMUL(length, ex_size->value);
+ 		unit = ex_size->unit;
+@@ -2071,6 +2142,21 @@ css_error compute_absolute_length_calc(css_computed_style *style,
+ 
+ 	type = get(style, &length, &unit);
+ 
++	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_CALC) {
++		css_fixed value;
++
++		/* Other sizes have to wait until they are known */
++		if (css__calc_expr_flags(length.calc) == 0 &&
++				css_calculator_calculate(style->calc,
++				absolute_ctx, 0,
++				length.calc, style, &unit, &value) == CSS_OK &&
++				unit == CSS_UNIT_PX) {
++			length.value = value;
++			return set(style, type, length, unit);
++		}
++		return CSS_OK;
++	}
++
+ 	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_EX) {
+ 		length.value = FMUL(length.value, ex_size->value);
+ 		unit = ex_size->unit;
+@@ -2110,6 +2196,9 @@ css_error compute_absolute_length_pair(css_computed_style *style,
+ 		return CSS_OK;
+ 	}
+ 
++	resolve_calc(style, &length1, &unit1);
++	resolve_calc(style, &length2, &unit2);
++
+ 	if (unit1 == CSS_UNIT_EX) {
+ 		length1 = FMUL(length1, ex_size->value);
+ 		unit1 = ex_size->unit;
+diff --git a/lib/nscss/src/select/dispatch.c b/lib/nscss/src/select/dispatch.c
+index a8e1d1c4d..61ff048ba 100644
+--- a/lib/nscss/src/select/dispatch.c
++++ b/lib/nscss/src/select/dispatch.c
+@@ -526,5 +526,9 @@ struct prop_table prop_dispatch[CSS_N_PROPERTIES] = {
+ 	{
+ 		PROPERTY_FUNCS(row_gap),
+ 		0,
++	},
++	{
++		PROPERTY_FUNCS(background_size),
++		0,
+ 	}
+ };
+diff --git a/lib/nscss/src/select/hash.c b/lib/nscss/src/select/hash.c
+index 12e82aa97..13d400b38 100644
+--- a/lib/nscss/src/select/hash.c
++++ b/lib/nscss/src/select/hash.c
+@@ -80,7 +80,8 @@ static css_error _iterate_universal(
+ /* No bytecode if rule body is empty or wholly invalid --
+  * Only interested in rules with bytecode */
+ #define RULE_HAS_BYTECODE(r) \
+-	(((css_rule_selector *)(r->sel->rule))->style != NULL)
++	(((css_rule_selector *)(r->sel->rule))->style != NULL || \
++	((css_rule_selector *)(r->sel->rule))->variables != NULL)
+ 
+ 
+ /**
+diff --git a/lib/nscss/src/select/helpers.h b/lib/nscss/src/select/helpers.h
+index 19ff7de59..8b0f8973b 100644
+--- a/lib/nscss/src/select/helpers.h
++++ b/lib/nscss/src/select/helpers.h
+@@ -32,6 +32,7 @@ static inline css_unit css__to_css_unit(uint32_t u)
+ 	case UNIT_VMIN: return CSS_UNIT_VMIN;
+ 	case UNIT_VMAX: return CSS_UNIT_VMAX;
+ 	case UNIT_Q:    return CSS_UNIT_Q;
++	case UNIT_CALC_EXPR: return CSS_UNIT_CALC;
+ 	case UNIT_PCT:  return CSS_UNIT_PCT;
+ 	case UNIT_DEG:  return CSS_UNIT_DEG;
+ 	case UNIT_GRAD: return CSS_UNIT_GRAD;
+diff --git a/lib/nscss/src/select/properties/background_size.c b/lib/nscss/src/select/properties/background_size.c
+new file mode 100644
+index 000000000..592ad10bc
+--- /dev/null
++++ b/lib/nscss/src/select/properties/background_size.c
+@@ -0,0 +1,88 @@
++/*
++ * This file is part of LibCSS
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "select/propset.h"
++#include "select/propget.h"
++#include "utils/utils.h"
++
++#include "select/properties/properties.h"
++#include "select/properties/helpers.h"
++
++css_error css__cascade_background_size(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	uint16_t value = CSS_BACKGROUND_SIZE_INHERIT;
++	css_fixed length[2] = { 0, 0 };
++	uint32_t unit[2] = { UNIT_PX, UNIT_PX };
++
++	if (hasFlagValue(opv) == false) {
++		value = getValue(opv);
++
++		for (int i = 0; i < 2; i++) {
++			if (value != BACKGROUND_SIZE_SET_WH &&
++					value != BACKGROUND_SIZE_SET_W + i)
++				continue;
++			length[i] = *((css_fixed *) style->bytecode);
++			advance_bytecode(style, sizeof(length[i]));
++			unit[i] = *((uint32_t *) style->bytecode);
++			advance_bytecode(style, sizeof(unit[i]));
++		}
++	}
++
++	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,
++			getFlagValue(opv))) {
++		return set_background_size(state->computed, value,
++				length[0], css__to_css_unit(unit[0]),
++				length[1], css__to_css_unit(unit[1]));
++	}
++
++	return CSS_OK;
++}
++
++css_error css__set_background_size_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	return set_background_size(style, hint->status,
++		hint->data.position.h.value, hint->data.position.h.unit,
++		hint->data.position.v.value, hint->data.position.v.unit);
++}
++
++css_error css__initial_background_size(css_select_state *state)
++{
++	return set_background_size(state->computed, CSS_BACKGROUND_SIZE_AUTO,
++			0, CSS_UNIT_PX, 0, CSS_UNIT_PX);
++}
++
++css_error css__copy_background_size(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	css_fixed w = 0, h = 0;
++	css_unit wunit = CSS_UNIT_PX, hunit = CSS_UNIT_PX;
++	uint8_t type = get_background_size(from, &w, &wunit, &h, &hunit);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_background_size(to, type, w, wunit, h, hunit);
++}
++
++css_error css__compose_background_size(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	css_fixed w = 0, h = 0;
++	css_unit wunit = CSS_UNIT_PX, hunit = CSS_UNIT_PX;
++	uint8_t type = get_background_size(child, &w, &wunit, &h, &hunit);
++
++	return css__copy_background_size(
++			type == CSS_BACKGROUND_SIZE_INHERIT ? parent : child,
++			result);
++}
+diff --git a/lib/nscss/src/select/properties/helpers.c b/lib/nscss/src/select/properties/helpers.c
+index 0739c35b7..3a648277c 100644
+--- a/lib/nscss/src/select/properties/helpers.c
++++ b/lib/nscss/src/select/properties/helpers.c
+@@ -14,6 +14,7 @@
+ #include "select/propset.h"
+ #include "utils/utils.h"
+ 
++#include "select/calc.h"
+ #include "select/properties/helpers.h"
+ 
+ /******************************************************************************
+@@ -244,6 +245,8 @@ css_error css__cascade_length_auto_calc(uint32_t opv, css_style *style,
+ 			advance_bytecode(style, sizeof(length.value));
+ 			unit = css__to_css_unit(*((uint32_t *) style->bytecode));
+ 			advance_bytecode(style, sizeof(unit));
++			if (unit == CSS_UNIT_CALC)
++				length.calc = css__calc_expr_get(length.value);
+ 			break;
+ 		case BOTTOM_AUTO:
+ 			value = CSS_BOTTOM_AUTO;
+diff --git a/lib/nscss/src/select/properties/properties.h b/lib/nscss/src/select/properties/properties.h
+index b19cd174e..d7d8c5251 100644
+--- a/lib/nscss/src/select/properties/properties.h
++++ b/lib/nscss/src/select/properties/properties.h
+@@ -31,6 +31,7 @@ PROPERTY_FUNCS(background_color);
+ PROPERTY_FUNCS(background_image);
+ PROPERTY_FUNCS(background_position);
+ PROPERTY_FUNCS(background_repeat);
++PROPERTY_FUNCS(background_size);
+ PROPERTY_FUNCS(border_collapse);
+ PROPERTY_FUNCS(border_spacing);
+ PROPERTY_FUNCS(border_top_color);
+diff --git a/lib/nscss/src/select/select.c b/lib/nscss/src/select/select.c
+index 9e4e384ac..a4a3183e5 100644
+--- a/lib/nscss/src/select/select.c
++++ b/lib/nscss/src/select/select.c
+@@ -62,6 +62,9 @@ struct css_select_ctx {
+ 
+ 	/* Interned default style */
+ 	css_computed_style *default_style;
++
++	/** Styles with variables that were replaced */
++	css_variable_cache *cache;
+ };
+ 
+ /**
+@@ -125,6 +128,9 @@ static css_error match_detail(css_select_ctx *ctx, void *node,
+ 		const css_selector_detail *detail, css_select_state *state,
+ 		bool *match, css_pseudo_element *pseudo_element);
+ static css_error cascade_style(const css_style *style, css_select_state *state);
++static css_error add_matched(css_select_state *state,
++		const css_rule_selector *rule);
++static css_error cascade_matched(css_select_state *state, void *parent);
+ 
+ static css_error select_font_faces_from_sheet(
+ 		const css_stylesheet *sheet,
+@@ -176,6 +182,8 @@ static void css__destroy_node_data(struct css_node_data *node_data)
+ 		}
+ 	}
+ 
++	css__variables_unref(node_data->variables);
++
+ 	free(node_data);
+ }
+ 
+@@ -291,6 +299,7 @@ css_error css_select_ctx_destroy(css_select_ctx *ctx)
+ 	}
+ 
+ 	css_calculator_unref(ctx->calc);
++	css__variable_cache_destroy(ctx->cache);
+ 
+ 	free(ctx);
+ 
+@@ -409,6 +418,10 @@ css_error css_select_ctx_remove_sheet(css_select_ctx *ctx,
+ 
+ 	css__mq_query_destroy(ctx->sheets[index].media);
+ 
++	/* Its styles could be mistaken for those of another sheet */
++	css__variable_cache_destroy(ctx->cache);
++	ctx->cache = NULL;
++
+ 	ctx->n_sheets--;
+ 
+ 	memmove(&ctx->sheets[index], &ctx->sheets[index + 1],
+@@ -1031,6 +1044,11 @@ static void css_select__finalise_selection_state(
+ 		}
+ 	}
+ 
++	for (uint32_t i = 0; i < CSS_PSEUDO_ELEMENT_COUNT; i++) {
++		css__variable_list_destroy(state->declared[i]);
++	}
++	free(state->matched);
++
+ 	lwc_string_unref(state->id);
+ 	lwc_string_unref(state->element.ns);
+ 	lwc_string_unref(state->element.name);
+@@ -1301,6 +1319,8 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
+ 			state.results->styles[i] =
+ 					css__computed_style_ref(styles[i]);
+ 		}
++		state.node_data->variables =
++				css__variables_ref(share->variables);
+ #ifdef DEBUG_STYLE_SHARING
+ 		printf("style:\t%s\tSHARED!\n",
+ 				lwc_string_data(state.element.name));
+@@ -1404,12 +1424,24 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
+ 			state.current_origin = CSS_ORIGIN_AUTHOR;
+ 			state.current_specificity = UINT32_MAX;
+ 
+-			error = cascade_style(sel->style, &state);
++			error = add_matched(&state, sel);
++			if (error != CSS_OK)
++				goto cleanup;
++		} else if (sel->variables != NULL) {
++			state.current_pseudo = CSS_PSEUDO_ELEMENT_NONE;
++			state.current_specificity = UINT32_MAX;
++			error = add_matched(&state, sel);
+ 			if (error != CSS_OK)
+ 				goto cleanup;
+ 		}
+ 	}
+ 
++	/* All rules are known, so custom properties are known as well */
++	state.cache = &ctx->cache;
++	error = cascade_matched(&state, parent);
++	if (error != CSS_OK)
++		goto cleanup;
++
+ 	/* Fix up any remaining unset properties. */
+ 
+ 	/* Base element */
+@@ -1560,7 +1592,7 @@ css_error css_select_results_destroy(css_select_results *results)
+  * \param ctx          Selection context
+  * \param media        Currently active media spec
+  * \param unit_ctx     Current unit conversion context.
+- * \param font_family  Font family to search for
++ * \param font_family  Font family to search for, NULL for all of them
+  * \param result       Pointer to location to receive result
+  * \return CSS_OK on success, appropriate error otherwise.
+  */
+@@ -1575,7 +1607,7 @@ css_error css_select_font_faces(css_select_ctx *ctx,
+ 	css_select_font_faces_state state;
+ 	uint32_t n_font_faces;
+ 
+-	if (ctx == NULL || font_family == NULL || result == NULL)
++	if (ctx == NULL || result == NULL)
+ 		return CSS_BADPARM;
+ 
+ 	memset(&state, 0, sizeof(css_select_font_faces_state));
+@@ -1814,11 +1846,17 @@ static css_error _select_font_face_from_rule(
+ 			state->unit_ctx, state->media, str)) {
+ 		bool correct_family = false;
+ 
+-		if (lwc_string_isequal(
++		if (state->font_family == NULL) {
++			correct_family = rule->font_face != NULL &&
++				rule->font_face->font_family != NULL;
++		} else if (lwc_string_isequal(
+ 				rule->font_face->font_family,
+ 				state->font_family,
+-				&correct_family) == lwc_error_ok &&
+-				correct_family) {
++				&correct_family) != lwc_error_ok) {
++			correct_family = false;
++		}
++
++		if (correct_family) {
+ 			css_select_font_faces_list *faces = NULL;
+ 			const css_font_face **new_faces;
+ 			uint32_t index;
+@@ -2250,6 +2288,11 @@ css_error match_selector_chain(css_select_ctx *ctx,
+ 	state->current_pseudo = pseudo;
+ 	state->computed = state->results->styles[pseudo];
+ 
++	if (state->current_origin == CSS_ORIGIN_AUTHOR) {
++		return add_matched(state,
++				(css_rule_selector *) selector->rule);
++	}
++
+ 	return cascade_style(((css_rule_selector *) selector->rule)->style,
+ 			state);
+ }
+@@ -2743,8 +2786,124 @@ css_error match_detail(css_select_ctx *ctx, void *node,
+ 	return error;
+ }
+ 
++/** Remember a rule that matched, custom properties are not known yet */
++css_error add_matched(css_select_state *state, const css_rule_selector *rule)
++{
++	css_matched_style *m;
++
++	if (rule->variables != NULL) {
++		css_error error = css__variables_declare(
++				&state->declared[state->current_pseudo],
++				rule->variables, state->current_specificity);
++		if (error != CSS_OK)
++			return error;
++	}
++
++	if (rule->style == NULL)
++		return CSS_OK;
++
++	if (state->n_matched == state->matched_allocated) {
++		uint32_t n = state->matched_allocated * 2 + 32;
++
++		m = realloc(state->matched, n * sizeof(*m));
++		if (m == NULL)
++			return CSS_NOMEM;
++		state->matched = m;
++		state->matched_allocated = n;
++	}
++
++	m = &state->matched[state->n_matched++];
++	m->style = rule->style;
++	m->specificity = state->current_specificity;
++	m->pseudo = state->current_pseudo;
++
++	return CSS_OK;
++}
++
++/** Compute custom properties and cascade styles of all author rules */
++css_error cascade_matched(css_select_state *state, void *parent)
++{
++	css_variables *variables[CSS_PSEUDO_ELEMENT_COUNT] = { NULL };
++	struct css_node_data *parent_data = NULL;
++	css_error error = CSS_OK;
++	uint32_t i;
++
++	if (parent != NULL) {
++		error = state->handler->get_libcss_node_data(state->pw, parent,
++				(void **) (void *) &parent_data);
++		if (error != CSS_OK)
++			return error;
++	}
++
++	/* Pseudo elements inherit from the node */
++	for (i = 0; i < CSS_PSEUDO_ELEMENT_COUNT; i++) {
++		css_variables *from = i != CSS_PSEUDO_ELEMENT_NONE ?
++				variables[CSS_PSEUDO_ELEMENT_NONE] :
++				parent_data != NULL ? parent_data->variables :
++				NULL;
++		css_variable_list *list = state->declared[i];
++
++		state->declared[i] = NULL;
++		error = css__variables_compute(list, from, &variables[i]);
++		if (error != CSS_OK)
++			goto cleanup;
++	}
++
++	state->current_origin = CSS_ORIGIN_AUTHOR;
++	for (i = 0; i < state->n_matched; i++) {
++		const css_matched_style *m = &state->matched[i];
++
++		state->current_specificity = m->specificity;
++		state->current_pseudo = m->pseudo;
++		state->computed = state->results->styles[m->pseudo];
++		state->variables = variables[m->pseudo];
++
++		error = cascade_style(m->style, state);
++		if (error != CSS_OK)
++			goto cleanup;
++	}
++
++	state->node_data->variables =
++			css__variables_ref(variables[CSS_PSEUDO_ELEMENT_NONE]);
++
++cleanup:
++	state->variables = NULL;
++	for (i = 0; i < CSS_PSEUDO_ELEMENT_COUNT; i++)
++		css__variables_unref(variables[i]);
++
++	return error;
++}
++
++/** Cascade a declaration with var() in its value */
++static css_error cascade_with_variables(css_style *s, bool important,
++		css_select_state *state)
++{
++	const css_style *style;
++	lwc_string *name, *value;
++	css_error error;
++
++	css__stylesheet_string_get(s->sheet, s->bytecode[0], &name);
++	css__stylesheet_string_get(s->sheet, s->bytecode[1], &value);
++	advance_bytecode(s, 2 * sizeof(css_code_t));
++
++	/* Sheets of user agents and users cannot use them */
++	if (state->cache == NULL)
++		return CSS_OK;
++
++	error = css__variables_style(state->cache, s->sheet, name, value,
++			important, state->variables, &style);
++	if (error != CSS_OK || style == NULL)
++		return error == CSS_NOMEM ? error : CSS_OK;
++
++	return cascade_style(style, state);
++}
++
+ css_error cascade_style(const css_style *style, css_select_state *state)
+ {
++	/* The rule can have only custom properties */
++	if (style == NULL)
++		return CSS_OK;
++
+ 	css_style s = *style;
+ 
+ 	while (s.used > 0) {
+@@ -2756,6 +2915,14 @@ css_error cascade_style(const css_style *style, css_select_state *state)
+ 
+ 		op = getOpcode(opv);
+ 
++		if ((uint32_t) op == CSS_OP_WITH_VARIABLES) {
++			error = cascade_with_variables(&s, isImportant(opv),
++					state);
++			if (error != CSS_OK)
++				return error;
++			continue;
++		}
++
+ 		error = prop_dispatch[op].cascade(opv, &s, state);
+ 		if (error != CSS_OK)
+ 			return error;
+diff --git a/lib/nscss/src/select/select.h b/lib/nscss/src/select/select.h
+index 5170e5826..6209b04a2 100644
+--- a/lib/nscss/src/select/select.h
++++ b/lib/nscss/src/select/select.h
+@@ -14,6 +14,7 @@
+ #include <libcss/select.h>
+ 
+ #include "stylesheet.h"
++#include "select/variables.h"
+ 
+ /**
+  * Item in the reject cache (only class and id types are valid)
+@@ -56,8 +57,16 @@ struct css_node_data {
+ 	css_select_results partial;
+ 	css_bloom *bloom;
+ 	css_node_flags flags;
++	css_variables *variables;	/**< Custom properties or NULL */
+ };
+ 
++/** Style of an author rule that matched, it waits for custom properties */
++typedef struct css_matched_style {
++	const css_style *style;
++	uint32_t specificity;
++	css_pseudo_element pseudo;
++} css_matched_style;
++
+ struct revert_data {
+ 	prop_state props[CSS_N_PROPERTIES][CSS_PSEUDO_ELEMENT_COUNT];
+ 	css_computed_style *style[CSS_PSEUDO_ELEMENT_COUNT];
+@@ -96,6 +105,15 @@ typedef struct css_select_state {
+ 
+ 	struct css_node_data *node_data;	/* Data we'll store on node */
+ 
++	css_matched_style *matched;	/* Styles of matching author rules */
++	uint32_t n_matched;		/* Number of them */
++	uint32_t matched_allocated;	/* Space for them */
++
++	/* Custom properties declared for the node and its pseudo elements */
++	css_variable_list *declared[CSS_PSEUDO_ELEMENT_COUNT];
++	const css_variables *variables;	/* Those for the current element */
++	css_variable_cache **cache;	/* Where parsed styles are kept */
++
+ 	prop_state props[CSS_N_PROPERTIES][CSS_PSEUDO_ELEMENT_COUNT];
+ } css_select_state;
+ 
+diff --git a/lib/nscss/src/select/unit.c b/lib/nscss/src/select/unit.c
+index e6066ad57..496192ef6 100644
+--- a/lib/nscss/src/select/unit.c
++++ b/lib/nscss/src/select/unit.c
+@@ -338,9 +338,11 @@ css_fixed css_unit_len2px_mq(
+ css_fixed css_unit_len2css_px(
+ 		const css_computed_style *style,
+ 		const css_unit_ctx *ctx,
+-		const css_fixed length,
+-		const css_unit unit)
++		css_fixed length,
++		css_unit unit)
+ {
++	css_unit_resolve_calc(style, ctx, 0, &length, &unit);
++
+ 	return css_unit__len2px(
+ 			ctx->measure,
+ 			style,
+@@ -358,10 +360,14 @@ css_fixed css_unit_len2css_px(
+ css_fixed css_unit_len2device_px(
+ 		const css_computed_style *style,
+ 		const css_unit_ctx *ctx,
+-		const css_fixed length,
+-		const css_unit unit)
++		css_fixed length,
++		css_unit unit)
+ {
+-	css_fixed px = css_unit__len2px(
++	css_fixed px;
++
++	css_unit_resolve_calc(style, ctx, 0, &length, &unit);
++
++	px = css_unit__len2px(
+ 			ctx->measure,
+ 			style,
+ 			ctx->root_style,
+diff --git a/lib/nscss/src/select/variables.c b/lib/nscss/src/select/variables.c
+new file mode 100644
+index 000000000..17bef5432
+--- /dev/null
++++ b/lib/nscss/src/select/variables.c
+@@ -0,0 +1,616 @@
++/*
++ * This file is part of LibCSS
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++/** \file Custom properties and var()
++ *
++ * Values are kept as text. A declaration with var() is parsed when it is
++ * known what the variables are, see CSS Custom Properties for Cascading
++ * Variables Module Level 1.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++
++#include "bytecode/bytecode.h"
++#include "select/variables.h"
++#include "utils/utils.h"
++
++/** Replaced text cannot be longer, it could grow without limits */
++#define TEXT_MAX 32768
++
++/** Depth of var() in fallbacks and other variables */
++#define DEPTH_MAX 32
++
++/** The cache is forgotten when it has so many styles */
++#define CACHE_MAX 1024
++#define CACHE_BINS 256
++
++typedef struct css_variable {
++	lwc_string *name;
++	/** NULL if the value is not valid */
++	lwc_string *value;
++} css_variable;
++
++struct css_variables {
++	uint32_t refcount;
++	css_variables *parent;
++	uint32_t count;
++	css_variable items[];
++};
++
++typedef struct declared {
++	css_variable var;
++	uint32_t specificity;
++	bool important;
++	enum { WAITING, COMPUTING, COMPUTED } state;
++} declared;
++
++struct css_variable_list {
++	uint32_t count;
++	uint32_t allocated;
++	declared *items;
++};
++
++typedef struct cached {
++	struct cached *next;
++	/** Sheet that owns the style, NULL if the text was not valid */
++	css_stylesheet *sheet;
++	/** Sheet with the declaration, addresses are relative to it */
++	const css_stylesheet *origin;
++	lwc_string *text;
++} cached;
++
++struct css_variable_cache {
++	uint32_t count;
++	cached *bins[CACHE_BINS];
++};
++
++/** Text which grows */
++typedef struct text {
++	char *data;
++	size_t len;
++	size_t allocated;
++	css_error error;
++} text;
++
++/** Where variables are looked for */
++typedef struct scope {
++	/** Declared ones, they are computed on demand, or NULL */
++	css_variable_list *list;
++	const css_variables *variables;
++} scope;
++
++/** Allocation failures and too long texts are remembered */
++static void text_append(text *t, const char *data, size_t len)
++{
++	if (t->error != CSS_OK)
++		return;
++
++	if (len > TEXT_MAX || t->len + len > TEXT_MAX) {
++		t->error = CSS_INVALID;
++		return;
++	}
++
++	if (t->len + len > t->allocated) {
++		size_t size = (t->len + len) * 2 + 64;
++		char *more = realloc(t->data, size);
++
++		if (more == NULL) {
++			t->error = CSS_NOMEM;
++			return;
++		}
++		t->data = more;
++		t->allocated = size;
++	}
++
++	if (len > 0)
++		memcpy(t->data + t->len, data, len);
++	t->len += len;
++}
++
++static bool is_name(char c)
++{
++	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++			(c >= '0' && c <= '9') || c == '-' || c == '_' ||
++			(unsigned char) c >= 0x80;
++}
++
++static bool is_space(char c)
++{
++	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
++}
++
++/** Skip a string in quotes, i is at the first quote */
++static size_t skip_string(const char *s, size_t len, size_t i)
++{
++	char quote = s[i++];
++
++	while (i < len && s[i] != quote)
++		i += s[i] == '\\' ? 2 : 1;
++
++	return i < len ? i + 1 : len;
++}
++
++static css_error substitute(scope *sc, const char *s, size_t len, text *out,
++		int depth);
++
++/** Compute a declared variable, its value is NULL if it is not valid */
++static css_error compute(scope *sc, declared *d, int depth)
++{
++	text t = { 0 };
++	lwc_string *value = NULL;
++	css_error error;
++
++	if (d->state == COMPUTED)
++		return CSS_OK;
++
++	if (d->state == COMPUTING)
++		return CSS_INVALID; /* It depends on itself */
++
++	d->state = COMPUTING;
++
++	error = d->var.value == NULL ? CSS_INVALID :
++			substitute(sc, lwc_string_data(d->var.value),
++			lwc_string_length(d->var.value), &t, depth);
++	if (error == CSS_OK) {
++		error = css_error_from_lwc_error(lwc_intern_string(
++				t.data != NULL ? t.data : "", t.len, &value));
++	}
++	free(t.data);
++
++	if (error == CSS_NOMEM)
++		return error;
++
++	lwc_string_unref(d->var.value);
++	d->var.value = value;
++	d->state = COMPUTED;
++
++	return CSS_OK;
++}
++
++/** Find value of a variable, NULL if there is none or it is not valid */
++static css_error lookup(scope *sc, lwc_string *name, int depth,
++		lwc_string **value)
++{
++	const css_variables *v;
++	css_error error;
++	uint32_t i;
++
++	*value = NULL;
++
++	if (sc->list != NULL) {
++		for (i = 0; i < sc->list->count; i++) {
++			declared *d = &sc->list->items[i];
++
++			if (d->var.name != name)
++				continue;
++
++			error = compute(sc, d, depth + 1);
++			if (error == CSS_OK)
++				*value = d->var.value;
++			return error == CSS_NOMEM ? error : CSS_OK;
++		}
++	}
++
++	for (v = sc->variables; v != NULL; v = v->parent) {
++		for (i = 0; i < v->count; i++) {
++			if (v->items[i].name == name) {
++				*value = v->items[i].value;
++				return CSS_OK;
++			}
++		}
++	}
++
++	return CSS_OK;
++}
++
++/** Replace every var() in a text */
++static css_error substitute(scope *sc, const char *s, size_t len, text *out,
++		int depth)
++{
++	size_t start = 0;
++	size_t i = 0;
++
++	if (depth > DEPTH_MAX)
++		return CSS_INVALID;
++
++	while (i < len) {
++		size_t name, name_end, end, comma;
++		lwc_string *n, *value;
++		css_error error;
++		int nested = 0;
++
++		if (s[i] == '"' || s[i] == '\'') {
++			i = skip_string(s, len, i);
++			continue;
++		}
++		if (i + 4 > len || strncasecmp(s + i, "var(", 4) != 0 ||
++				(i > 0 && is_name(s[i - 1]))) {
++			i++;
++			continue;
++		}
++
++		text_append(out, s + start, i - start);
++
++		/* Name, then the end or a comma and a fallback */
++		name = i + 4;
++		while (name < len && is_space(s[name]))
++			name++;
++		name_end = name;
++		while (name_end < len && is_name(s[name_end]))
++			name_end++;
++
++		comma = name_end;
++		while (comma < len && is_space(s[comma]))
++			comma++;
++
++		for (end = comma; end < len; end++) {
++			if (s[end] == '"' || s[end] == '\'') {
++				end = skip_string(s, len, end) - 1;
++			} else if (s[end] == '(') {
++				nested++;
++			} else if (s[end] == ')' && nested-- == 0) {
++				break;
++			}
++		}
++		if (end >= len || name_end - name < 3 ||
++				(comma != end && s[comma] != ','))
++			return CSS_INVALID;
++
++		if (lwc_intern_string(s + name, name_end - name, &n) !=
++				lwc_error_ok)
++			return CSS_NOMEM;
++
++		error = lookup(sc, n, depth, &value);
++		lwc_string_unref(n);
++		if (error != CSS_OK)
++			return error;
++
++		if (value != NULL) {
++			text_append(out, lwc_string_data(value),
++					lwc_string_length(value));
++		} else if (comma != end) {
++			error = substitute(sc, s + comma + 1, end - comma - 1,
++					out, depth + 1);
++			if (error != CSS_OK)
++				return error;
++		} else {
++			return CSS_INVALID;
++		}
++
++		i = start = end + 1;
++	}
++
++	text_append(out, s + start, len - start);
++
++	return out->error;
++}
++
++/* Internal function, documented in variables.h */
++css_variables *css__variables_ref(css_variables *variables)
++{
++	if (variables != NULL)
++		variables->refcount++;
++
++	return variables;
++}
++
++/* Internal function, documented in variables.h */
++void css__variables_unref(css_variables *variables)
++{
++	while (variables != NULL && --variables->refcount == 0) {
++		css_variables *parent = variables->parent;
++
++		for (uint32_t i = 0; i < variables->count; i++) {
++			lwc_string_unref(variables->items[i].name);
++			lwc_string_unref(variables->items[i].value);
++		}
++		free(variables);
++		variables = parent;
++	}
++}
++
++/* Internal function, documented in variables.h */
++css_error css__variables_declare(css_variable_list **list,
++		const css_style *style, uint32_t specificity)
++{
++	if (*list == NULL) {
++		*list = calloc(1, sizeof(**list));
++		if (*list == NULL)
++			return CSS_NOMEM;
++	}
++
++	for (uint32_t i = 0; i + 2 < style->used; i += 3) {
++		bool important = isImportant(style->bytecode[i]);
++		css_variable_list *l = *list;
++		lwc_string *name, *value;
++		declared *d = NULL;
++		uint32_t j;
++
++		css__stylesheet_string_get(style->sheet,
++				style->bytecode[i + 1], &name);
++		css__stylesheet_string_get(style->sheet,
++				style->bytecode[i + 2], &value);
++
++		for (j = 0; j < l->count && d == NULL; j++) {
++			if (l->items[j].var.name == name)
++				d = &l->items[j];
++		}
++
++		if (d != NULL) {
++			if (d->important && !important)
++				continue;
++			if (d->important == important &&
++					d->specificity > specificity)
++				continue;
++			lwc_string_unref(d->var.value);
++		} else {
++			if (l->count == l->allocated) {
++				uint32_t n = l->allocated * 2 + 16;
++				declared *more = realloc(l->items,
++						n * sizeof(*more));
++
++				if (more == NULL)
++					return CSS_NOMEM;
++				l->items = more;
++				l->allocated = n;
++			}
++			d = &l->items[l->count++];
++			d->var.name = lwc_string_ref(name);
++		}
++		d->var.value = lwc_string_ref(value);
++		d->specificity = specificity;
++		d->important = important;
++		d->state = WAITING;
++	}
++
++	return CSS_OK;
++}
++
++/** Is the value a keyword? */
++static bool is_keyword(lwc_string *value, const char *keyword)
++{
++	return value != NULL && lwc_string_length(value) == strlen(keyword) &&
++			strncasecmp(lwc_string_data(value), keyword,
++			strlen(keyword)) == 0;
++}
++
++/* Internal function, documented in variables.h */
++css_error css__variables_compute(css_variable_list *list,
++		css_variables *parent, css_variables **result)
++{
++	scope sc = { list, parent };
++	css_variables *v;
++	uint32_t i;
++
++	*result = NULL;
++
++	if (list == NULL) {
++		*result = css__variables_ref(parent);
++		return CSS_OK;
++	}
++
++	/* Keywords for every property */
++	for (i = 0; i < list->count; i++) {
++		css_variable *var = &list->items[i].var;
++
++		if (is_keyword(var->value, "initial")) {
++			lwc_string_unref(var->value);
++			var->value = NULL;
++		} else if (is_keyword(var->value, "inherit") ||
++				is_keyword(var->value, "unset") ||
++				is_keyword(var->value, "revert")) {
++			lwc_string_unref(var->name);
++			lwc_string_unref(var->value);
++			list->items[i--] = list->items[--list->count];
++		}
++	}
++
++	v = malloc(sizeof(*v) + list->count * sizeof(v->items[0]));
++	if (v == NULL) {
++		css__variable_list_destroy(list);
++		return CSS_NOMEM;
++	}
++
++	for (i = 0; i < list->count; i++) {
++		if (compute(&sc, &list->items[i], 0) != CSS_OK) {
++			free(v);
++			css__variable_list_destroy(list);
++			return CSS_NOMEM;
++		}
++	}
++
++	v->refcount = 1;
++	v->parent = css__variables_ref(parent);
++	v->count = list->count;
++	for (i = 0; i < list->count; i++)
++		v->items[i] = list->items[i].var;
++
++	/* References went to the result */
++	list->count = 0;
++	css__variable_list_destroy(list);
++
++	*result = v;
++	return CSS_OK;
++}
++
++/* Internal function, documented in variables.h */
++void css__variable_list_destroy(css_variable_list *list)
++{
++	if (list == NULL)
++		return;
++
++	for (uint32_t i = 0; i < list->count; i++) {
++		lwc_string_unref(list->items[i].var.name);
++		lwc_string_unref(list->items[i].var.value);
++	}
++	free(list->items);
++	free(list);
++}
++
++static void cache_clear(css_variable_cache *cache)
++{
++	for (int i = 0; i < CACHE_BINS; i++) {
++		while (cache->bins[i] != NULL) {
++			cached *c = cache->bins[i];
++
++			cache->bins[i] = c->next;
++			if (c->sheet != NULL)
++				css_stylesheet_destroy(c->sheet);
++			lwc_string_unref(c->text);
++			free(c);
++		}
++	}
++	cache->count = 0;
++}
++
++/* Internal function, documented in variables.h */
++void css__variable_cache_destroy(css_variable_cache *cache)
++{
++	if (cache != NULL) {
++		cache_clear(cache);
++		free(cache);
++	}
++}
++
++/** Get the only style of a sheet with a declaration, NULL if it had none */
++static const css_style *sheet_style(const css_stylesheet *sheet)
++{
++	if (sheet == NULL || sheet->rule_list == NULL ||
++			sheet->rule_list->type != CSS_RULE_SELECTOR)
++		return NULL;
++
++	return ((const css_rule_selector *) sheet->rule_list)->style;
++}
++
++/** Parse a declaration in the same way as if it was in the sheet */
++static css_error parse_declaration(const css_stylesheet *origin,
++		const char *data, size_t len, css_stylesheet **result)
++{
++	css_stylesheet_params params = {
++		.params_version = CSS_STYLESHEET_PARAMS_VERSION_1,
++		.level = origin->level,
++		.charset = "UTF-8",
++		.url = origin->url,
++		.title = NULL,
++		.allow_quirks = origin->quirks_allowed,
++		.inline_style = true,
++		.resolve = origin->resolve,
++		.resolve_pw = origin->resolve_pw,
++		.color = origin->color,
++		.color_pw = origin->color_pw,
++		.font = origin->font,
++		.font_pw = origin->font_pw,
++	};
++	css_stylesheet *sheet;
++	css_error error;
++
++	*result = NULL;
++
++	error = css_stylesheet_create(&params, &sheet);
++	if (error != CSS_OK)
++		return error;
++
++	error = css_stylesheet_append_data(sheet, (const uint8_t *) data, len);
++	if (error == CSS_OK || error == CSS_NEEDDATA)
++		error = css_stylesheet_data_done(sheet);
++
++	if (error == CSS_NOMEM) {
++		css_stylesheet_destroy(sheet);
++		return error;
++	}
++	if (sheet_style(sheet) == NULL) {
++		css_stylesheet_destroy(sheet);
++		return CSS_OK;
++	}
++
++	*result = sheet;
++	return CSS_OK;
++}
++
++/* Internal function, documented in variables.h */
++css_error css__variables_style(css_variable_cache **cache,
++		const css_stylesheet *sheet, lwc_string *property,
++		lwc_string *value, bool important,
++		const css_variables *variables, const css_style **style)
++{
++	const css_stylesheet *origin = sheet->inline_style ? NULL : sheet;
++	scope sc = { NULL, variables };
++	text t = { 0 };
++	lwc_string *key;
++	css_error error;
++	cached *c, **bin;
++
++	*style = NULL;
++
++	if (*cache == NULL) {
++		*cache = calloc(1, sizeof(**cache));
++		if (*cache == NULL)
++			return CSS_NOMEM;
++	}
++
++	text_append(&t, lwc_string_data(property),
++			lwc_string_length(property));
++	text_append(&t, ":", 1);
++	error = substitute(&sc, lwc_string_data(value),
++			lwc_string_length(value), &t, 0);
++	if (error == CSS_INVALID) {
++		/* The declaration is still there, but it has no value */
++		t.error = CSS_OK;
++		t.len = lwc_string_length(property) + 1;
++		text_append(&t, "unset", 5);
++		error = t.error;
++	}
++	if (error == CSS_OK && important)
++		text_append(&t, " !important", 11);
++	if (error == CSS_OK)
++		error = t.error;
++	if (error == CSS_OK) {
++		error = css_error_from_lwc_error(lwc_intern_string(t.data,
++				t.len, &key));
++	}
++	if (error != CSS_OK) {
++		free(t.data);
++		return error;
++	}
++
++	bin = &(*cache)->bins[lwc_string_hash_value(key) % CACHE_BINS];
++	for (c = *bin; c != NULL; c = c->next) {
++		if (c->text == key && c->origin == origin)
++			break;
++	}
++
++	if (c == NULL) {
++		if ((*cache)->count >= CACHE_MAX)
++			cache_clear(*cache);
++
++		c = calloc(1, sizeof(*c));
++		if (c == NULL)
++			error = CSS_NOMEM;
++		else
++			error = parse_declaration(sheet, t.data, t.len,
++					&c->sheet);
++		if (error != CSS_OK) {
++			free(c);
++			lwc_string_unref(key);
++			free(t.data);
++			return error;
++		}
++		c->origin = origin;
++		c->text = lwc_string_ref(key);
++		c->next = *bin;
++		*bin = c;
++		(*cache)->count++;
++	}
++
++	*style = sheet_style(c->sheet);
++
++	lwc_string_unref(key);
++	free(t.data);
++	return CSS_OK;
++}
+diff --git a/lib/nscss/src/select/variables.h b/lib/nscss/src/select/variables.h
+new file mode 100644
+index 000000000..f092c7492
+--- /dev/null
++++ b/lib/nscss/src/select/variables.h
+@@ -0,0 +1,77 @@
++/*
++ * This file is part of LibCSS
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++/** \file Custom properties and var() */
++
++#ifndef css_select_variables_h_
++#define css_select_variables_h_
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#include <libwapcaplet/libwapcaplet.h>
++
++#include "stylesheet.h"
++
++/** Custom properties of a node, those of its ancestors follow */
++typedef struct css_variables css_variables;
++
++/** Custom properties declared for a node, not computed yet */
++typedef struct css_variable_list css_variable_list;
++
++/** Styles which were parsed after the variables had been replaced */
++typedef struct css_variable_cache css_variable_cache;
++
++css_variables *css__variables_ref(css_variables *variables);
++void css__variables_unref(css_variables *variables);
++
++/**
++ * Add declarations of custom properties from a rule.
++ *
++ * Rules have to be added in the order of the sheets.
++ *
++ * \param list         Updated list, it is created if it is NULL
++ * \param style        Declarations, see css_rule_selector
++ * \param specificity  Specificity of the rule
++ * \return CSS_OK on success, CSS_NOMEM otherwise
++ */
++css_error css__variables_declare(css_variable_list **list,
++		const css_style *style, uint32_t specificity);
++
++/**
++ * Compute custom properties of a node
++ *
++ * \param list    Declared properties or NULL, it is destroyed
++ * \param parent  Inherited ones or NULL
++ * \param result  Filled with a reference, which can be NULL
++ * \return CSS_OK on success, CSS_NOMEM otherwise
++ */
++css_error css__variables_compute(css_variable_list *list,
++		css_variables *parent, css_variables **result);
++
++void css__variable_list_destroy(css_variable_list *list);
++
++/**
++ * Get bytecode for a declaration with var()
++ *
++ * \param cache      Styles that were parsed before, created if it is NULL
++ * \param sheet      Sheet with the declaration
++ * \param property   Name of the property
++ * \param value      Value as text
++ * \param important  Is it !important?
++ * \param variables  Custom properties of the node or NULL
++ * \param style      Filled with style owned by the cache or NULL
++ * \return CSS_OK on success, CSS_NOMEM otherwise
++ */
++css_error css__variables_style(css_variable_cache **cache,
++		const css_stylesheet *sheet, lwc_string *property,
++		lwc_string *value, bool important,
++		const css_variables *variables, const css_style **style);
++
++void css__variable_cache_destroy(css_variable_cache *cache);
++
++#endif
+diff --git a/lib/nscss/src/stylesheet.c b/lib/nscss/src/stylesheet.c
+index b17f1dd66..a623af01d 100644
+--- a/lib/nscss/src/stylesheet.c
++++ b/lib/nscss/src/stylesheet.c
+@@ -1140,6 +1140,9 @@ css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule)
+ 
+ 		if (s->style != NULL)
+ 			css__stylesheet_style_destroy(s->style);
++
++		if (s->variables != NULL)
++			css__stylesheet_style_destroy(s->variables);
+ 	}
+ 		break;
+ 	case CSS_RULE_CHARSET:
+diff --git a/lib/nscss/src/stylesheet.h b/lib/nscss/src/stylesheet.h
+index 673bc9590..c13b1a306 100644
+--- a/lib/nscss/src/stylesheet.h
++++ b/lib/nscss/src/stylesheet.h
+@@ -128,6 +128,12 @@ typedef struct css_rule_selector {
+ 
+ 	css_selector **selectors;
+ 	css_style *style;
++
++	/**
++	 * Declarations of custom properties or NULL. Every one has the word
++	 * CSS_OP_WITH_VARIABLES and numbers of two strings, name and value.
++	 */
++	css_style *variables;
+ } css_rule_selector;
+ 
+ typedef struct css_rule_media {

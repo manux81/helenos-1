@@ -295,6 +295,25 @@ static inline enum css_align_self_e lh__box_align_self(
 }
 
 /**
+ * Add a percentage or calc() to a length with a fixed and a fractional part.
+ */
+static inline void lh__add_pct(const css_computed_style *style,
+		const css_unit_ctx *unit_len_ctx, css_fixed value,
+		css_unit unit, int *fixed, float *frac)
+{
+	if (unit == CSS_UNIT_PCT) {
+		*frac += FIXTOFLT(FDIV(value, F_100));
+	} else {
+		int zero = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, 0);
+
+		*fixed += zero;
+		*frac += (css_unit_pct2px(style, unit_len_ctx,
+				value, unit, 1000) - zero) / 1000.0f;
+	}
+}
+
+/**
  * Determine width of margin, borders, and padding on one side of a box.
  *
  * \param unit_len_ctx  CSS length conversion context for document
@@ -327,8 +346,9 @@ static inline void calculate_mbp_width(
 
 		type = margin_funcs[side](style, &value, &unit);
 		if (type == CSS_MARGIN_SET) {
-			if (unit == CSS_UNIT_PCT) {
-				*frac += FIXTOFLT(FDIV(value, F_100));
+			if (css_unit_is_pct(value, unit)) {
+				lh__add_pct(style, unit_len_ctx, value, unit,
+						fixed, frac);
 			} else {
 				*fixed += FIXTOINT(css_unit_len2device_px(
 						style, unit_len_ctx,
@@ -348,8 +368,9 @@ static inline void calculate_mbp_width(
 	/* padding */
 	if (padding) {
 		padding_funcs[side](style, &value, &unit);
-		if (unit == CSS_UNIT_PCT) {
-			*frac += FIXTOFLT(FDIV(value, F_100));
+		if (css_unit_is_pct(value, unit)) {
+			lh__add_pct(style, unit_len_ctx, value, unit,
+						fixed, frac);
 		} else {
 			*fixed += FIXTOINT(css_unit_len2device_px(
 					style, unit_len_ctx,
@@ -457,7 +478,7 @@ static inline void layout_find_dimensions(
 		htype = css_computed_height(style, &value, &unit);
 
 		if (htype == CSS_HEIGHT_SET) {
-			if (unit == CSS_UNIT_PCT) {
+			if (css_unit_is_pct(value, unit)) {
 				enum css_height_e cbhtype;
 
 				if (css_computed_position(box->style) ==
@@ -509,15 +530,15 @@ static inline void layout_find_dimensions(
 					 * containing block has a valid
 					 * specified height.
 					 * (CSS 2.1 Section 10.5) */
-					*height = FPCT_OF_INT_TOINT(value,
-						containing_block->height);
+					*height = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, containing_block->height);
 				} else if ((!box->parent ||
 						!box->parent->parent) &&
 						viewport_height >= 0) {
 					/* If root element or it's child
 					 * (HTML or BODY) */
-					*height = FPCT_OF_INT_TOINT(value,
-							viewport_height);
+					*height = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, viewport_height);
 				} else {
 					/* precentage height not permissible
 					 * treat height as auto */
@@ -546,9 +567,9 @@ static inline void layout_find_dimensions(
 		type = css_computed_max_width(style, &value, &unit);
 
 		if (type == CSS_MAX_WIDTH_SET) {
-			if (unit == CSS_UNIT_PCT) {
-				*max_width = FPCT_OF_INT_TOINT(value,
-						available_width);
+			if (css_unit_is_pct(value, unit)) {
+				*max_width = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, available_width);
 			} else {
 				*max_width = FIXTOINT(css_unit_len2device_px(
 						style, unit_len_ctx,
@@ -573,9 +594,9 @@ static inline void layout_find_dimensions(
 		type = ns_computed_min_width(style, &value, &unit);
 
 		if (type == CSS_MIN_WIDTH_SET) {
-			if (unit == CSS_UNIT_PCT) {
-				*min_width = FPCT_OF_INT_TOINT(value,
-						available_width);
+			if (css_unit_is_pct(value, unit)) {
+				*min_width = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, available_width);
 			} else {
 				*min_width = FIXTOINT(css_unit_len2device_px(
 						style, unit_len_ctx,
@@ -600,7 +621,7 @@ static inline void layout_find_dimensions(
 		type = css_computed_max_height(style, &value, &unit);
 
 		if (type == CSS_MAX_HEIGHT_SET) {
-			if (unit == CSS_UNIT_PCT) {
+			if (css_unit_is_pct(value, unit)) {
 				/* TODO: handle percentage */
 				*max_height = -1;
 			} else {
@@ -622,7 +643,7 @@ static inline void layout_find_dimensions(
 		type = ns_computed_min_height(style, &value, &unit);
 
 		if (type == CSS_MIN_HEIGHT_SET) {
-			if (unit == CSS_UNIT_PCT) {
+			if (css_unit_is_pct(value, unit)) {
 				/* TODO: handle percentage */
 				*min_height = 0;
 			} else {
@@ -645,9 +666,9 @@ static inline void layout_find_dimensions(
 			type = margin_funcs[i](style, &value, &unit);
 
 			if (type == CSS_MARGIN_SET) {
-				if (unit == CSS_UNIT_PCT) {
-					margin[i] = FPCT_OF_INT_TOINT(value,
-							available_width);
+				if (css_unit_is_pct(value, unit)) {
+					margin[i] = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, available_width);
 				} else {
 					margin[i] = FIXTOINT(css_unit_len2device_px(
 							style, unit_len_ctx,
@@ -664,9 +685,9 @@ static inline void layout_find_dimensions(
 
 			padding_funcs[i](style, &value, &unit);
 
-			if (unit == CSS_UNIT_PCT) {
-				padding[i] = FPCT_OF_INT_TOINT(value,
-						available_width);
+			if (css_unit_is_pct(value, unit)) {
+				padding[i] = css_unit_pct2px(style, unit_len_ctx,
+				value, unit, available_width);
 			} else {
 				padding[i] = FIXTOINT(css_unit_len2device_px(
 						style, unit_len_ctx,
