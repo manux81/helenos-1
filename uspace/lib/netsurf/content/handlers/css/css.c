@@ -21,6 +21,7 @@
 #include <libwapcaplet/libwapcaplet.h>
 #include <dom/dom.h>
 
+#include <netsurf_port.h>
 #include "utils/errors.h"
 #include "utils/corestrings.h"
 #include "utils/utils.h"
@@ -253,7 +254,9 @@ nscss_process_data(struct content *c, const char *data, unsigned int size)
 	nscss_content *css = (nscss_content *) c;
 	css_error error;
 
+	port_trace_begin(port_work_css, nsurl_access(content_get_url(c)));
 	error = nscss_process_css_data(&css->data, data, size);
+	port_trace_end();
 	if (error != CSS_OK && error != CSS_NEEDDATA) {
 		content_broadcast_error(c, NSERROR_CSS, NULL);
 	}
@@ -287,7 +290,9 @@ bool nscss_convert(struct content *c)
 	nscss_content *css = (nscss_content *) c;
 	css_error error;
 
+	port_trace_begin(port_work_css, nsurl_access(content_get_url(c)));
 	error = nscss_convert_css_data(&css->data);
+	port_trace_end();
 	if (error != CSS_OK) {
 		content_broadcast_error(c, NSERROR_CSS, NULL);
 		return false;

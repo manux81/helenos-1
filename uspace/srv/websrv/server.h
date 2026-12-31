@@ -55,6 +55,8 @@
 #include "netsurf/types.h"
 #include "netsurf/window.h"
 #include "utils/errors.h"
+#include <netsurf_port.h>
+#include <time.h>
 
 struct form_control;
 struct hlcache_handle;
@@ -75,6 +77,40 @@ typedef struct {
 enum {
 	console_max = 200
 };
+
+/** Time of one kind of work without what was done inside it */
+typedef struct {
+	usec_t time;
+	unsigned count;
+} trace_sum_t;
+
+/** Loading of a page */
+typedef struct {
+	usec_t start;
+	/** Zero until it happens */
+	usec_t first_drawn;
+	usec_t end;
+	trace_sum_t before[port_work_count];
+} trace_load_t;
+
+/** Request for a server, times are zero until it happens */
+typedef struct {
+	unsigned id;
+	char *url;
+	bool post;
+	char type[64];
+	int status;
+	/** Used a connection which was open */
+	bool reused;
+	usec_t start;
+	usec_t connected;
+	usec_t headers;
+	usec_t end;
+	/** Bytes of the body before and after unpacking */
+	uint64_t received;
+	uint64_t size;
+	char *error;
+} trace_request_t;
 
 /** View with a page, NetSurf calls it a window */
 struct gui_window {
@@ -99,6 +135,10 @@ struct gui_window {
 	bool drawn;
 	int drawn_x;
 	int drawn_y;
+
+	trace_load_t load;
+	/** The page was changed and not drawn yet */
+	bool fresh;
 
 	char *title;
 	char *url;
@@ -222,6 +262,18 @@ extern nserror picture_init(void);
 /* http.c */
 extern nserror http_register(void);
 extern nserror file_register(void);
+
+/* trace.c */
+extern void trace_init(void);
+extern usec_t trace_now(void);
+extern void trace_begin(port_work_t, const char *);
+extern void trace_end(void);
+extern unsigned trace_request_add(const char *, bool);
+extern trace_request_t *trace_request(unsigned);
+extern void trace_request_end(unsigned, const char *);
+extern void trace_load(trace_load_t *);
+extern void trace_list_requests(const trace_load_t *, strbuf_t *);
+extern void trace_list_work(const trace_load_t *, strbuf_t *);
 
 /* download.c */
 extern struct gui_download_table download_table;

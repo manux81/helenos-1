@@ -173,6 +173,19 @@ nsuerror nsu_getmonotonic_ms(uint64_t *current)
 	return NSUERROR_OK;
 }
 
+static void trace_nothing_begin(port_work_t work, const char *label)
+{
+	(void) work;
+	(void) label;
+}
+
+static void trace_nothing_end(void)
+{
+}
+
+void (*port_trace_begin)(port_work_t, const char *) = trace_nothing_begin;
+void (*port_trace_end)(void) = trace_nothing_end;
+
 nserror (*port_file_fetcher)(void);
 nserror (*port_script_timer)(int, void (*)(void *), void *);
 

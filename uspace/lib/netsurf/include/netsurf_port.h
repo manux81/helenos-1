@@ -70,6 +70,29 @@ extern void *(*port_group_start)(const struct redraw_context *,
  */
 extern void (*port_group_end)(const struct redraw_context *, void *, int);
 
+/** Work which takes time */
+typedef enum {
+	port_work_html,
+	port_work_css,
+	port_work_script,
+	/** Finding of styles and making of boxes */
+	port_work_boxes,
+	port_work_layout,
+	port_work_picture,
+	port_work_font,
+	port_work_unpack,
+	port_work_draw,
+	port_work_count
+} port_work_t;
+
+/** Work starts, it can be inside another one.
+ *
+ * The second argument says what it is about, or it is NULL.
+ */
+extern void (*port_trace_begin)(port_work_t, const char *);
+/** The last work that has started ends. */
+extern void (*port_trace_end)(void);
+
 /** Opacity of what is drawn now, 0 to 256. Plotters have to use it. */
 extern int port_opacity;
 

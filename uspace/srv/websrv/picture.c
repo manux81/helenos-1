@@ -141,9 +141,12 @@ bool picture_prepare(struct bitmap *b, int width, int height)
 		return false;
 	forget_pixels(b);
 	data = content__get_source_data(b->source, &size);
+	trace_begin(port_work_picture, nsurl_access(content_get_url(
+	    b->source)));
 	if (data == NULL || size == 0 || gfximage_decode_small(data, size,
 	    width, height, &image, &info) != EOK) {
 		b->failed = true;
+		trace_end();
 		return false;
 	}
 	b->opaque = !info.alpha;
@@ -158,6 +161,7 @@ bool picture_prepare(struct bitmap *b, int width, int height)
 			image.height = height;
 		}
 	}
+	trace_end();
 	b->pixels = image.pixels;
 	b->stored_width = image.width;
 	b->stored_height = image.height;

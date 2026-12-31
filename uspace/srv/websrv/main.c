@@ -265,6 +265,12 @@ static errno_t get(struct gui_window *view, webview_what_t what, int x, int y,
 		if (text == NULL)
 			return EINVAL;
 		return inspect_value(view, text, out);
+	case webview_get_network:
+		trace_list_requests(&view->load, out);
+		return EOK;
+	case webview_get_performance:
+		trace_list_work(&view->load, out);
+		return EOK;
 	default:
 		return ENOTSUP;
 	}

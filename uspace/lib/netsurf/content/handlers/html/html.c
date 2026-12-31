@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <nsutils/time.h>
 
+#include <netsurf_port.h>
 #include "utils/utils.h"
 #include "utils/config.h"
 #include "utils/corestrings.h"
@@ -856,9 +857,11 @@ html_process_data(struct content *c, const char *data, unsigned int size)
 	dom_hubbub_error dom_ret;
 	nserror err = NSERROR_OK; /* assume its all going to be ok */
 
+	port_trace_begin(port_work_html, NULL);
 	dom_ret = dom_hubbub_parser_parse_chunk(html->parser,
 					      (const uint8_t *) data,
 					      size);
+	port_trace_end();
 
 	err = libdom_hubbub_error_to_nserror(dom_ret);
 
@@ -970,7 +973,9 @@ html_begin_conversion(html_content *htmlc)
 	if (htmlc->parse_completed == false) {
 		NSLOG(netsurf, INFO, "Completing parse (%p)", htmlc);
 		/* complete parsing */
+		port_trace_begin(port_work_html, NULL);
 		error = dom_hubbub_parser_completed(htmlc->parser);
+		port_trace_end();
 		if (error == DOM_HUBBUB_HUBBUB_ERR_PAUSED && htmlc->base.active > 0) {
 			/* The act of completing the parse failed because we've
 			 * encountered a sync script which needs to run
@@ -1185,7 +1190,9 @@ static void html_reformat(struct content *c, int width, int height)
 			INTTOFIX(height), htmlc->unit_len_ctx.device_dpi);
 	htmlc->unit_len_ctx.root_style = htmlc->layout->style;
 
+	port_trace_begin(port_work_layout, NULL);
 	layout_document(htmlc, width, height);
+	port_trace_end();
 	layout = htmlc->layout;
 
 	/* width and height are at least margin box of document */

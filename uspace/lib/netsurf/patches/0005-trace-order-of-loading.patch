@@ -1,0 +1,312 @@
+diff --git a/lib/netsurf/content/handlers/css/css.c b/lib/netsurf/content/handlers/css/css.c
+index e5ae23843..034d92921 100644
+--- a/lib/netsurf/content/handlers/css/css.c
++++ b/lib/netsurf/content/handlers/css/css.c
+@@ -21,6 +21,7 @@
+ #include <libwapcaplet/libwapcaplet.h>
+ #include <dom/dom.h>
+ 
++#include <netsurf_port.h>
+ #include "utils/errors.h"
+ #include "utils/corestrings.h"
+ #include "utils/utils.h"
+@@ -253,7 +254,9 @@ nscss_process_data(struct content *c, const char *data, unsigned int size)
+ 	nscss_content *css = (nscss_content *) c;
+ 	css_error error;
+ 
++	port_trace_begin(port_work_css, nsurl_access(content_get_url(c)));
+ 	error = nscss_process_css_data(&css->data, data, size);
++	port_trace_end();
+ 	if (error != CSS_OK && error != CSS_NEEDDATA) {
+ 		content_broadcast_error(c, NSERROR_CSS, NULL);
+ 	}
+@@ -287,7 +290,9 @@ bool nscss_convert(struct content *c)
+ 	nscss_content *css = (nscss_content *) c;
+ 	css_error error;
+ 
++	port_trace_begin(port_work_css, nsurl_access(content_get_url(c)));
+ 	error = nscss_convert_css_data(&css->data);
++	port_trace_end();
+ 	if (error != CSS_OK) {
+ 		content_broadcast_error(c, NSERROR_CSS, NULL);
+ 		return false;
+diff --git a/lib/netsurf/content/handlers/html/box_construct.c b/lib/netsurf/content/handlers/html/box_construct.c
+index 7ceb2823a..ad1fe39e9 100644
+--- a/lib/netsurf/content/handlers/html/box_construct.c
++++ b/lib/netsurf/content/handlers/html/box_construct.c
+@@ -28,6 +28,7 @@
+ #include <string.h>
+ #include <dom/dom.h>
+ 
++#include <netsurf_port.h>
+ #include "utils/errors.h"
+ #include "utils/nsoption.h"
+ #include "utils/corestrings.h"
+@@ -1387,11 +1388,13 @@ static bool box_construct_text(struct box_construct_ctx *ctx)
+ }
+ 
+ 
++static void convert_xml_to_box(struct box_construct_ctx *ctx);
++
+ /**
+  * Convert an ELEMENT node to a box tree fragment,
+  * then schedule conversion of the next ELEMENT node
+  */
+-static void convert_xml_to_box(struct box_construct_ctx *ctx)
++static void convert_elements(struct box_construct_ctx *ctx)
+ {
+ 	dom_node *next;
+ 	bool convert_children;
+@@ -1474,6 +1477,14 @@ static void convert_xml_to_box(struct box_construct_ctx *ctx)
+ 	guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
+ }
+ 
++/** Convert some elements and say how long it takes. */
++static void convert_xml_to_box(struct box_construct_ctx *ctx)
++{
++	port_trace_begin(port_work_boxes, NULL);
++	convert_elements(ctx);
++	port_trace_end();
++}
++
+ 
+ /* exported function documented in html/box_construct.h */
+ nserror
+diff --git a/lib/netsurf/content/handlers/html/dom_event.c b/lib/netsurf/content/handlers/html/dom_event.c
+index c968e3539..f8a8b5773 100644
+--- a/lib/netsurf/content/handlers/html/dom_event.c
++++ b/lib/netsurf/content/handlers/html/dom_event.c
+@@ -112,46 +112,6 @@ static bool html_process_inserted_base(html_content *htmlc, dom_node *node)
+ 
+ 
+ 
+-/**
+- * Process img element being inserted into the DOM.
+- *
+- * \param htmlc The html content containing the DOM
+- * \param node The DOM node being inserted
+- * \return NSERROR_OK on success else appropriate error code
+- */
+-static bool html_process_inserted_img(html_content *htmlc, dom_node *node)
+-{
+-	dom_string *src;
+-	nsurl *url;
+-	nserror err;
+-	dom_exception exc;
+-	bool success;
+-
+-	/* Do nothing if foreground images are disabled */
+-	if (nsoption_bool(foreground_images) == false) {
+-		return true;
+-	}
+-
+-	exc = dom_element_get_attribute(node, corestring_dom_src, &src);
+-	if (exc != DOM_NO_ERR || src == NULL) {
+-		return true;
+-	}
+-
+-	err = nsurl_join(htmlc->base_url, dom_string_data(src), &url);
+-	if (err != NSERROR_OK) {
+-		dom_string_unref(src);
+-		return false;
+-	}
+-	dom_string_unref(src);
+-
+-	/* Speculatively fetch the image */
+-	success = html_fetch_object(htmlc, url, NULL, CONTENT_IMAGE, false);
+-	nsurl_unref(url);
+-
+-	return success;
+-}
+-
+-
+ /**
+  * process a LINK element being inserted into the DOM
+  *
+@@ -636,7 +596,9 @@ dom_default_action_DOMNodeInserted_cb(struct dom_event *evt, void *pw)
+ 			break;
+ 
+ 		case DOM_HTML_ELEMENT_TYPE_IMG:
+-			html_process_inserted_img(htmlc, (dom_node *)node);
++			/* Styles and scripts are needed first. Pictures are
++			 * loaded when they have their place in the page.
++			 */
+ 			break;
+ 
+ 		case DOM_HTML_ELEMENT_TYPE_LINK:
+diff --git a/lib/netsurf/content/handlers/html/html.c b/lib/netsurf/content/handlers/html/html.c
+index 7be303195..3c6ea6da6 100644
+--- a/lib/netsurf/content/handlers/html/html.c
++++ b/lib/netsurf/content/handlers/html/html.c
+@@ -29,6 +29,7 @@
+ #include <stdlib.h>
+ #include <nsutils/time.h>
+ 
++#include <netsurf_port.h>
+ #include "utils/utils.h"
+ #include "utils/config.h"
+ #include "utils/corestrings.h"
+@@ -856,9 +857,11 @@ html_process_data(struct content *c, const char *data, unsigned int size)
+ 	dom_hubbub_error dom_ret;
+ 	nserror err = NSERROR_OK; /* assume its all going to be ok */
+ 
++	port_trace_begin(port_work_html, NULL);
+ 	dom_ret = dom_hubbub_parser_parse_chunk(html->parser,
+ 					      (const uint8_t *) data,
+ 					      size);
++	port_trace_end();
+ 
+ 	err = libdom_hubbub_error_to_nserror(dom_ret);
+ 
+@@ -970,7 +973,9 @@ html_begin_conversion(html_content *htmlc)
+ 	if (htmlc->parse_completed == false) {
+ 		NSLOG(netsurf, INFO, "Completing parse (%p)", htmlc);
+ 		/* complete parsing */
++		port_trace_begin(port_work_html, NULL);
+ 		error = dom_hubbub_parser_completed(htmlc->parser);
++		port_trace_end();
+ 		if (error == DOM_HUBBUB_HUBBUB_ERR_PAUSED && htmlc->base.active > 0) {
+ 			/* The act of completing the parse failed because we've
+ 			 * encountered a sync script which needs to run
+@@ -1185,7 +1190,9 @@ static void html_reformat(struct content *c, int width, int height)
+ 			INTTOFIX(height), htmlc->unit_len_ctx.device_dpi);
+ 	htmlc->unit_len_ctx.root_style = htmlc->layout->style;
+ 
++	port_trace_begin(port_work_layout, NULL);
+ 	layout_document(htmlc, width, height);
++	port_trace_end();
+ 	layout = htmlc->layout;
+ 
+ 	/* width and height are at least margin box of document */
+diff --git a/lib/netsurf/content/handlers/javascript/duktape/dukky.c b/lib/netsurf/content/handlers/javascript/duktape/dukky.c
+index a780b0067..fe3bd1114 100644
+--- a/lib/netsurf/content/handlers/javascript/duktape/dukky.c
++++ b/lib/netsurf/content/handlers/javascript/duktape/dukky.c
+@@ -27,6 +27,7 @@
+ #include <stdint.h>
+ #include <nsutils/time.h>
+ 
++#include <netsurf_port.h>
+ #include "netsurf/inttypes.h"
+ #include "utils/utils.h"
+ #include "utils/nsoption.h"
+@@ -873,13 +874,26 @@ static void dukky_reset_start_time(duk_context *ctx)
+ 	(void) nsu_getmonotonic_ms(&heap->exec_start_time);
+ }
+ 
++/** Call a handler of an event with one argument */
++static duk_int_t dukky_call_handler(duk_context *ctx)
++{
++	duk_int_t ret;
++
++	port_trace_begin(port_work_script, "event");
++	ret = duk_pcall_method(ctx, 1);
++	port_trace_end();
++	return ret;
++}
++
+ duk_int_t dukky_pcall(duk_context *ctx, duk_size_t argc, bool reset_timeout)
+ {
+ 	if (reset_timeout) {
+ 		dukky_reset_start_time(ctx);
+ 	}
+ 
++	port_trace_begin(port_work_script, NULL);
+ 	duk_int_t ret = duk_pcall(ctx, argc);
++	port_trace_end();
+ 	if (ret) {
+ 		/* Something went wrong calling this... */
+ 		dukky_dump_error(ctx);
+@@ -933,6 +947,7 @@ js_exec(jsthread *thread, const uint8_t *txt, size_t txtlen, const char *name)
+ 		return false;
+ 	}
+ 
++	port_trace_begin(port_work_script, name);
+ 	dukky_enter_thread(thread);
+ 
+ 	duk_set_top(CTX, 0);
+@@ -968,6 +983,7 @@ handle_error:
+ 	dukky_dump_error(CTX);
+ out:
+ 	dukky_leave_thread(thread);
++	port_trace_end();
+ 	return ret;
+ }
+ 
+@@ -1198,7 +1214,7 @@ static void dukky_generic_event_handler(dom_event *evt, void *pw)
+ 	dukky_push_event(ctx, evt);
+ 	/* ... handler node event */
+ 	dukky_reset_start_time(ctx);
+-	if (duk_pcall_method(ctx, 1) != 0) {
++	if (dukky_call_handler(ctx) != 0) {
+ 		/* Failed to run the method */
+ 		/* ... err */
+ 		NSLOG(dukky, DEBUG,
+@@ -1297,7 +1313,7 @@ handle_extras:
+ 		dukky_push_event(ctx, evt);
+ 		/* ... copy handler callback node event */
+ 		dukky_reset_start_time(ctx);
+-		if (duk_pcall_method(ctx, 1) != 0) {
++		if (dukky_call_handler(ctx) != 0) {
+ 			/* Failed to run the method */
+ 			/* ... copy handler err */
+ 			NSLOG(dukky, DEBUG,
+@@ -1646,7 +1662,7 @@ bool js_fire_event(jsthread *thread, const char *type, struct dom_document *doc,
+ 	dukky_push_event(CTX, evt);
+ 	/* ... handler Window event */
+ 	dukky_reset_start_time(CTX);
+-	if (duk_pcall_method(CTX, 1) != 0) {
++	if (dukky_call_handler(CTX) != 0) {
+ 		/* Failed to run the handler */
+ 		/* ... err */
+ 		NSLOG(dukky, DEBUG,
+diff --git a/lib/netsurf/content/llcache.c b/lib/netsurf/content/llcache.c
+index 2ec39e8c8..0bb6ba653 100644
+--- a/lib/netsurf/content/llcache.c
++++ b/lib/netsurf/content/llcache.c
+@@ -1170,6 +1170,37 @@ llcache_object_rfc2616_remaining_lifetime(const llcache_cache_control *cd)
+ 	return 0; /* object has no remaining lifetime */
+ }
+ 
++/**
++ * Determine if an object can be used again although the server says nothing
++ * about it.
++ *
++ * Without it a picture is loaded for each place where a page has it. Pages
++ * themselves are always loaded.
++ *
++ * \param object  Object to consider
++ * \return True if it was loaded a short time ago and it is not a page
++ */
++static bool llcache_object_is_recent(const llcache_object *object)
++{
++	const llcache_cache_control *cd = &object->cache;
++
++	if (cd->max_age != INVALID_AGE || cd->expires != 0 ||
++	    cd->last_modified != 0 || time(NULL) - cd->res_time > 60) {
++		return false;
++	}
++
++	for (size_t i = 0; i < object->num_headers; i++) {
++		if (strcasecmp(object->headers[i].name, "Content-Type") == 0) {
++			const char *type = object->headers[i].value;
++
++			return strncasecmp(type, "image/", 6) == 0 ||
++				strncasecmp(type, "text/css", 8) == 0;
++		}
++	}
++
++	return false;
++}
++
+ /**
+  * Determine if an object is still fresh
+  *
+@@ -1195,6 +1226,7 @@ static bool llcache_object_is_fresh(const llcache_object *object)
+ 	 */
+ 	return ((cd->no_cache == LLCACHE_VALIDATE_FRESH) &&
+ 		((remaining_lifetime > 0) ||
++		 llcache_object_is_recent(object) ||
+ 		 (object->fetch.state != LLCACHE_FETCH_COMPLETE)));
+ }
+ 

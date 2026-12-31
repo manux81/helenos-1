@@ -265,11 +265,14 @@ static nserror table_event(struct gui_window *view,
 		remove_caret(view);
 		break;
 	case GW_EVENT_START_THROBBER:
+		if (!view->loading)
+			trace_load(&view->load);
 		view->loading = true;
 		engine_changed();
 		break;
 	case GW_EVENT_STOP_THROBBER:
 		view->loading = false;
+		view->load.end = trace_now();
 		engine_changed();
 		break;
 	case GW_EVENT_NEW_CONTENT:
@@ -280,6 +283,7 @@ static nserror table_event(struct gui_window *view,
 		view->caret = false;
 		view->scroll_x = 0;
 		view->scroll_y = 0;
+		view->fresh = true;
 		invalidate_all(view);
 		break;
 	case GW_EVENT_PAGE_INFO_CHANGE:
@@ -568,6 +572,7 @@ errno_t view_draw(struct gui_window *view, struct rect *drawn)
 	area.y0 -= view->scroll_y;
 	area.y1 -= view->scroll_y;
 	view->dirty = (struct rect) { 0, 0, 0, 0 };
+	trace_begin(port_work_draw, NULL);
 
 	if (!view->drawn || view->scroll_x != view->drawn_x ||
 	    moved >= view->height) {
@@ -588,6 +593,11 @@ errno_t view_draw(struct gui_window *view, struct rect *drawn)
 	view->drawn = rc == EOK;
 	view->drawn_x = view->scroll_x;
 	view->drawn_y = view->scroll_y;
+	trace_end();
+	if (view->fresh && rc == EOK) {
+		view->fresh = false;
+		view->load.first_drawn = trace_now();
+	}
 	return rc;
 }
 

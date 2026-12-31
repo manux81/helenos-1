@@ -181,6 +181,7 @@ static void open_font(web_font_t *f, const uint8_t *data, size_t size)
 	f->state = font_failed;
 	if (size < 12 || size > font_size_max || loaded_count >= fonts_loaded)
 		return;
+	trace_begin(port_work_font, nsurl_access(f->url));
 	if (memcmp(data, "wOFF", 4) == 0) {
 		copy = expand_woff(data, size, &size);
 	} else if (get32(data) == 0x00010000 || memcmp(data, "true", 4) == 0) {
@@ -188,15 +189,14 @@ static void open_font(web_font_t *f, const uint8_t *data, size_t size)
 		if (copy != NULL)
 			memcpy(copy, data, size);
 	}
-	if (copy == NULL)
-		return;
-	if (tt_vgfx_font_open_data(copy, size, nsurl_access(f->url),
-	    &f->font) != EOK) {
+	if (copy != NULL && tt_vgfx_font_open_data(copy, size,
+	    nsurl_access(f->url), &f->font) == EOK) {
+		f->state = font_loaded;
+		loaded_count++;
+	} else {
 		free(copy);
-		return;
 	}
-	f->state = font_loaded;
-	loaded_count++;
+	trace_end();
 }
 
 /** Show new fonts in all pages. */

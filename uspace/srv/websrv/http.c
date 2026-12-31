@@ -115,6 +115,8 @@ typedef struct request {
 	size_t waiting;
 	bool done;
 	char *error;
+	/** Number for tools of developers */
+	unsigned trace;
 
 	/* Set by NetSurf */
 	volatile bool cancel;
@@ -271,6 +273,9 @@ static void on_header(void *arg, const char *name, const char *value)
 		r->gzip = str_casecmp(value, "gzip") == 0 ||
 		    str_casecmp(value, "x-gzip") == 0;
 		return;
+	} else if (str_casecmp(name, "Content-Type") == 0) {
+		str_cpy(trace_request(r->trace)->type,
+		    sizeof(trace_request(r->trace)->type), value);
 	}
 	strbuf_printf(&r->answer, "%s: %s", name, value);
 	strbuf_add_bytes(&r->answer, "", 1);
@@ -340,12 +345,17 @@ static https_t *exchange(request_t *r)
 			set_error(r, error);
 			return NULL;
 		}
+		trace_request(r->trace)->reused = reused;
+		trace_request(r->trace)->connected = trace_now();
 		https_set_headers(https, on_header, r);
 		rc = https_request(https, method, r->target,
 		    strbuf_get(&r->headers), r->body, r->body_size,
 		    &r->status);
-		if (rc == EOK)
+		trace_request(r->trace)->status = r->status;
+		if (rc == EOK) {
+			trace_request(r->trace)->headers = trace_now();
 			return https;
+		}
 		set_error(r, https_error(https));
 		https_close(https);
 		/* The server could have closed it meanwhile */
@@ -370,6 +380,7 @@ static errno_t receive(request_t *r, https_t *https)
 		rc = https_read(https, buffer, block_size, &n);
 		if (rc != EOK || n == 0)
 			break;
+		trace_request(r->trace)->received += n;
 		if (r->gzip) {
 			strbuf_add_bytes(&packed, (char *) buffer, n);
 			if (packed.failed || packed.len > max_expanded)
@@ -378,6 +389,7 @@ static errno_t receive(request_t *r, https_t *https)
 				break;
 			continue;
 		}
+		trace_request(r->trace)->size += n;
 		add_block(r, buffer, n);
 		engine_wake();
 		while (r->waiting > max_waiting && !r->cancel)
@@ -387,8 +399,13 @@ static errno_t receive(request_t *r, https_t *https)
 	if (r->gzip && packed.len > 0 && !r->cancel) {
 		void *data;
 		size_t size = 0;
-		errno_t rc2 = expand((uint8_t *) packed.str, packed.len, &data,
+		errno_t rc2;
+
+		trace_begin(port_work_unpack, nsurl_access(r->url));
+		rc2 = expand((uint8_t *) packed.str, packed.len, &data,
 		    &size);
+		trace_end();
+		trace_request(r->trace)->size = size;
 
 		/* Show at least what was read */
 		if (data != NULL && size > 0)
@@ -431,6 +448,7 @@ static errno_t request_fibril(void *arg)
 		else
 			put_idle(r, https);
 	}
+	trace_request_end(r->trace, r->cancel ? "Stopped" : r->error);
 	r->running = false;
 	r->done = true;
 	if (r->orphan)
@@ -604,6 +622,7 @@ static bool http_start(void *arg)
 
 	if (fibril == 0)
 		return false;
+	r->trace = trace_request_add(nsurl_access(r->url), r->post);
 	r->running = true;
 	r->next = requests;
 	requests = r;

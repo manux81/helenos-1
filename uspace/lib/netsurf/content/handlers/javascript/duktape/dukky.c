@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <nsutils/time.h>
 
+#include <netsurf_port.h>
 #include "netsurf/inttypes.h"
 #include "utils/utils.h"
 #include "utils/nsoption.h"
@@ -873,13 +874,26 @@ static void dukky_reset_start_time(duk_context *ctx)
 	(void) nsu_getmonotonic_ms(&heap->exec_start_time);
 }
 
+/** Call a handler of an event with one argument */
+static duk_int_t dukky_call_handler(duk_context *ctx)
+{
+	duk_int_t ret;
+
+	port_trace_begin(port_work_script, "event");
+	ret = duk_pcall_method(ctx, 1);
+	port_trace_end();
+	return ret;
+}
+
 duk_int_t dukky_pcall(duk_context *ctx, duk_size_t argc, bool reset_timeout)
 {
 	if (reset_timeout) {
 		dukky_reset_start_time(ctx);
 	}
 
+	port_trace_begin(port_work_script, NULL);
 	duk_int_t ret = duk_pcall(ctx, argc);
+	port_trace_end();
 	if (ret) {
 		/* Something went wrong calling this... */
 		dukky_dump_error(ctx);
@@ -933,6 +947,7 @@ js_exec(jsthread *thread, const uint8_t *txt, size_t txtlen, const char *name)
 		return false;
 	}
 
+	port_trace_begin(port_work_script, name);
 	dukky_enter_thread(thread);
 
 	duk_set_top(CTX, 0);
@@ -968,6 +983,7 @@ handle_error:
 	dukky_dump_error(CTX);
 out:
 	dukky_leave_thread(thread);
+	port_trace_end();
 	return ret;
 }
 
@@ -1198,7 +1214,7 @@ static void dukky_generic_event_handler(dom_event *evt, void *pw)
 	dukky_push_event(ctx, evt);
 	/* ... handler node event */
 	dukky_reset_start_time(ctx);
-	if (duk_pcall_method(ctx, 1) != 0) {
+	if (dukky_call_handler(ctx) != 0) {
 		/* Failed to run the method */
 		/* ... err */
 		NSLOG(dukky, DEBUG,
@@ -1297,7 +1313,7 @@ handle_extras:
 		dukky_push_event(ctx, evt);
 		/* ... copy handler callback node event */
 		dukky_reset_start_time(ctx);
-		if (duk_pcall_method(ctx, 1) != 0) {
+		if (dukky_call_handler(ctx) != 0) {
 			/* Failed to run the method */
 			/* ... copy handler err */
 			NSLOG(dukky, DEBUG,
@@ -1646,7 +1662,7 @@ bool js_fire_event(jsthread *thread, const char *type, struct dom_document *doc,
 	dukky_push_event(CTX, evt);
 	/* ... handler Window event */
 	dukky_reset_start_time(CTX);
-	if (duk_pcall_method(CTX, 1) != 0) {
+	if (dukky_call_handler(CTX) != 0) {
 		/* Failed to run the handler */
 		/* ... err */
 		NSLOG(dukky, DEBUG,

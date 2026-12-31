@@ -47,6 +47,13 @@ MISSING
   CORS and Content Security Policy, scripts cannot make requests at all
 
 
+TOOLS FOR DEVELOPERS
+  Network [tried] and Performance [tried] in the menu Develop of Browser. They
+  show all requests of the session from the start of the page, so other tabs
+  which load at the same time are included. Files which were still in the cache
+  are not there. Work is the time from the clock, without the work inside it.
+  Connections and encryption are not counted as work.
+
 LIMITS
   Timers of pages run at least 40 ms after each other and rest longer after
   slow work, so that a page cannot take the whole processor

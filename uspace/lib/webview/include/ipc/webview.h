@@ -194,7 +194,13 @@ typedef enum {
 	/** What is at (x, y): link, picture, field */
 	webview_get_context,
 	/** Plain text, value of the script in the input */
-	webview_get_value
+	webview_get_value,
+	/** Requests since the page has started to load, times are in
+	 * microseconds from then. Other views of the session are included.
+	 */
+	webview_get_network,
+	/** Work of the engine since then, in the same way */
+	webview_get_performance
 } webview_what_t;
 
 #endif

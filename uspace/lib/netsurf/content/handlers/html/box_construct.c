@@ -28,6 +28,7 @@
 #include <string.h>
 #include <dom/dom.h>
 
+#include <netsurf_port.h>
 #include "utils/errors.h"
 #include "utils/nsoption.h"
 #include "utils/corestrings.h"
@@ -1387,11 +1388,13 @@ static bool box_construct_text(struct box_construct_ctx *ctx)
 }
 
 
+static void convert_xml_to_box(struct box_construct_ctx *ctx);
+
 /**
  * Convert an ELEMENT node to a box tree fragment,
  * then schedule conversion of the next ELEMENT node
  */
-static void convert_xml_to_box(struct box_construct_ctx *ctx)
+static void convert_elements(struct box_construct_ctx *ctx)
 {
 	dom_node *next;
 	bool convert_children;
@@ -1472,6 +1475,14 @@ static void convert_xml_to_box(struct box_construct_ctx *ctx)
 
 	/* More work to do: schedule a continuation */
 	guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
+}
+
+/** Convert some elements and say how long it takes. */
+static void convert_xml_to_box(struct box_construct_ctx *ctx)
+{
+	port_trace_begin(port_work_boxes, NULL);
+	convert_elements(ctx);
+	port_trace_end();
 }
 
 

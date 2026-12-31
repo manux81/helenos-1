@@ -38,6 +38,7 @@ src = files(
 	'main.c',
 	'picture.c',
 	'plot.c',
+	'trace.c',
 	'view.c',
 	'webfont.c',
 )
