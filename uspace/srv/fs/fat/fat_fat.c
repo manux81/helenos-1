@@ -229,6 +229,128 @@ _fat_block_get(block_t **block, fat_bs_t *bs, service_id_t service_id,
 	return rc;
 }
 
+/** Find how many blocks from the given one follow each other on the device.
+ *
+ * All @a max blocks must be allocated.
+ *
+ * @param bs		Buffer holding the boot sector of the file system.
+ * @param service_id	Service ID of the file system.
+ * @param c		Cluster with the first block, it is replaced by the
+ *			cluster with the last one.
+ * @param bn		Number of the first block, only its position in the
+ *			cluster is important.
+ * @param max		Greatest number of blocks.
+ * @param cnt		Place for the number of blocks.
+ *
+ * @return		EOK on success or an error code.
+ */
+static errno_t fat_run_length(fat_bs_t *bs, service_id_t service_id,
+    fat_cluster_t *c, aoff64_t bn, size_t max, size_t *cnt)
+{
+	size_t n = SPC(bs) - bn % SPC(bs);
+	fat_cluster_t next = 0;
+	errno_t rc;
+
+	while (n < max) {
+		rc = fat_get_cluster(bs, service_id, FAT1, *c, &next);
+		if (rc != EOK)
+			return rc;
+		if (next != *c + 1)
+			break;
+		*c = next;
+		n += SPC(bs);
+	}
+
+	*cnt = min(n, max);
+	return EOK;
+}
+
+/** Find consecutive blocks of a file.
+ *
+ * @param bs		Buffer holding the boot sector of the file system.
+ * @param nodep		FAT node of a file.
+ * @param bn		Number of the first block.
+ * @param max		Greatest number of blocks, all must be allocated.
+ * @param pbn		Place for the address of the first block.
+ * @param cnt		Place for the number of blocks.
+ *
+ * @return		EOK on success or an error code.
+ */
+errno_t fat_run_get(fat_bs_t *bs, fat_node_t *nodep, aoff64_t bn, size_t max,
+    aoff64_t *pbn, size_t *cnt)
+{
+	service_id_t service_id = nodep->idx->service_id;
+	fat_cluster_t c = nodep->firstc;
+	aoff64_t relbn = bn;
+	uint32_t clusters;
+	errno_t rc;
+
+	if (c == FAT_CLST_RES0)
+		return ELIMIT;
+
+	if (nodep->currc_cached_valid && bn >= nodep->currc_cached_bn) {
+		c = nodep->currc_cached_value;
+		relbn -= (nodep->currc_cached_bn / SPC(bs)) * SPC(bs);
+	}
+
+	rc = fat_cluster_walk(bs, service_id, c, &c, &clusters,
+	    relbn / SPC(bs));
+	if (rc != EOK)
+		return rc;
+	/* The chain is shorter than the file */
+	if (clusters != relbn / SPC(bs))
+		return EIO;
+
+	*pbn = CLBN2PBN(bs, c, bn);
+	rc = fat_run_length(bs, service_id, &c, bn, max, cnt);
+	if (rc != EOK)
+		return rc;
+
+	nodep->currc_cached_valid = true;
+	nodep->currc_cached_bn = bn + *cnt - 1;
+	nodep->currc_cached_value = c;
+	return EOK;
+}
+
+/** Write blocks to the beginning of a cluster chain.
+ *
+ * @param bs		Buffer holding the boot sector of the file system.
+ * @param service_id	Service ID of the file system.
+ * @param c		First cluster of the chain.
+ * @param data		Data to write.
+ * @param blocks	Number of blocks, the chain must be long enough.
+ *
+ * @return		EOK on success or an error code.
+ */
+errno_t fat_chain_write(fat_bs_t *bs, service_id_t service_id,
+    fat_cluster_t c, const uint8_t *data, size_t blocks)
+{
+	size_t cnt;
+	aoff64_t pbn;
+	errno_t rc;
+
+	while (true) {
+		pbn = CLBN2PBN(bs, c, 0);
+		rc = fat_run_length(bs, service_id, &c, 0, blocks, &cnt);
+		if (rc != EOK)
+			return rc;
+		rc = block_write_run(service_id, pbn, cnt, data);
+		if (rc != EOK)
+			return rc;
+
+		data += cnt * BPS(bs);
+		blocks -= cnt;
+		if (blocks == 0)
+			return EOK;
+
+		rc = fat_get_cluster(bs, service_id, FAT1, c, &c);
+		if (rc != EOK)
+			return rc;
+		if (c < FAT_CLST_FIRST || c >= FAT_CLST_BAD(bs))
+			return EIO;
+	}
+}
+
 /** Fill the gap between EOF and a new file position.
  *
  * @param bs		Buffer holding the boot sector for nodep.
@@ -630,41 +752,13 @@ fat_set_cluster(fat_bs_t *bs, service_id_t service_id, unsigned fatno,
 	return rc;
 }
 
-/** Replay the allocatoin of clusters in all shadow instances of FAT.
- *
- * @param bs		Buffer holding the boot sector of the file system.
- * @param service_id	Service ID of the file system.
- * @param lifo		Chain of allocated clusters.
- * @param nclsts	Number of clusters in the lifo chain.
- *
- * @return		EOK on success or an error code.
- */
-errno_t fat_alloc_shadow_clusters(fat_bs_t *bs, service_id_t service_id,
-    fat_cluster_t *lifo, unsigned nclsts)
-{
-	uint8_t fatno;
-	unsigned c;
-	fat_cluster_t clst_last1 = FAT_CLST_LAST1(bs);
-	errno_t rc;
-
-	for (fatno = FAT1 + 1; fatno < FATCNT(bs); fatno++) {
-		for (c = 0; c < nclsts; c++) {
-			rc = fat_set_cluster(bs, service_id, fatno, lifo[c],
-			    c == 0 ? clst_last1 : lifo[c - 1]);
-			if (rc != EOK)
-				return rc;
-		}
-	}
-
-	return EOK;
-}
-
 /** Allocate clusters in all copies of FAT.
  *
  * This function will attempt to allocate the requested number of clusters in
  * all instances of the FAT.  The FAT will be altered so that the allocated
  * clusters form an independent chain (i.e. a chain which does not belong to any
- * file yet).
+ * file yet).  Clusters of the chain follow each other on the device where the
+ * free space allows it.
  *
  * @param bs		Buffer holding the boot sector of the file system.
  * @param service_id	Device service ID of the file system.
@@ -680,63 +774,79 @@ errno_t
 fat_alloc_clusters(fat_bs_t *bs, service_id_t service_id, unsigned nclsts,
     fat_cluster_t *mcl, fat_cluster_t *lcl)
 {
-	fat_cluster_t *lifo;    /* stack for storing free cluster numbers */
-	unsigned found = 0;     /* top of the free cluster number stack */
-	fat_cluster_t clst;
+	/** Where the last search has ended, to not start from the beginning */
+	static service_id_t last_service;
+	static fat_cluster_t last_clst;
+
+	fat_cluster_t *clsts;	/* free clusters which were found */
+	unsigned found = 0;
+	unsigned fatno;
+	fat_cluster_t clst = FAT_CLST_FIRST;
+	fat_cluster_t end = CC(bs) + 2;
 	fat_cluster_t value = 0;
-	fat_cluster_t clst_last1 = FAT_CLST_LAST1(bs);
 	errno_t rc = EOK;
 
-	lifo = (fat_cluster_t *) malloc(nclsts * sizeof(fat_cluster_t));
-	if (!lifo)
+	clsts = (fat_cluster_t *) malloc(nclsts * sizeof(fat_cluster_t));
+	if (!clsts)
 		return ENOMEM;
+
+	fibril_mutex_lock(&fat_alloc_lock);
 
 	/*
 	 * Search FAT1 for unused clusters.
 	 */
-	fibril_mutex_lock(&fat_alloc_lock);
-	for (clst = FAT_CLST_FIRST; clst < CC(bs) + 2 && found < nclsts;
-	    clst++) {
+	if (last_service == service_id && last_clst > FAT_CLST_FIRST &&
+	    last_clst < end)
+		clst = last_clst;
+	for (fat_cluster_t seen = FAT_CLST_FIRST; seen < end && found < nclsts;
+	    seen++) {
 		rc = fat_get_cluster(bs, service_id, FAT1, clst, &value);
 		if (rc != EOK)
 			break;
+		if (value == FAT_CLST_RES0)
+			clsts[found++] = clst;
+		if (++clst == end)
+			clst = FAT_CLST_FIRST;
+	}
 
-		if (value == FAT_CLST_RES0) {
-			/*
-			 * The cluster is free. Put it into our stack
-			 * of found clusters and mark it as non-free.
-			 */
-			lifo[found] = clst;
-			rc = fat_set_cluster(bs, service_id, FAT1, clst,
-			    (found == 0) ?  clst_last1 : lifo[found - 1]);
+	if (rc == EOK && found < nclsts)
+		rc = ENOSPC;
+	if (rc != EOK)
+		goto error;
+
+	/*
+	 * Make the chain in all instances of FAT.
+	 */
+	for (fatno = FAT1; fatno < FATCNT(bs); fatno++) {
+		for (unsigned c = 0; c < nclsts; c++) {
+			rc = fat_set_cluster(bs, service_id, fatno, clsts[c],
+			    c + 1 < nclsts ? clsts[c + 1] :
+			    FAT_CLST_LAST1(bs));
 			if (rc != EOK)
-				break;
-
-			found++;
+				goto undo;
 		}
 	}
 
-	if (rc == EOK && found == nclsts) {
-		rc = fat_alloc_shadow_clusters(bs, service_id, lifo, nclsts);
-		if (rc == EOK) {
-			*mcl = lifo[found - 1];
-			*lcl = lifo[0];
-			free(lifo);
-			fibril_mutex_unlock(&fat_alloc_lock);
-			return EOK;
-		}
-	}
-
-	/* If something wrong - free the clusters */
-	while (found--) {
-		(void) fat_set_cluster(bs, service_id, FAT1, lifo[found],
-		    FAT_CLST_RES0);
-	}
-
-	free(lifo);
+	last_service = service_id;
+	last_clst = clst;
+	*mcl = clsts[0];
+	*lcl = clsts[nclsts - 1];
 	fibril_mutex_unlock(&fat_alloc_lock);
+	free(clsts);
+	return EOK;
 
-	return ENOSPC;
+undo:
+	/* If something wrong - free the clusters */
+	for (fatno = FAT1; fatno < FATCNT(bs); fatno++) {
+		for (unsigned c = 0; c < nclsts; c++) {
+			(void) fat_set_cluster(bs, service_id, fatno, clsts[c],
+			    FAT_CLST_RES0);
+		}
+	}
+error:
+	fibril_mutex_unlock(&fat_alloc_lock);
+	free(clsts);
+	return rc;
 }
 
 /** Free clusters forming a cluster chain in all copies of FAT.

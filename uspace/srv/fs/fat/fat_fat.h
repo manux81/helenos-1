@@ -115,6 +115,11 @@ extern errno_t fat_block_get(block_t **, struct fat_bs *, struct fat_node *,
 extern errno_t _fat_block_get(block_t **, struct fat_bs *, service_id_t,
     fat_cluster_t, fat_cluster_t *, aoff64_t, int);
 
+extern errno_t fat_run_get(struct fat_bs *, struct fat_node *, aoff64_t, size_t,
+    aoff64_t *, size_t *);
+extern errno_t fat_chain_write(struct fat_bs *, service_id_t, fat_cluster_t,
+    const uint8_t *, size_t);
+
 extern errno_t fat_append_clusters(struct fat_bs *, struct fat_node *,
     fat_cluster_t, fat_cluster_t);
 extern errno_t fat_chop_clusters(struct fat_bs *, struct fat_node *,
@@ -122,8 +127,6 @@ extern errno_t fat_chop_clusters(struct fat_bs *, struct fat_node *,
 extern errno_t fat_alloc_clusters(struct fat_bs *, service_id_t, unsigned,
     fat_cluster_t *, fat_cluster_t *);
 extern errno_t fat_free_clusters(struct fat_bs *, service_id_t, fat_cluster_t);
-extern errno_t fat_alloc_shadow_clusters(struct fat_bs *, service_id_t,
-    fat_cluster_t *, unsigned);
 extern errno_t fat_get_cluster(struct fat_bs *, service_id_t, unsigned,
     fat_cluster_t, fat_cluster_t *);
 extern errno_t fat_set_cluster(struct fat_bs *, service_id_t, unsigned,

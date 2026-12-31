@@ -745,6 +745,142 @@ retry:
 	return rc;
 }
 
+/** Get a reference to a block if it is in the cache.
+ *
+ * @param cache		Cache.
+ * @param ba		Block address (logical).
+ *
+ * @return		Block or NULL if it is not there.
+ */
+static block_t *block_find(cache_t *cache, aoff64_t ba)
+{
+	block_t *b = NULL;
+	ht_link_t *hlink;
+
+	fibril_mutex_lock(&cache->lock);
+	hlink = hash_table_find(&cache->block_hash, &ba);
+	if (hlink != NULL) {
+		b = hash_table_get_inst(hlink, block_t, hash_link);
+		fibril_mutex_lock(&b->lock);
+		if (b->refcnt++ == 0)
+			list_remove(&b->free_link);
+		fibril_mutex_unlock(&b->lock);
+	}
+	fibril_mutex_unlock(&cache->lock);
+	return b;
+}
+
+/** Determine if consecutive logical blocks are inside of the device. */
+static bool block_run_valid(devcon_t *devcon, aoff64_t ba, size_t cnt)
+{
+	aoff64_t first = ba_ltop(devcon, ba);
+	aoff64_t pcnt = ba_ltop(devcon, cnt);
+
+	return first < devcon->pblocks && pcnt <= devcon->pblocks - first;
+}
+
+/** Read consecutive blocks at once, without keeping them in the cache.
+ *
+ * Changes which are only in the cache are written first, so the data are
+ * current. The caller must make sure that nobody changes these blocks in the
+ * meantime.
+ *
+ * @param service_id	Service ID of the block device.
+ * @param ba		Address of the first block (logical).
+ * @param cnt		Number of blocks.
+ * @param buf		Buffer for the data.
+ *
+ * @return		EOK on success or an error code.
+ */
+errno_t block_read_run(service_id_t service_id, aoff64_t ba, size_t cnt,
+    void *buf)
+{
+	devcon_t *devcon = devcon_search(service_id);
+	cache_t *cache;
+	errno_t rc = EOK;
+	errno_t rc2;
+
+	assert(devcon);
+	assert(devcon->cache);
+
+	cache = devcon->cache;
+	if (!block_run_valid(devcon, ba, cnt))
+		return EIO;
+
+	for (size_t i = 0; i < cnt; i++) {
+		block_t *b = block_find(cache, ba + i);
+
+		if (b == NULL)
+			continue;
+
+		fibril_mutex_lock(&b->lock);
+		if (b->dirty && !b->toxic) {
+			rc = write_blocks(devcon, b->pba,
+			    cache->blocks_cluster, b->data, b->size);
+			if (rc == EOK)
+				b->dirty = false;
+		}
+		fibril_mutex_unlock(&b->lock);
+
+		rc2 = block_put(b);
+		if (rc != EOK || rc2 != EOK)
+			return rc != EOK ? rc : rc2;
+	}
+
+	return read_blocks(devcon, ba_ltop(devcon, ba),
+	    cnt * cache->blocks_cluster, buf, cnt * cache->lblock_size);
+}
+
+/** Write consecutive blocks at once.
+ *
+ * Blocks which are in the cache get the new data too. The caller must make
+ * sure that nobody else uses these blocks in the meantime.
+ *
+ * @param service_id	Service ID of the block device.
+ * @param ba		Address of the first block (logical).
+ * @param cnt		Number of blocks.
+ * @param data		The data to be written.
+ *
+ * @return		EOK on success or an error code.
+ */
+errno_t block_write_run(service_id_t service_id, aoff64_t ba, size_t cnt,
+    const void *data)
+{
+	devcon_t *devcon = devcon_search(service_id);
+	cache_t *cache;
+	errno_t rc;
+
+	assert(devcon);
+	assert(devcon->cache);
+
+	cache = devcon->cache;
+	if (!block_run_valid(devcon, ba, cnt))
+		return EIO;
+
+	for (size_t i = 0; i < cnt; i++) {
+		block_t *b = block_find(cache, ba + i);
+
+		if (b == NULL)
+			continue;
+
+		/* Old contents must not be written after the new ones */
+		fibril_mutex_lock(&b->lock);
+		memcpy(b->data, (const uint8_t *) data +
+		    i * cache->lblock_size, cache->lblock_size);
+		b->dirty = false;
+		b->toxic = false;
+		fibril_mutex_unlock(&b->lock);
+
+		rc = block_put(b);
+		if (rc != EOK)
+			return rc;
+	}
+
+	return write_blocks(devcon, ba_ltop(devcon, ba),
+	    cnt * cache->blocks_cluster, (void *) data,
+	    cnt * cache->lblock_size);
+}
+
 /** Read sequential data from a block device.
  *
  * @param service_id	Service ID of the block device.

@@ -67,6 +67,9 @@
 /** How much of the table is read at once when counting free clusters. */
 #define FAT_SCAN_SIZE	(64 * 1024)
 
+/** Most data of a file which are read or written at once. */
+#define FAT_RUN_SIZE	(64 * 1024)
+
 /** Mutex protecting the list of cached free FAT nodes. */
 static FIBRIL_MUTEX_INITIALIZE(ffn_mutex);
 
@@ -1266,6 +1269,102 @@ static errno_t fat_unmounted(service_id_t service_id)
 	return EOK;
 }
 
+/** Read consecutive blocks of a file for a client.
+ *
+ * @param nodep	Node of the file
+ * @param bs	Boot sector
+ * @param call	Call which waits for data, it is answered if this succeeds
+ * @param pos	Position in the file, a multiple of the block size
+ * @param len	Number of bytes which are in the file and the client wants
+ * @param rbytes Place for the number of bytes that were read
+ * @return	EOK on success or an error code
+ */
+static errno_t fat_read_run(fat_node_t *nodep, fat_bs_t *bs, ipc_call_t *call,
+    aoff64_t pos, size_t len, size_t *rbytes)
+{
+	aoff64_t pbn;
+	size_t cnt;
+	void *buf;
+	errno_t rc;
+
+	rc = fat_run_get(bs, nodep, pos / BPS(bs),
+	    min(len, FAT_RUN_SIZE) / BPS(bs), &pbn, &cnt);
+	if (rc != EOK)
+		return rc;
+
+	buf = malloc(cnt * BPS(bs));
+	if (buf == NULL)
+		return ENOMEM;
+
+	rc = block_read_run(nodep->idx->service_id, pbn, cnt, buf);
+	if (rc == EOK) {
+		*rbytes = cnt * BPS(bs);
+		(void) async_data_read_finalize(call, buf, *rbytes);
+	}
+
+	free(buf);
+	return rc;
+}
+
+/** Write several blocks of a file at once.
+ *
+ * @param nodep	Node of the file
+ * @param bs	Boot sector
+ * @param pos	Position in the file, a multiple of the block size
+ * @param data	Data
+ * @param len	Size of data, a multiple of the block size
+ * @param wbytes Place for the number of bytes that were written
+ * @return	EOK on success or an error code
+ */
+static errno_t fat_write_run(fat_node_t *nodep, fat_bs_t *bs, aoff64_t pos,
+    const uint8_t *data, size_t len, size_t *wbytes)
+{
+	service_id_t service_id = nodep->idx->service_id;
+	aoff64_t boundary = ROUND_UP(nodep->size, BPC(bs));
+	fat_cluster_t mcl, lcl;
+	aoff64_t pbn;
+	size_t cnt;
+	errno_t rc;
+
+	if (pos < boundary) {
+		/* These clusters belong to the file already */
+		rc = fat_fill_gap(bs, nodep, FAT_CLST_RES0, pos);
+		if (rc != EOK)
+			return rc;
+		rc = fat_run_get(bs, nodep, pos / BPS(bs),
+		    min(len, boundary - pos) / BPS(bs), &pbn, &cnt);
+		if (rc != EOK)
+			return rc;
+		rc = block_write_run(service_id, pbn, cnt, data);
+		if (rc != EOK)
+			return rc;
+		*wbytes = cnt * BPS(bs);
+	} else {
+		rc = fat_alloc_clusters(bs, service_id,
+		    ROUND_UP(len, BPC(bs)) / BPC(bs), &mcl, &lcl);
+		if (rc != EOK)
+			return rc;
+		rc = fat_fill_gap(bs, nodep, mcl, pos);
+		if (rc == EOK) {
+			rc = fat_chain_write(bs, service_id, mcl, data,
+			    len / BPS(bs));
+		}
+		if (rc == EOK)
+			rc = fat_append_clusters(bs, nodep, mcl, lcl);
+		if (rc != EOK) {
+			(void) fat_free_clusters(bs, service_id, mcl);
+			return rc;
+		}
+		*wbytes = len;
+	}
+
+	if (pos + *wbytes > nodep->size) {
+		nodep->size = pos + *wbytes;
+		nodep->dirty = true;	/* need to sync node */
+	}
+	return EOK;
+}
+
 static errno_t
 fat_read(service_id_t service_id, fs_index_t index, aoff64_t pos,
     size_t *rbytes)
@@ -1307,6 +1406,16 @@ fat_read(service_id_t service_id, fs_index_t index, aoff64_t pos,
 		} else {
 			bytes = min(len, BPS(bs) - pos % BPS(bs));
 			bytes = min(bytes, nodep->size - pos);
+
+			/* Read more blocks at once if it is possible */
+			if (pos % BPS(bs) == 0 &&
+			    min(len, nodep->size - pos) >= 2 * BPS(bs)) {
+				rc = fat_read_run(nodep, bs, &call, pos,
+				    min(len, nodep->size - pos), &bytes);
+				if (rc == EOK)
+					goto done;
+			}
+
 			rc = fat_block_get(&b, bs, nodep, pos / BPS(bs),
 			    BLOCK_FLAGS_NONE);
 			if (rc != EOK) {
@@ -1371,6 +1480,7 @@ fat_read(service_id_t service_id, fs_index_t index, aoff64_t pos,
 		bytes = (pos - spos) + 1;
 	}
 
+done:
 	rc = fat_node_put(fn);
 	*rbytes = bytes;
 	return rc;
@@ -1406,18 +1516,49 @@ fat_write(service_id_t service_id, fs_index_t index, aoff64_t pos,
 
 	bs = block_bb_get(service_id);
 
+	boundary = ROUND_UP(nodep->size, BPC(bs));
+
 	/*
-	 * In all scenarios, we will attempt to write out only one block worth
-	 * of data at maximum. There might be some more efficient approaches,
-	 * but this one greatly simplifies fat_write(). Note that we can afford
-	 * to do this because the client must be ready to handle the return
-	 * value signalizing a smaller number of bytes written.
+	 * Write whole blocks at once. If the position is behind new clusters
+	 * which have to be zeroed, the first block is written alone.
+	 */
+	if (pos % BPS(bs) == 0 && len >= 2 * BPS(bs) && pos <= boundary) {
+		uint8_t *data;
+
+		bytes = min(len, FAT_RUN_SIZE);
+		bytes -= bytes % BPS(bs);
+		data = malloc(len);
+		if (data != NULL) {
+			rc = async_data_write_finalize(&call, data, len);
+			if (rc == EOK) {
+				rc = fat_write_run(nodep, bs, pos, data, bytes,
+				    wbytes);
+				/* There can be space for a smaller piece */
+				if (rc == ENOSPC && bytes > BPC(bs)) {
+					rc = fat_write_run(nodep, bs, pos, data,
+					    BPC(bs), wbytes);
+				}
+			}
+			free(data);
+			if (rc != EOK) {
+				(void) fat_node_put(fn);
+				return rc;
+			}
+			*nsize = nodep->size;
+			return fat_node_put(fn);
+		}
+	}
+
+	/*
+	 * Otherwise we will write out only one block worth of data at maximum.
+	 * Note that we can afford to do this because the client must be ready
+	 * to handle the return value signalizing a smaller number of bytes
+	 * written.
 	 */
 	bytes = min(len, BPS(bs) - pos % BPS(bs));
 	if (bytes == BPS(bs))
 		flags |= BLOCK_FLAGS_NOREAD;
 
-	boundary = ROUND_UP(nodep->size, BPC(bs));
 	if (pos < boundary) {
 		/*
 		 * This is the easier case - we are either overwriting already
