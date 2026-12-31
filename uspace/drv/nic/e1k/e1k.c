@@ -57,6 +57,8 @@
 
 /* Must be power of 8 */
 #define E1000_RX_FRAME_COUNT  128
+/** Return receive descriptors to the device at least so often */
+#define E1000_RX_FRAME_BATCH  32
 #define E1000_TX_FRAME_COUNT  128
 
 #define E1000_RECEIVE_ADDRESS  16
@@ -1180,8 +1182,13 @@ static void e1000_receive_frames(nic_t *nic)
 
 	fibril_mutex_lock(&e1000->rx_lock);
 
-	uint32_t *tail_addr = E1000_REG_ADDR(e1000, E1000_RDT);
-	uint32_t next_tail = e1000_inc_tail(*tail_addr, E1000_RX_FRAME_COUNT);
+	/*
+	 * The device never changes the tail. Registers are slow, so do not
+	 * use them for every frame.
+	 */
+	uint32_t tail = E1000_REG_READ(e1000, E1000_RDT);
+	uint32_t next_tail = e1000_inc_tail(tail, E1000_RX_FRAME_COUNT);
+	unsigned int returned = 0;
 
 	e1000_rx_descriptor_t *rx_descriptor = (e1000_rx_descriptor_t *)
 	    (e1000->rx_ring_virt + next_tail * sizeof(e1000_rx_descriptor_t));
@@ -1200,12 +1207,20 @@ static void e1000_receive_frames(nic_t *nic)
 
 		e1000_fill_new_rx_descriptor(nic, next_tail);
 
-		*tail_addr = e1000_inc_tail(*tail_addr, E1000_RX_FRAME_COUNT);
-		next_tail = e1000_inc_tail(*tail_addr, E1000_RX_FRAME_COUNT);
+		tail = next_tail;
+		next_tail = e1000_inc_tail(tail, E1000_RX_FRAME_COUNT);
+
+		if (++returned == E1000_RX_FRAME_BATCH) {
+			E1000_REG_WRITE(e1000, E1000_RDT, tail);
+			returned = 0;
+		}
 
 		rx_descriptor = (e1000_rx_descriptor_t *)
 		    (e1000->rx_ring_virt + next_tail * sizeof(e1000_rx_descriptor_t));
 	}
+
+	if (returned > 0)
+		E1000_REG_WRITE(e1000, E1000_RDT, tail);
 
 	fibril_mutex_unlock(&e1000->rx_lock);
 }
