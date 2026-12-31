@@ -1,0 +1,116 @@
+diff --git a/lib/netsurf/content/handlers/html/box_special.c b/lib/netsurf/content/handlers/html/box_special.c
+index bf32ea2b9..032dd0e49 100644
+--- a/lib/netsurf/content/handlers/html/box_special.c
++++ b/lib/netsurf/content/handlers/html/box_special.c
+@@ -810,7 +810,10 @@ box_button(dom_node *n,
+ 	box->flags |= IS_REPLACED;
+ 	gadget->box = box;
+ 
+-	box->type = BOX_INLINE_BLOCK;
++	/* Pages can lay out the contents as flex boxes */
++	if (box->type != BOX_FLEX && box->type != BOX_INLINE_FLEX) {
++		box->type = BOX_INLINE_BLOCK;
++	}
+ 
+ 	/* Just render the contents */
+ 
+diff --git a/lib/netsurf/content/handlers/html/layout.c b/lib/netsurf/content/handlers/html/layout.c
+index b591ded76..3871eea45 100644
+--- a/lib/netsurf/content/handlers/html/layout.c
++++ b/lib/netsurf/content/handlers/html/layout.c
+@@ -2245,6 +2245,9 @@ static bool layout_apply_minmax_height(
+ 					 * Section 10.5) */
+ 					h = css_unit_pct2px(box->style, unit_len_ctx,
+ 				value, unit, containing_block->height);
++					layout_handle_box_sizing(unit_len_ctx, box,
++							containing_block != NULL ? containing_block->width : 0,
++						false, &h);
+ 					if (h < box->height) {
+ 						box->height = h;
+ 						updated = true;
+@@ -2254,6 +2257,9 @@ static bool layout_apply_minmax_height(
+ 				h = FIXTOINT(css_unit_len2device_px(
+ 						box->style, unit_len_ctx,
+ 						value, unit));
++				layout_handle_box_sizing(unit_len_ctx, box,
++						containing_block != NULL ? containing_block->width : 0,
++						false, &h);
+ 				if (h < box->height) {
+ 					box->height = h;
+ 					updated = true;
+@@ -2276,6 +2282,9 @@ static bool layout_apply_minmax_height(
+ 					 * Section 10.5) */
+ 					h = css_unit_pct2px(box->style, unit_len_ctx,
+ 				value, unit, containing_block->height);
++					layout_handle_box_sizing(unit_len_ctx, box,
++							containing_block != NULL ? containing_block->width : 0,
++						false, &h);
+ 					if (h > box->height) {
+ 						box->height = h;
+ 						updated = true;
+@@ -2285,6 +2294,9 @@ static bool layout_apply_minmax_height(
+ 				h = FIXTOINT(css_unit_len2device_px(
+ 						box->style, unit_len_ctx,
+ 						value, unit));
++				layout_handle_box_sizing(unit_len_ctx, box,
++						containing_block != NULL ? containing_block->width : 0,
++						false, &h);
+ 				if (h > box->height) {
+ 					box->height = h;
+ 					updated = true;
+@@ -3409,8 +3421,9 @@ layout_line(struct box *first,
+ 				used_height = d->height;
+ 			}
+ 		} else if ((d->type == BOX_INLINE) ||
+-				d->type == BOX_INLINE_BLOCK) {
+-			/* replaced inlines and inline-blocks */
++				d->type == BOX_INLINE_BLOCK ||
++				d->type == BOX_INLINE_FLEX) {
++			/* replaced inlines, inline-blocks and inline-flex */
+ 			d->x += x0;
+ 			d->y = *y + d->border[TOP].width + d->margin[TOP];
+ 			h = d->margin[TOP] + d->border[TOP].width +
+diff --git a/lib/netsurf/content/handlers/html/layout_flex.c b/lib/netsurf/content/handlers/html/layout_flex.c
+index dd7777a96..05c25d67a 100644
+--- a/lib/netsurf/content/handlers/html/layout_flex.c
++++ b/lib/netsurf/content/handlers/html/layout_flex.c
+@@ -468,6 +468,15 @@ static void layout_flex_ctx__populate_item_data(
+ 		css_computed_flex_grow(b->style, &item->grow);
+ 
+ 		layout_flex__base_and_main_sizes(ctx, item, available_width);
++
++		if (lh__box_is_absolute(b)) {
++			/* Others get all the space */
++			item->grow = 0;
++			item->shrink = 0;
++			item->base_size = 0;
++			item->main_size = 0;
++			item->target_main_size = 0;
++		}
+ 	}
+ }
+ 
+diff --git a/lib/netsurf/content/handlers/html/layout_internal.h b/lib/netsurf/content/handlers/html/layout_internal.h
+index 11adfd78c..29ba5a7ae 100644
+--- a/lib/netsurf/content/handlers/html/layout_internal.h
++++ b/lib/netsurf/content/handlers/html/layout_internal.h
+@@ -628,6 +628,9 @@ static inline void layout_find_dimensions(
+ 				*max_height = FIXTOINT(css_unit_len2device_px(
+ 						style, unit_len_ctx,
+ 						value, unit));
++				layout_handle_box_sizing(unit_len_ctx, box,
++						available_width, false,
++						max_height);
+ 			}
+ 		} else {
+ 			/* Inadmissible */
+@@ -650,6 +653,9 @@ static inline void layout_find_dimensions(
+ 				*min_height = FIXTOINT(css_unit_len2device_px(
+ 						style, unit_len_ctx,
+ 						value, unit));
++				layout_handle_box_sizing(unit_len_ctx, box,
++						available_width, false,
++						min_height);
+ 			}
+ 		} else {
+ 			/* Inadmissible */

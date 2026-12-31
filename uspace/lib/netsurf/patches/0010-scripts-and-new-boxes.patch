@@ -1,0 +1,2689 @@
+diff --git a/lib/netsurf/content/handlers/css/select.c b/lib/netsurf/content/handlers/css/select.c
+index c77644b43..87ddb2534 100644
+--- a/lib/netsurf/content/handlers/css/select.c
++++ b/lib/netsurf/content/handlers/css/select.c
+@@ -1764,3 +1764,21 @@ css_error get_libcss_node_data(void *pw, void *node, void **libcss_node_data)
+ 
+ 	return CSS_OK;
+ }
++
++/* exported interface documented in content/handlers/css/select.h */
++void nscss_forget_node(dom_node *n)
++{
++	void *data = NULL;
++	void *old;
++
++	if (dom_node_get_user_data(n, corestring_dom___ns_key_libcss_node_data,
++			&data) != DOM_NO_ERR || data == NULL) {
++		return;
++	}
++
++	(void) css_libcss_node_data_handler(&selection_handler,
++			CSS_NODE_DELETED, NULL, n, NULL, data);
++	(void) dom_node_set_user_data(n,
++			corestring_dom___ns_key_libcss_node_data,
++			NULL, NULL, &old);
++}
+diff --git a/lib/netsurf/content/handlers/css/select.h b/lib/netsurf/content/handlers/css/select.h
+index c17caadcb..f691eb4a3 100644
+--- a/lib/netsurf/content/handlers/css/select.h
++++ b/lib/netsurf/content/handlers/css/select.h
+@@ -59,4 +59,11 @@ css_error named_ancestor_node(void *pw, void *node,
+ 
+ css_error node_is_visited(void *pw, void *node, bool *match);
+ 
++/**
++ * Forget what was remembered about a node when its style was selected.
++ *
++ * \param n  Element whose style is going to be selected again
++ */
++void nscss_forget_node(dom_node *n);
++
+ #endif
+diff --git a/lib/netsurf/content/handlers/html/box_construct.c b/lib/netsurf/content/handlers/html/box_construct.c
+index ad1fe39e9..3687fce64 100644
+--- a/lib/netsurf/content/handlers/html/box_construct.c
++++ b/lib/netsurf/content/handlers/html/box_construct.c
+@@ -54,6 +54,9 @@
+  * Context for box tree construction
+  */
+ struct box_construct_ctx {
++	/** Do all at once */
++	bool now;
++
+ 	html_content *content;		/**< Content we're constructing for */
+ 
+ 	dom_node *n;			/**< Current node to process */
+@@ -287,6 +290,9 @@ box_get_style(html_content *c,
+ 	ctx.root_style = root_style;
+ 	ctx.parent_style = parent_style;
+ 
++	/* What was remembered can be from a time before a change */
++	nscss_forget_node(n);
++
+ 	/* Select style for element */
+ 	styles = nscss_get_style(&ctx, n, &c->media, &c->unit_len_ctx,
+ 			inline_style);
+@@ -1471,7 +1477,7 @@ static void convert_elements(struct box_construct_ctx *ctx)
+ 			free(ctx);
+ 			return;
+ 		}
+-	} while (++num_processed < max_processed_before_yield);
++	} while (ctx->now || ++num_processed < max_processed_before_yield);
+ 
+ 	/* More work to do: schedule a continuation */
+ 	guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
+@@ -1486,9 +1492,9 @@ static void convert_xml_to_box(struct box_construct_ctx *ctx)
+ }
+ 
+ 
+-/* exported function documented in html/box_construct.h */
+-nserror
+-dom_to_box(dom_node *n,
++/** Prepare the conversion of a document */
++static nserror
++make_ctx(dom_node *n,
+ 	   html_content *c,
+ 	   box_construct_complete_cb cb,
+ 	   void **box_conversion_context)
+@@ -1510,6 +1516,7 @@ dom_to_box(dom_node *n,
+ 		return NSERROR_NOMEM;
+ 	}
+ 
++	ctx->now = false;
+ 	ctx->content = c;
+ 	ctx->n = dom_node_ref(n);
+ 	ctx->root_box = NULL;
+@@ -1518,7 +1525,47 @@ dom_to_box(dom_node *n,
+ 
+ 	*box_conversion_context = ctx;
+ 
+-	return guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
++	return NSERROR_OK;
++}
++
++
++/* exported function documented in html/box_construct.h */
++nserror
++dom_to_box(dom_node *n,
++	   html_content *c,
++	   box_construct_complete_cb cb,
++	   void **box_conversion_context)
++{
++	nserror error = make_ctx(n, c, cb, box_conversion_context);
++
++	if (error != NSERROR_OK) {
++		return error;
++	}
++
++	return guit->misc->schedule(0, (void *)convert_xml_to_box,
++			*box_conversion_context);
++}
++
++
++/* exported function documented in html/box_construct.h */
++nserror
++dom_to_box_now(dom_node *n,
++	   html_content *c,
++	   box_construct_complete_cb cb,
++	   void **box_conversion_context)
++{
++	struct box_construct_ctx *ctx;
++	nserror error = make_ctx(n, c, cb, box_conversion_context);
++
++	if (error != NSERROR_OK) {
++		return error;
++	}
++
++	ctx = *box_conversion_context;
++	ctx->now = true;
++	convert_xml_to_box(ctx);
++
++	return NSERROR_OK;
+ }
+ 
+ 
+diff --git a/lib/netsurf/content/handlers/html/box_construct.h b/lib/netsurf/content/handlers/html/box_construct.h
+index f4bd119b1..6389fc347 100644
+--- a/lib/netsurf/content/handlers/html/box_construct.h
++++ b/lib/netsurf/content/handlers/html/box_construct.h
+@@ -84,6 +84,15 @@
+ nserror dom_to_box(struct dom_node *n, struct html_content *c, box_construct_complete_cb cb, void **box_conversion_context);
+ 
+ 
++/**
++ * Construct a box tree from a dom at once.
++ *
++ * The arguments are the same as of dom_to_box(), the callback is called before
++ * it returns.
++ */
++nserror dom_to_box_now(struct dom_node *n, struct html_content *c, box_construct_complete_cb cb, void **box_conversion_context);
++
++
+ /**
+  * aborts any ongoing box construction
+  */
+diff --git a/lib/netsurf/content/handlers/html/box_manipulate.c b/lib/netsurf/content/handlers/html/box_manipulate.c
+index bb738b274..e62318d4e 100644
+--- a/lib/netsurf/content/handlers/html/box_manipulate.c
++++ b/lib/netsurf/content/handlers/html/box_manipulate.c
+@@ -28,6 +28,7 @@
+ 
+ #include "utils/errors.h"
+ #include "utils/talloc.h"
++#include "utils/corestrings.h"
+ #include "utils/nsurl.h"
+ #include "netsurf/types.h"
+ #include "netsurf/mouse.h"
+@@ -66,6 +67,17 @@ static int box_talloc_destructor(struct box *b)
+ 	lwc_string_unref(b->id);
+ 
+ 	if (b->node != NULL) {
++		struct box *current = NULL;
++		void *old;
++
++		/* The node can have a newer box */
++		if (dom_node_get_user_data(b->node,
++				corestring_dom___ns_key_box_node_data,
++				&current) == DOM_NO_ERR && current == b) {
++			(void) dom_node_set_user_data(b->node,
++				corestring_dom___ns_key_box_node_data,
++				NULL, NULL, &old);
++		}
+ 		dom_node_unref(b->node);
+ 	}
+ 
+diff --git a/lib/netsurf/content/handlers/html/box_textarea.c b/lib/netsurf/content/handlers/html/box_textarea.c
+index d08660030..62ec503cf 100644
+--- a/lib/netsurf/content/handlers/html/box_textarea.c
++++ b/lib/netsurf/content/handlers/html/box_textarea.c
+@@ -38,6 +38,7 @@
+ #include "html/box_textarea.h"
+ #include "html/font.h"
+ #include "html/form_internal.h"
++#include "javascript/js.h"
+ 
+ 
+ nserror box_textarea_keypress(html_content *html, struct box *box, uint32_t key)
+@@ -62,7 +63,11 @@ nserror box_textarea_keypress(html_content *html, struct box *box, uint32_t key)
+ 	switch (key) {
+ 	case NS_KEY_NL:
+ 	case NS_KEY_CR:
+-		if (form) {
++		html_set_changed(html, NULL);
++		if (html->jsthread != NULL) {
++			js_post_notify(html->jsthread, gadget->node,
++					"submitForm");
++		} else if (form) {
+ 			res = form_submit(content_get_url(c),
+ 					  html->bw,
+ 					  form,
+@@ -248,6 +253,14 @@ static void box_textarea_callback(void *data, struct textarea_msg *msg)
+ 		form_gadget_update_value(gadget,
+ 					 strndup(msg->data.modified.text,
+ 						 msg->data.modified.len));
++		/* Not when a script has changed it or boxes are made */
++		if (html->focus_type == HTML_FOCUS_TEXTAREA &&
++		    html->focus_owner.textarea == box &&
++		    !html->value_changing && !html->rebuilding) {
++			js_post_event(html->jsthread, gadget->node, "input",
++					NULL);
++			html_set_changed(html, gadget->node);
++		}
+ 		break;
+ 	}
+ }
+diff --git a/lib/netsurf/content/handlers/html/css.c b/lib/netsurf/content/handlers/html/css.c
+index 0bc38844f..dfdd99cc9 100644
+--- a/lib/netsurf/content/handlers/html/css.c
++++ b/lib/netsurf/content/handlers/html/css.c
+@@ -42,7 +42,9 @@
+ 
+ #include "html/html.h"
+ #include "html/private.h"
++#include "html/rebuild.h"
+ #include "html/css.h"
++#include "javascript/js.h"
+ 
+ static nsurl *html_default_stylesheet_url;
+ static nsurl *html_adblock_stylesheet_url;
+@@ -111,6 +113,7 @@ html_convert_css_callback(hlcache_handle *css,
+ 	switch (event->type) {
+ 
+ 	case CONTENT_MSG_DONE:
++		js_post_event(parent->jsthread, s->node, "load", NULL);
+ 		NSLOG(netsurf, INFO, "done stylesheet slot %d '%s'", i,
+ 		      nsurl_access(hlcache_handle_get_url(css)));
+ 		parent->base.active--;
+@@ -122,6 +125,7 @@ html_convert_css_callback(hlcache_handle *css,
+ 		      nsurl_access(hlcache_handle_get_url(css)),
+ 		      event->data.errordata.errormsg);
+ 
++		js_post_event(parent->jsthread, s->node, "error", NULL);
+ 		hlcache_handle_release(css);
+ 		s->sheet = NULL;
+ 		parent->base.active--;
+@@ -136,7 +140,11 @@ html_convert_css_callback(hlcache_handle *css,
+ 		break;
+ 	}
+ 
+-	if (html_can_begin_conversion(parent)) {
++	if (parent->select_ctx != NULL) {
++		/* The page is already there */
++		html_rebuild_later(parent, true);
++		html_proceed_to_done(parent);
++	} else if (html_can_begin_conversion(parent)) {
+ 		html_begin_conversion(parent);
+ 	}
+ 
+@@ -224,18 +232,6 @@ html_create_style_element(html_content *c, dom_node *style)
+ 		dom_string_unref(val);
+ 	}
+ 
+-	/* media contains 'screen' or 'all' or not present */
+-	exc = dom_element_get_attribute(style, corestring_dom_media, &val);
+-	if (exc == DOM_NO_ERR && val != NULL) {
+-		if (strcasestr(dom_string_data(val), "screen") == NULL &&
+-				strcasestr(dom_string_data(val),
+-						"all") == NULL) {
+-			dom_string_unref(val);
+-			return NULL;
+-		}
+-		dom_string_unref(val);
+-	}
+-
+ 	/* Extend array */
+ 	stylesheets = realloc(c->stylesheets,
+ 			      sizeof(struct html_stylesheet) *
+@@ -252,6 +248,8 @@ html_create_style_element(html_content *c, dom_node *style)
+ 	c->stylesheets[c->stylesheet_count].sheet = NULL;
+ 	c->stylesheets[c->stylesheet_count].modified = false;
+ 	c->stylesheets[c->stylesheet_count].unused = false;
++	c->stylesheets[c->stylesheet_count].used = false;
++	c->stylesheets[c->stylesheet_count].media = NULL;
+ 	c->stylesheet_count++;
+ 
+ 	return c->stylesheets + (c->stylesheet_count - 1);
+@@ -367,17 +365,54 @@ bool html_css_process_style(html_content *c, dom_node *node)
+ 		return false;
+ 	}
+ 
+-	exc = dom_element_get_attribute(node, corestring_dom_media, &val);
+-	if (exc == DOM_NO_ERR && val != NULL) {
+-		if (strcasestr(dom_string_data(val), "screen") == NULL &&
+-				strcasestr(dom_string_data(val),
+-						"all") == NULL) {
+-			s->unused = true;
++	return true;
++}
++
++
++/** Does an element have a function for the event load? */
++static bool html_css_waits_for_load(dom_node *node)
++{
++	dom_string *name;
++	bool has = false;
++
++	if (dom_string_create((const uint8_t *) "onload", 6, &name) !=
++			DOM_NO_ERR) {
++		return false;
++	}
++	(void) dom_element_has_attribute(node, name, &has);
++	dom_string_unref(name);
++
++	return has;
++}
++
++
++/* exported function documented in html/css.h */
++bool html_css_sheets_changed(html_content *c)
++{
++	bool changed = false;
++
++	for (unsigned int i = STYLESHEET_START; i < c->stylesheet_count; i++) {
++		struct html_stylesheet *s = &c->stylesheets[i];
++		dom_string *media = NULL;
++		bool used = false;
++
++		if (s->node != NULL) {
++			(void) dom_node_contains(c->document, s->node, &used);
++			(void) dom_element_get_attribute(s->node,
++					corestring_dom_media, &media);
+ 		}
+-		dom_string_unref(val);
++		if (used != s->used || (media == NULL) != (s->media == NULL) ||
++		    (media != NULL && !dom_string_isequal(media, s->media))) {
++			changed = true;
++		}
++		if (s->media != NULL) {
++			dom_string_unref(s->media);
++		}
++		s->media = media;
++		s->used = used;
+ 	}
+ 
+-	return true;
++	return changed;
+ }
+ 
+ 
+@@ -421,11 +456,13 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
+ 		dom_string_unref(type_attr);
+ 	}
+ 
+-	/* media contains 'screen' or 'all' or not present */
++	/* Sheets only for printers are not needed, but pages load others in
++	 * this way too and change it when they are there.
++	 */
+ 	exc = dom_element_get_attribute(node, corestring_dom_media, &media);
+ 	if (exc == DOM_NO_ERR && media != NULL) {
+-		if (strcasestr(dom_string_data(media), "screen") == NULL &&
+-		    strcasestr(dom_string_data(media), "all") == NULL) {
++		if (strcasecmp(dom_string_data(media), "print") == 0 &&
++		    !html_css_waits_for_load(node)) {
+ 			dom_string_unref(media);
+ 			return true;
+ 		}
+@@ -448,6 +485,25 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
+ 	}
+ 	dom_string_unref(href);
+ 
++	/* Is it there already? */
++	for (unsigned int i = STYLESHEET_START; i < htmlc->stylesheet_count;
++			i++) {
++		struct html_stylesheet *s = &htmlc->stylesheets[i];
++
++		if (s->node != node) {
++			continue;
++		}
++		if (s->sheet == NULL || nsurl_compare(joined,
++				hlcache_handle_get_url(s->sheet),
++				NSURL_COMPLETE)) {
++			nsurl_unref(joined);
++			return true;
++		}
++		/* The element has another address now */
++		dom_node_unref(s->node);
++		s->node = NULL;
++	}
++
+ 	NSLOG(netsurf, INFO, "linked stylesheet %i '%s'",
+ 	      htmlc->stylesheet_count, nsurl_access(joined));
+ 
+@@ -465,6 +521,8 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
+ 	htmlc->stylesheets[htmlc->stylesheet_count].node = NULL;
+ 	htmlc->stylesheets[htmlc->stylesheet_count].modified = false;
+ 	htmlc->stylesheets[htmlc->stylesheet_count].unused = false;
++	htmlc->stylesheets[htmlc->stylesheet_count].used = false;
++	htmlc->stylesheets[htmlc->stylesheet_count].media = NULL;
+ 
+ 	/* start fetch */
+ 	child.charset = htmlc->encoding;
+@@ -481,6 +539,7 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
+ 	if (ns_error != NSERROR_OK)
+ 		goto no_memory;
+ 
++	htmlc->stylesheets[htmlc->stylesheet_count].node = dom_node_ref(node);
+ 	htmlc->stylesheet_count++;
+ 
+ 	htmlc->base.active++;
+@@ -541,6 +600,9 @@ nserror html_css_free_stylesheets(html_content *html)
+ 		if (html->stylesheets[i].node != NULL) {
+ 			dom_node_unref(html->stylesheets[i].node);
+ 		}
++		if (html->stylesheets[i].media != NULL) {
++			dom_string_unref(html->stylesheets[i].media);
++		}
+ 	}
+ 	free(html->stylesheets);
+ 
+@@ -667,6 +729,8 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
+ 		return css_error_to_nserror(css_ret);
+ 	}
+ 
++	(void) html_css_sheets_changed(c);
++
+ 	/* Add sheets to it */
+ 	for (i = STYLESHEET_BASE; i != c->stylesheet_count; i++) {
+ 		const struct html_stylesheet *hsheet = &c->stylesheets[i];
+@@ -677,7 +741,8 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
+ 		/* TODO: We should probably pass the sheet in anyway, and let
+ 		 *       libcss handle the filtering.
+ 		 */
+-		if (hsheet->unused) {
++		if (hsheet->unused || (i >= STYLESHEET_START &&
++				!hsheet->used)) {
+ 			continue;
+ 		}
+ 
+@@ -687,17 +752,20 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
+ 			origin = CSS_ORIGIN_USER;
+ 		}
+ 
+-		if (hsheet->sheet != NULL) {
++		/* Others are used when they come */
++		if (hsheet->sheet != NULL && content_get_status(hsheet->sheet)
++				== CONTENT_STATUS_DONE) {
+ 			sheet = nscss_get_stylesheet(hsheet->sheet);
+ 		}
+ 
+ 		if (sheet != NULL) {
+-			/* TODO: Pass the sheet's full media query, instead of
+-			 *       "screen".
+-			 */
+ 			css_ret = css_select_ctx_append_sheet(select_ctx,
+ 							      sheet,
+ 							      origin,
++							      hsheet->media !=
++							      NULL ?
++							      dom_string_data(
++							      hsheet->media) :
+ 							      "screen");
+ 			if (css_ret != CSS_OK) {
+ 				css_select_ctx_destroy(select_ctx);
+diff --git a/lib/netsurf/content/handlers/html/css.h b/lib/netsurf/content/handlers/html/css.h
+index 35f6a61e9..0e758e6af 100644
+--- a/lib/netsurf/content/handlers/html/css.h
++++ b/lib/netsurf/content/handlers/html/css.h
+@@ -86,6 +86,14 @@ bool html_css_saw_insecure_stylesheets(struct html_content *htmlc);
+  */
+ bool html_css_process_link(struct html_content *htmlc, dom_node *node);
+ 
++/**
++ * See which style sheets are in the document now.
++ *
++ * \param c The HTML content.
++ * \return true if they are not the same as the last time.
++ */
++bool html_css_sheets_changed(struct html_content *c);
++
+ /**
+  * process a css style dom node 
+  *
+diff --git a/lib/netsurf/content/handlers/html/dom_event.c b/lib/netsurf/content/handlers/html/dom_event.c
+index f8a8b5773..e6ecee19f 100644
+--- a/lib/netsurf/content/handlers/html/dom_event.c
++++ b/lib/netsurf/content/handlers/html/dom_event.c
+@@ -41,6 +41,7 @@
+ #include "netsurf/bitmap.h"
+ 
+ #include "html/private.h"
++#include "html/rebuild.h"
+ #include "html/object.h"
+ #include "html/css.h"
+ #include "html/box.h"
+@@ -68,7 +69,8 @@ static bool html_process_inserted_base(html_content *htmlc, dom_node *node)
+ 		nserror error;
+ 
+ 		/* get url from string */
+-		error = nsurl_create(dom_string_data(atr_string), &url);
++		error = nsurl_join(content_get_url(&htmlc->base),
++				dom_string_data(atr_string), &url);
+ 		dom_string_unref(atr_string);
+ 		if (error == NSERROR_OK) {
+ 			if (htmlc->base_url != NULL) {
+@@ -563,6 +565,42 @@ static enum dom_walk_cmd subtree_walk_cb(enum dom_walk_stage stage,
+ 	return DOM_WALK_CMD_CONTINUE;
+ }
+ 
++/**
++ * Does an element have an attribute with a script, such as onclick?
++ *
++ * Pages without any scripts do not need an engine for them.
++ */
++static bool html_has_handler(dom_node *node)
++{
++	dom_namednodemap *map = NULL;
++	dom_ulong length = 0;
++	bool found = false;
++
++	if (dom_node_get_attributes(node, &map) != DOM_NO_ERR || map == NULL) {
++		return false;
++	}
++	(void) dom_namednodemap_get_length(map, &length);
++	for (dom_ulong i = 0; i < length && !found; i++) {
++		dom_attr *attr = NULL;
++		dom_string *name = NULL;
++
++		if (dom_namednodemap_item(map, i, (void *) &attr) !=
++				DOM_NO_ERR || attr == NULL) {
++			continue;
++		}
++		if (dom_attr_get_name(attr, &name) == DOM_NO_ERR &&
++				name != NULL) {
++			found = strncmp(dom_string_data(name), "on", 2) == 0;
++			dom_string_unref(name);
++		}
++		dom_node_unref(attr);
++	}
++	dom_namednodemap_unref(map);
++
++	return found;
++}
++
++
+ /**
+  * callback for DOMNodeInserted end type
+  */
+@@ -638,7 +676,8 @@ dom_default_action_DOMNodeInserted_cb(struct dom_event *evt, void *pw)
+ 
+ 		if (htmlc->enable_scripting) {
+ 			/* ensure javascript context is available */
+-			if (htmlc->jsthread == NULL) {
++			if (htmlc->jsthread == NULL &&
++					html_has_handler((dom_node *) node)) {
+ 				union content_msg_data msg_data;
+ 
+ 				msg_data.jsthread = &htmlc->jsthread;
+@@ -680,6 +719,11 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
+ 			return;
+ 		}
+ 
++		/* Controls change the document too, but they are drawn */
++		if (js_is_running() && !htmlc->value_changing) {
++			html_rebuild_later(htmlc, false);
++		}
++
+ 		exc = dom_node_get_node_type(node, &type);
+ 		if ((exc == DOM_NO_ERR) && (type == DOM_ELEMENT_NODE)) {
+ 			/* an element node has been modified */
+@@ -697,6 +741,13 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
+ 							(dom_node *)node);
+ 				}
+ 				break;
++			case DOM_HTML_ELEMENT_TYPE_LINK:
++				html_css_process_link(htmlc, (dom_node *)node);
++				break;
++			case DOM_HTML_ELEMENT_TYPE_BASE:
++				html_process_inserted_base(htmlc,
++						(dom_node *)node);
++				break;
+ 			case DOM_HTML_ELEMENT_TYPE_TEXTAREA:
+ 			case DOM_HTML_ELEMENT_TYPE_INPUT:
+ 				html_texty_element_update(htmlc, (dom_node *)node);
+@@ -710,19 +761,6 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
+ }
+ 
+ 
+-/**
+- * callback for default action finished
+- */
+-static void
+-dom_default_action_finished_cb(struct dom_event *evt, void *pw)
+-{
+-	html_content *htmlc = pw;
+-
+-	if (htmlc->jsthread != NULL)
+-		js_event_cleanup(htmlc->jsthread, evt);
+-}
+-
+-
+ /* exported interface documented in html/dom_event.c */
+ dom_default_action_callback
+ html_dom_event_fetcher(dom_string *type,
+@@ -738,8 +776,6 @@ html_dom_event_fetcher(dom_string *type,
+ 		} else if (dom_string_isequal(type, corestring_dom_DOMSubtreeModified)) {
+ 			return dom_default_action_DOMSubtreeModified_cb;
+ 		}
+-	} else if (phase == DOM_DEFAULT_ACTION_FINISHED) {
+-		return dom_default_action_finished_cb;
+ 	}
+ 	return NULL;
+ }
+diff --git a/lib/netsurf/content/handlers/html/form.c b/lib/netsurf/content/handlers/html/form.c
+index 9b6768a56..f571eb94d 100644
+--- a/lib/netsurf/content/handlers/html/form.c
++++ b/lib/netsurf/content/handlers/html/form.c
+@@ -52,6 +52,7 @@
+ #include "desktop/scrollbar.h"
+ #include "desktop/textarea.h"
+ 
++#include "javascript/js.h"
+ #include "html/html.h"
+ #include "html/private.h"
+ #include "html/layout.h"
+@@ -1386,6 +1387,9 @@ form__select_process_selection(html_content *html,
+ 
+ 	html__redraw_a_box(html, control->box);
+ 
++	js_post_event(html->jsthread, control->node, "input", NULL);
++	js_post_event(html->jsthread, control->node, "change", NULL);
++
+ 	return ret;
+ }
+ 
+diff --git a/lib/netsurf/content/handlers/html/forms.c b/lib/netsurf/content/handlers/html/forms.c
+index 4669154e9..bdee59993 100644
+--- a/lib/netsurf/content/handlers/html/forms.c
++++ b/lib/netsurf/content/handlers/html/forms.c
+@@ -184,6 +184,59 @@ find_form(struct form *forms, dom_html_form_element *form)
+ 	return forms;
+ }
+ 
++/**
++ * Find the form of a control.
++ *
++ * Only the parser tells controls their form, those which scripts made have to
++ * look for it.
++ *
++ * \param forms   All forms of the document
++ * \param node    Element of the control
++ * \param parsed  Form which the parser gave to the control or NULL
++ * \return Form or NULL
++ */
++static struct form *
++find_owner(struct form *forms, dom_node *node, dom_html_form_element *parsed)
++{
++	struct form *found = NULL;
++	dom_string *id = NULL;
++	dom_node *n;
++
++	if (dom_element_get_attribute(node, corestring_dom_form, &id) ==
++			DOM_NO_ERR && id != NULL) {
++		for (struct form *f = forms; f != NULL; f = f->prev) {
++			dom_string *name = NULL;
++
++			if (dom_element_get_attribute(f->node,
++					corestring_dom_id, &name) !=
++					DOM_NO_ERR || name == NULL)
++				continue;
++			if (dom_string_isequal(id, name))
++				found = f;
++			dom_string_unref(name);
++		}
++		dom_string_unref(id);
++		return found;
++	}
++
++	n = dom_node_ref(node);
++	while (n != NULL && found == NULL) {
++		dom_node *parent = NULL;
++
++		if (dom_node_get_parent_node(n, &parent) != DOM_NO_ERR)
++			parent = NULL;
++		dom_node_unref(n);
++		n = parent;
++		if (n != NULL)
++			found = find_form(forms, (dom_html_form_element *)n);
++	}
++	if (n != NULL)
++		dom_node_unref(n);
++
++	return found != NULL || parsed == NULL ? found :
++			find_form(forms, parsed);
++}
++
+ static struct form_control *
+ parse_button_element(struct form *forms, dom_html_button_element *button)
+ {
+@@ -250,8 +303,12 @@ parse_button_element(struct form *forms, dom_html_button_element *button)
+ 		}
+ 	}
+ 
+-	if (form != NULL && control != NULL)
+-		form_add_control(find_form(forms, form), control);
++	if (control != NULL) {
++		struct form *owner = find_owner(forms, (dom_node *)button, form);
++
++		if (owner != NULL)
++			form_add_control(owner, control);
++	}
+ 
+ out:
+ 	if (form != NULL)
+@@ -407,8 +464,12 @@ parse_input_element(struct form *forms, dom_html_input_element *input)
+ 		form_gadget_sync_with_dom(control);
+ 	}
+ 
+-	if (form != NULL && control != NULL)
+-		form_add_control(find_form(forms, form), control);
++	if (control != NULL) {
++		struct form *owner = find_owner(forms, (dom_node *)input, form);
++
++		if (owner != NULL)
++			form_add_control(owner, control);
++	}
+ 
+ out:
+ 	if (form != NULL)
+@@ -456,8 +517,12 @@ parse_textarea_element(struct form *forms, dom_html_text_area_element *ta)
+ 		name = NULL;
+ 	}
+ 
+-	if (form != NULL && control != NULL)
+-		form_add_control(find_form(forms, form), control);
++	if (control != NULL) {
++		struct form *owner = find_owner(forms, (dom_node *)ta, form);
++
++		if (owner != NULL)
++			form_add_control(owner, control);
++	}
+ 
+ out:
+ 	if (form != NULL)
+@@ -505,8 +570,12 @@ parse_select_element(struct form *forms, dom_html_select_element *select)
+ 	dom_html_select_element_get_multiple(select,
+ 			&(control->data.select.multiple));
+ 
+-	if (form != NULL && control != NULL)
+-		form_add_control(find_form(forms, form), control);
++	if (control != NULL) {
++		struct form *owner = find_owner(forms, (dom_node *)select, form);
++
++		if (owner != NULL)
++			form_add_control(owner, control);
++	}
+ 
+ out:
+ 	if (form != NULL)
+diff --git a/lib/netsurf/content/handlers/html/html.c b/lib/netsurf/content/handlers/html/html.c
+index 3c6ea6da6..8e135b33c 100644
+--- a/lib/netsurf/content/handlers/html/html.c
++++ b/lib/netsurf/content/handlers/html/html.c
+@@ -56,10 +56,12 @@
+ #include "desktop/textarea.h"
+ #include "netsurf/bitmap.h"
+ #include "javascript/js.h"
++#include "desktop/browser_private.h"
+ #include "desktop/gui_internal.h"
+ 
+ #include "html/html.h"
+ #include "html/private.h"
++#include "html/rebuild.h"
+ #include "html/dom_event.h"
+ #include "html/css.h"
+ #include "html/object.h"
+@@ -86,127 +88,6 @@ static const char *html_types[] = {
+ 	"text/html"
+ };
+ 
+-/**
+- * Fire an event at the DOM
+- *
+- * Helper that swallows DOM errors.
+- *
+- * \param[in] event   the event to fire at the DOM
+- * \param[in] target  the event target
+- * \return true on success
+- */
+-static bool fire_dom_event(dom_event *event, dom_node *target)
+-{
+-	dom_exception exc;
+-	bool result;
+-
+-	exc = dom_event_target_dispatch_event(target, event, &result);
+-	if (exc != DOM_NO_ERR) {
+-		return false;
+-	}
+-
+-	return result;
+-}
+-
+-/* Exported interface, see html_internal.h */
+-bool fire_generic_dom_event(dom_string *type, dom_node *target,
+-		bool bubbles, bool cancelable)
+-{
+-	dom_exception exc;
+-	dom_event *evt;
+-	bool result;
+-
+-	exc = dom_event_create(&evt);
+-	if (exc != DOM_NO_ERR) return false;
+-	exc = dom_event_init(evt, type, bubbles, cancelable);
+-	if (exc != DOM_NO_ERR) {
+-		dom_event_unref(evt);
+-		return false;
+-	}
+-	NSLOG(netsurf, INFO, "Dispatching '%*s' against %p",
+-	      (int)dom_string_length(type), dom_string_data(type), target);
+-	result = fire_dom_event(evt, target);
+-	dom_event_unref(evt);
+-	return result;
+-}
+-
+-/* Exported interface, see html_internal.h */
+-bool fire_dom_keyboard_event(dom_string *type, dom_node *target,
+-		bool bubbles, bool cancelable, uint32_t key)
+-{
+-	bool is_special = key <= 0x001F || (0x007F <= key && key <= 0x009F);
+-	dom_string *dom_key = NULL;
+-	dom_keyboard_event *evt;
+-	dom_exception exc;
+-	bool result;
+-
+-	if (is_special) {
+-		switch (key) {
+-		case NS_KEY_ESCAPE:
+-			dom_key = dom_string_ref(corestring_dom_Escape);
+-			break;
+-		case NS_KEY_LEFT:
+-			dom_key = dom_string_ref(corestring_dom_ArrowLeft);
+-			break;
+-		case NS_KEY_RIGHT:
+-			dom_key = dom_string_ref(corestring_dom_ArrowRight);
+-			break;
+-		case NS_KEY_UP:
+-			dom_key = dom_string_ref(corestring_dom_ArrowUp);
+-			break;
+-		case NS_KEY_DOWN:
+-			dom_key = dom_string_ref(corestring_dom_ArrowDown);
+-			break;
+-		case NS_KEY_PAGE_UP:
+-			dom_key = dom_string_ref(corestring_dom_PageUp);
+-			break;
+-		case NS_KEY_PAGE_DOWN:
+-			dom_key = dom_string_ref(corestring_dom_PageDown);
+-			break;
+-		case NS_KEY_TEXT_START:
+-			dom_key = dom_string_ref(corestring_dom_Home);
+-			break;
+-		case NS_KEY_TEXT_END:
+-			dom_key = dom_string_ref(corestring_dom_End);
+-			break;
+-		default:
+-			dom_key = NULL;
+-			break;
+-		}
+-	} else {
+-		char utf8[6];
+-		size_t length = utf8_from_ucs4(key, utf8);
+-		utf8[length] = '\0';
+-
+-		exc = dom_string_create((const uint8_t *)utf8, strlen(utf8),
+-				&dom_key);
+-		if (exc != DOM_NO_ERR) {
+-			return exc;
+-		}
+-	}
+-
+-	exc = dom_keyboard_event_create(&evt);
+-	if (exc != DOM_NO_ERR) {
+-		dom_string_unref(dom_key);
+-		return false;
+-	}
+-
+-	exc = dom_keyboard_event_init(evt, type, bubbles, cancelable, NULL,
+-			dom_key, NULL, DOM_KEY_LOCATION_STANDARD, false,
+-			false, false, false, false, false);
+-	dom_string_unref(dom_key);
+-	if (exc != DOM_NO_ERR) {
+-		dom_event_unref(evt);
+-		return false;
+-	}
+-
+-	NSLOG(netsurf, INFO, "Dispatching '%*s' against %p",
+-			(int)dom_string_length(type), dom_string_data(type), target);
+-
+-	result = fire_dom_event((dom_event *) evt, target);
+-	dom_event_unref(evt);
+-	return result;
+-}
+ 
+ /**
+  * Perform post-box-creation conversion of a document
+@@ -342,7 +223,7 @@ void (*port_web_font)(struct content *, const char *, int, bool,
+     struct nsurl *);
+ 
+ /** Tell about fonts of the page, they are loaded when they are needed */
+-static void html_announce_fonts(html_content *htmlc)
++void html_announce_fonts(html_content *htmlc)
+ {
+ 	css_select_font_faces_results *results = NULL;
+ 
+@@ -475,14 +356,10 @@ void html_finish_conversion(html_content *htmlc)
+ 	 * adds a new stylesheet, and the stylesheet gets added after
+ 	 * the HTML content is initially finished.
+ 	 *
+-	 * If we didn't do this, the HTML content would try to rebuild the
+-	 * box tree for the html content when this new stylesheet is ready.
+-	 * NetSurf has no concept of dynamically changing documents, so this
+-	 * would break badly.
++	 * Boxes which exist already are made again by another way.
+ 	 */
+ 	if (htmlc->select_ctx != NULL) {
+-		NSLOG(netsurf, INFO,
+-				"Ignoring style change: NS layout is static.");
++		html_rebuild_later(htmlc, true);
+ 		return;
+ 	}
+ 
+@@ -499,9 +376,8 @@ void html_finish_conversion(html_content *htmlc)
+ 	 * object, but with its target set to the Document object (and
+ 	 * the currentTarget set to the Window object)
+ 	 */
+-	if (htmlc->jsthread != NULL) {
+-		js_fire_event(htmlc->jsthread, "load", htmlc->document, NULL);
+-	}
++	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
++			"load", NULL);
+ 
+ 	/* convert dom tree to box tree */
+ 	NSLOG(netsurf, INFO, "DOM to box (%p)", htmlc);
+@@ -949,6 +825,43 @@ bool html_can_begin_conversion(html_content *htmlc)
+ 	return true;
+ }
+ 
++/* exported function documented in html/private.h */
++nserror html_resolve_form(html_content *htmlc, struct form *f)
++{
++	nsurl *action;
++	nserror error;
++
++	/* Make all actions absolute */
++	if (f->action == NULL || f->action[0] == '\0') {
++		/* HTML5 4.10.22.3 step 9 */
++		nsurl *doc_addr = content_get_url(&htmlc->base);
++		error = nsurl_join(htmlc->base_url, nsurl_access(doc_addr),
++				&action);
++	} else {
++		error = nsurl_join(htmlc->base_url, f->action, &action);
++	}
++	if (error != NSERROR_OK) {
++		return error;
++	}
++
++	free(f->action);
++	f->action = strdup(nsurl_access(action));
++	nsurl_unref(action);
++	if (f->action == NULL) {
++		return NSERROR_NOMEM;
++	}
++
++	/* Ensure each form has a document encoding */
++	if (f->document_charset == NULL) {
++		f->document_charset = strdup(htmlc->encoding);
++		if (f->document_charset == NULL) {
++			return NSERROR_NOMEM;
++		}
++	}
++
++	return NSERROR_OK;
++}
++
+ bool
+ html_begin_conversion(html_content *htmlc)
+ {
+@@ -1019,6 +932,8 @@ html_begin_conversion(html_content *htmlc)
+ 	/* fire a simple event that bubbles named DOMContentLoaded at
+ 	 * the Document.
+ 	 */
++	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
++			"DOMContentLoaded", NULL);
+ 
+ 	/* get encoding */
+ 	if (htmlc->encoding == NULL) {
+@@ -1066,51 +981,13 @@ html_begin_conversion(html_content *htmlc)
+ 	htmlc->forms = html_forms_get_forms(htmlc->encoding,
+ 			(dom_html_document *) htmlc->document);
+ 	for (f = htmlc->forms; f != NULL; f = f->prev) {
+-		nsurl *action;
+-
+-		/* Make all actions absolute */
+-		if (f->action == NULL || f->action[0] == '\0') {
+-			/* HTML5 4.10.22.3 step 9 */
+-			nsurl *doc_addr = content_get_url(&htmlc->base);
+-			ns_error = nsurl_join(htmlc->base_url,
+-					      nsurl_access(doc_addr),
+-					      &action);
+-		} else {
+-			ns_error = nsurl_join(htmlc->base_url,
+-					      f->action,
+-					      &action);
+-		}
+-
++		ns_error = html_resolve_form(htmlc, f);
+ 		if (ns_error != NSERROR_OK) {
+ 			content_broadcast_error(&htmlc->base, ns_error, NULL);
+ 
+ 			dom_node_unref(html);
+ 			return false;
+ 		}
+-
+-		free(f->action);
+-		f->action = strdup(nsurl_access(action));
+-		nsurl_unref(action);
+-		if (f->action == NULL) {
+-			content_broadcast_error(&htmlc->base,
+-						NSERROR_NOMEM,
+-						NULL);
+-
+-			dom_node_unref(html);
+-			return false;
+-		}
+-
+-		/* Ensure each form has a document encoding */
+-		if (f->document_charset == NULL) {
+-			f->document_charset = strdup(htmlc->encoding);
+-			if (f->document_charset == NULL) {
+-				content_broadcast_error(&htmlc->base,
+-							NSERROR_NOMEM,
+-							NULL);
+-				dom_node_unref(html);
+-				return false;
+-			}
+-		}
+ 	}
+ 
+ 	dom_node_unref(html);
+@@ -1179,8 +1056,13 @@ static void html_reformat(struct content *c, int width, int height)
+ 	uint64_t ms_before;
+ 	uint64_t ms_after;
+ 	uint64_t ms_interval;
++	bool resized = htmlc->had_initial_layout &&
++			(c->available_width != htmlc->last_width ||
++			height != htmlc->last_height);
+ 
+ 	nsu_getmonotonic_ms(&ms_before);
++	htmlc->last_width = c->available_width;
++	htmlc->last_height = height;
+ 
+ 	htmlc->reflowing = true;
+ 
+@@ -1222,6 +1104,54 @@ static void html_reformat(struct content *c, int width, int height)
+ 		ms_interval = nsoption_uint(min_reflow_period) * 10;
+ 	}
+ 	c->reformat_time = ms_after + ms_interval;
++
++	if (resized) {
++		/* Styles can depend on the size */
++		html_get_dimensions(htmlc);
++		html_rebuild_later(htmlc, false);
++		js_post_event(htmlc->jsthread, (dom_node *) htmlc->document,
++				"resize", NULL);
++	}
++}
++
++
++/* exported function documented in html/html.h */
++struct jsthread *html_get_scripts(struct hlcache_handle *h)
++{
++	html_content *html = (html_content *) hlcache_handle_get_content(h);
++
++	return html->jsthread;
++}
++
++
++/* exported function documented in html/private.h */
++void html_set_changed(html_content *htmlc, dom_node *node)
++{
++	if (htmlc->changed_node == node) {
++		return;
++	}
++	if (htmlc->changed_node != NULL) {
++		js_post_event(htmlc->jsthread, htmlc->changed_node, "change",
++				NULL);
++		dom_node_unref(htmlc->changed_node);
++	}
++	htmlc->changed_node = node != NULL ? dom_node_ref(node) : NULL;
++}
++
++
++/* exported function documented in netsurf_port.h */
++void port_scrolled(struct browser_window *bw)
++{
++	html_content *htmlc;
++
++	if (bw == NULL || bw->current_content == NULL ||
++			content_get_type(bw->current_content) != CONTENT_HTML) {
++		return;
++	}
++	htmlc = (html_content *) hlcache_handle_get_content(
++			bw->current_content);
++	js_post_event(htmlc->jsthread, (dom_node *) htmlc->document, "scroll",
++			NULL);
+ }
+ 
+ 
+@@ -1292,7 +1222,7 @@ static void html_destroy_frameset(struct content_html_frames *frameset)
+ 	}
+ }
+ 
+-static void html_destroy_iframe(struct content_html_iframe *iframe)
++void html_destroy_iframe(struct content_html_iframe *iframe)
+ {
+ 	struct content_html_iframe *next;
+ 	next = iframe;
+@@ -1330,6 +1260,8 @@ static void html_destroy(struct content *c)
+ 
+ 	NSLOG(netsurf, INFO, "content %p", c);
+ 
++	html_rebuild_cancel(html);
++
+ 	/* If we're still converting a layout, cancel it */
+ 	if (html->box_conversion_context != NULL) {
+ 		if (cancel_dom_to_box(html->box_conversion_context) != NSERROR_OK) {
+@@ -1479,6 +1411,8 @@ static nserror html_close(struct content *c)
+ 	html_content *htmlc = (html_content *) c;
+ 	nserror ret = NSERROR_OK;
+ 
++	html_rebuild_cancel(htmlc);
++	html_set_changed(htmlc, NULL);
+ 	selection_clear(htmlc->sel, false);
+ 
+ 	/* clear the html content reference to the browser window */
+diff --git a/lib/netsurf/content/handlers/html/html.h b/lib/netsurf/content/handlers/html/html.h
+index 8d1c77992..bd66b8410 100644
+--- a/lib/netsurf/content/handlers/html/html.h
++++ b/lib/netsurf/content/handlers/html/html.h
+@@ -60,6 +60,10 @@ struct html_stylesheet {
+ 	struct hlcache_handle *sheet;
+ 	bool modified;
+ 	bool unused;
++	/** It is in the document now, so its rules are used */
++	bool used;
++	/** For which media it is used, NULL if for all */
++	struct dom_string *media;
+ };
+ 
+ 
+@@ -77,6 +81,8 @@ struct html_script {
+ 		struct dom_string *string;
+ 	} data;	/**< Script data */
+ 	struct dom_string *mimetype;
++	/** Element, only if it has an address */
++	struct dom_node *node;
+ 	struct dom_string *encoding;
+ 	bool already_started;
+ 	bool parser_inserted;
+@@ -87,6 +93,16 @@ struct html_script {
+ };
+ 
+ 
++struct jsthread;
++
++/**
++ * Get scripts of a page.
++ *
++ * \param h  Handle of an HTML content
++ * \return Thread or NULL if there are none
++ */
++struct jsthread *html_get_scripts(struct hlcache_handle *h);
++
+ /**
+  * An object (img, object, etc. tag) in a CONTENT_HTML document.
+  */
+@@ -99,6 +115,7 @@ struct content_html_object {
+ 	/** Bitmap of acceptable content types */
+ 	content_type permitted_types;
+ 	bool background;  /**< This object is a background image. */
++	struct nsurl *url;  /**< Address which it was made for */
+ };
+ 
+ 
+diff --git a/lib/netsurf/content/handlers/html/interaction.c b/lib/netsurf/content/handlers/html/interaction.c
+index 8e0dd1c8a..3131673b6 100644
+--- a/lib/netsurf/content/handlers/html/interaction.c
++++ b/lib/netsurf/content/handlers/html/interaction.c
+@@ -34,16 +34,20 @@
+ #include "utils/messages.h"
+ #include "utils/utils.h"
+ #include "utils/log.h"
++#include "utils/nsurl.h"
++#include "utils/utf8.h"
+ #include "utils/nsoption.h"
+ #include "netsurf/content.h"
+ #include "netsurf/browser_window.h"
+ #include "netsurf/mouse.h"
++#include "netsurf/window.h"
+ #include "netsurf/misc.h"
+ #include "netsurf/layout.h"
+ #include "netsurf/keypress.h"
+ #include "content/hlcache.h"
+ #include "content/textsearch.h"
+ #include "desktop/browser_history.h"
++#include "desktop/browser_private.h"
+ #include "desktop/frames.h"
+ #include "desktop/scrollbar.h"
+ #include "desktop/selection.h"
+@@ -963,6 +967,11 @@ gadget_mouse_action(html_content *html,
+ 
+ 	case GADGET_RESET:
+ 		mas->result.status = messages_get("FormReset");
++		if (mouse & BROWSER_MOUSE_CLICK_1) {
++			js_post_notify(html->jsthread,
++					mas->gadget.control->node,
++					"resetForm");
++		}
+ 		break;
+ 
+ 	case GADGET_FILE:
+@@ -1317,6 +1326,96 @@ default_mouse_action(html_content *html,
+ }
+ 
+ 
++/**
++ * Make properties of an event of the mouse for scripts.
++ */
++static js_event
++make_mouse_event(struct browser_window *bw, browser_mouse_state mouse,
++		 int x, int y)
++{
++	js_event event = {
++		.x = x,
++		.y = y,
++		.count = (mouse & BROWSER_MOUSE_DOUBLE_CLICK) ? 2 : 1,
++		.shift = (mouse & BROWSER_MOUSE_MOD_1) != 0,
++		.ctrl = (mouse & BROWSER_MOUSE_MOD_2) != 0,
++		.alt = (mouse & BROWSER_MOUSE_MOD_3) != 0
++	};
++	int scroll_x = 0, scroll_y = 0;
++
++	if (bw->window != NULL) {
++		(void) guit->window->get_scroll(bw->window, &scroll_x,
++				&scroll_y);
++	} else {
++		scroll_x = scrollbar_get_offset(bw->scroll_x);
++		scroll_y = scrollbar_get_offset(bw->scroll_y);
++	}
++	event.x -= scroll_x;
++	event.y -= scroll_y;
++
++	return event;
++}
++
++
++/**
++ * Tell scripts what the mouse does.
++ *
++ * Checkboxes and radio buttons are changed before the event, and changed back
++ * if a script does not want it.
++ *
++ * \return false if nothing else should be done
++ */
++static bool
++send_mouse_events(html_content *html, struct browser_window *bw,
++		  browser_mouse_state mouse, int x, int y,
++		  struct mouse_action_state *mas)
++{
++	js_event event = make_mouse_event(bw, mouse, x, y);
++	struct form_control *control = mas->gadget.control;
++	unsigned int rebuilds = html->rebuilds;
++	dom_node *node;
++	bool box, allowed = true;
++
++	if (mas->node == NULL) {
++		return true;
++	}
++	node = dom_node_ref(mas->node);
++	if (mouse & BROWSER_MOUSE_PRESS_1) {
++		event.buttons = 1;
++		allowed = js_send_event(html->jsthread, node, "mousedown",
++				&event);
++		/* Only the focus would come from it */
++		allowed = true;
++	} else if (mouse & BROWSER_MOUSE_CLICK_1) {
++		(void) js_send_event(html->jsthread, node, "mouseup", &event);
++		box = control != NULL && html->rebuilds == rebuilds &&
++				(control->type == GADGET_CHECKBOX ||
++				control->type == GADGET_RADIO);
++		if (box) {
++			/* The script needs the new state */
++			js_notify(html->jsthread, "pressBox", control->node);
++			dom_node_unref(node);
++			return false;
++		}
++		if (html->jsthread != NULL) {
++			allowed = js_send_event(html->jsthread, node, "click",
++					&event);
++		}
++	} else if (mouse == BROWSER_MOUSE_HOVER) {
++		js_post_event(html->jsthread, node, "mousemove", &event);
++	}
++	dom_node_unref(node);
++
++	/* A script could have changed the page */
++	if (html->rebuilds != rebuilds && allowed) {
++		return html->layout != NULL && get_mouse_action_node(html, x,
++				y, mas) == NSERROR_OK;
++	}
++
++	return allowed;
++}
++
++
+ /**
+  * handle non dragging mouse actions
+  */
+@@ -1343,6 +1442,12 @@ mouse_action_drag_none(html_content *html,
+ 		return res;
+ 	}
+ 
++	if (html->jsthread != NULL && mas.scroll.bar == NULL &&
++	    mas.iframe == NULL &&
++	    !send_mouse_events(html, bw, mouse, x, y, &mas)) {
++		return NSERROR_OK;
++	}
++
+ 	if (mouse & BROWSER_MOUSE_CLICK_4) {
+ 		mas.result.action = ACTION_BACK;
+ 	} else if (mouse & BROWSER_MOUSE_CLICK_5) {
+@@ -1399,16 +1504,16 @@ mouse_action_drag_none(html_content *html,
+ 		content_broadcast(c, CONTENT_MSG_POINTER, &msg_data);
+ 	}
+ 
+-	/* fire dom click event */
+-	if (mouse & BROWSER_MOUSE_CLICK_1) {
+-		fire_generic_dom_event(corestring_dom_click, mas.node, true, true);
+-	}
+-
+ 	/* deferred actions that can cause this browser_window to be destroyed
+ 	 * and must therefore be done after set_status/pointer
+ 	 */
+ 	switch (mas.result.action) {
+ 	case ACTION_SUBMIT:
++		if (html->jsthread != NULL) {
++			js_notify(html->jsthread, "submitForm",
++					mas.gadget.control->node);
++			break;
++		}
+ 		res = form_submit(content_get_url(c),
+ 				  browser_window_find_target(bw,
+ 							     mas.gadget.target,
+@@ -1418,6 +1523,10 @@ mouse_action_drag_none(html_content *html,
+ 		break;
+ 
+ 	case ACTION_NAVIGATE:
++		/* It can be only another place in the same page */
++		if (js_follow(html->jsthread, nsurl_access(mas.link.url))) {
++			break;
++		}
+ 		res = browser_window_navigate(
+ 				browser_window_find_target(bw,
+ 							   mas.link.target,
+@@ -1520,6 +1629,78 @@ html_mouse_action(struct content *c,
+ }
+ 
+ 
++/**
++ * Tell scripts about a key.
++ *
++ * \return false if nothing else should be done with it
++ */
++static bool send_key_event(html_content *html, uint32_t key)
++{
++	static const struct {
++		uint32_t key;
++		const char *name;
++		bool ctrl;
++	} names[] = {
++		{ NS_KEY_NL, "Enter", false },
++		{ NS_KEY_CR, "Enter", false },
++		{ NS_KEY_ESCAPE, "Escape", false },
++		{ NS_KEY_TAB, "Tab", false },
++		{ NS_KEY_SHIFT_TAB, "Tab", false },
++		{ NS_KEY_DELETE_LEFT, "Backspace", false },
++		{ NS_KEY_DELETE_RIGHT, "Delete", false },
++		{ NS_KEY_LEFT, "ArrowLeft", false },
++		{ NS_KEY_RIGHT, "ArrowRight", false },
++		{ NS_KEY_UP, "ArrowUp", false },
++		{ NS_KEY_DOWN, "ArrowDown", false },
++		{ NS_KEY_LINE_START, "Home", false },
++		{ NS_KEY_LINE_END, "End", false },
++		{ NS_KEY_PAGE_UP, "PageUp", false },
++		{ NS_KEY_PAGE_DOWN, "PageDown", false },
++		{ NS_KEY_COPY_SELECTION, "c", true },
++		{ NS_KEY_CUT_SELECTION, "x", true },
++		{ NS_KEY_PASTE, "v", true },
++		{ NS_KEY_SELECT_ALL, "a", true },
++		{ NS_KEY_UNDO, "z", true },
++		{ NS_KEY_REDO, "y", true }
++	};
++	js_event event = { .shift = key == NS_KEY_SHIFT_TAB };
++	dom_node *node;
++	char text[8];
++	size_t size;
++	bool allowed;
++
++	if (html->jsthread == NULL) {
++		return true;
++	}
++	for (size_t i = 0; i < NOF_ELEMENTS(names); i++) {
++		if (names[i].key == key) {
++			event.key = names[i].name;
++			event.ctrl = names[i].ctrl;
++		}
++	}
++	if (event.key == NULL) {
++		if (key < 32) {
++			return true;
++		}
++		size = utf8_from_ucs4(key, text);
++		text[size] = '\0';
++		event.key = text;
++	}
++	if (html->focus_type == HTML_FOCUS_TEXTAREA &&
++	    html->focus_owner.textarea->node != NULL) {
++		node = dom_node_ref(html->focus_owner.textarea->node);
++	} else {
++		node = js_key_target(html->jsthread);
++	}
++	allowed = js_send_event(html->jsthread, node, "keydown", &event);
++	if (node != NULL) {
++		dom_node_unref(node);
++	}
++
++	return allowed;
++}
++
++
+ /**
+  * Handle keypresses.
+  *
+@@ -1563,9 +1744,8 @@ bool html_keypress(struct content *c, uint32_t key)
+ 	 * `event.preventDefault()` then we won't handle the event when
+ 	 * we're not supposed to.
+ 	 */
+-	if (html->layout != NULL && html->layout->node != NULL) {
+-		fire_dom_keyboard_event(corestring_dom_keydown,
+-				html->layout->node, true, true, key);
++	if (!send_key_event(html, key)) {
++		return true;
+ 	}
+ 
+ 	switch (html->focus_type) {
+@@ -1723,6 +1903,21 @@ void html_set_focus(html_content *html, html_focus_type focus_type,
+ 		break;
+ 	}
+ 
++	if (!html->rebuilding && (html->focus_type != focus_type ||
++	    (focus_type == HTML_FOCUS_TEXTAREA &&
++	    html->focus_owner.textarea != focus_owner.textarea))) {
++		html_set_changed(html, NULL);
++		if (focus_type == HTML_FOCUS_TEXTAREA &&
++		    focus_owner.textarea->node != NULL) {
++			js_post_notify(html->jsthread,
++					focus_owner.textarea->node,
++					"focused");
++		} else if (focus_type == HTML_FOCUS_SELF) {
++			js_post_notify(html->jsthread,
++					(dom_node *) html->document,
++					"unfocused");
++		}
++	}
+ 	html->focus_type = focus_type;
+ 	html->focus_owner = focus_owner;
+ 
+diff --git a/lib/netsurf/content/handlers/html/object.c b/lib/netsurf/content/handlers/html/object.c
+index 748701aeb..bd79ed79a 100644
+--- a/lib/netsurf/content/handlers/html/object.c
++++ b/lib/netsurf/content/handlers/html/object.c
+@@ -40,6 +40,7 @@
+ #include "desktop/scrollbar.h"
+ #include "desktop/gui_internal.h"
+ 
++#include "javascript/js.h"
+ #include "html/html.h"
+ #include "html/private.h"
+ #include "html/interaction.h"
+@@ -198,6 +199,9 @@ html_object_callback(hlcache_handle *object,
+ 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
+ 
+ 		html_object_done(box, object, o->background);
++		if (!o->background && box->node != NULL) {
++			js_post_event(c->jsthread, box->node, "load", NULL);
++		}
+ 
+ 		if (c->base.status != CONTENT_STATUS_LOADING &&
+ 				box->flags & REPLACE_DIM) {
+@@ -229,6 +233,9 @@ html_object_callback(hlcache_handle *object,
+ 		c->base.active--;
+ 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
+ 
++		if (!o->background && box->node != NULL) {
++			js_post_event(c->jsthread, box->node, "error", NULL);
++		}
+ 		html_object_failed(box, c, o->background);
+ 
+ 		break;
+@@ -738,12 +745,109 @@ nserror html_object_free_objects(html_content *html)
+ 		}
+ 
+ 		html->object_list = victim->next;
++		if (victim->url != NULL) {
++			nsurl_unref(victim->url);
++		}
+ 		free(victim);
+ 	}
+ 	return NSERROR_OK;
+ }
+ 
+ 
++/** Give an object which exists already to a box. */
++static void html_object_give(html_content *c, struct content_html_object *object,
++		struct box *box)
++{
++	object->box = box;
++	object->next = c->object_list;
++	c->object_list = object;
++
++	if (object->content == NULL) {
++		html_object_failed(box, c, object->background);
++	} else if (content_get_status(object->content) ==
++			CONTENT_STATUS_DONE ||
++			content_get_status(object->content) ==
++			CONTENT_STATUS_READY) {
++		html_object_done(box, object->content, object->background);
++	}
++}
++
++
++/**
++ * Use an object of old boxes for a new one.
++ *
++ * \return true if there was the same object
++ */
++static bool html_object_take_old(html_content *c, nsurl *url, struct box *box,
++		content_type permitted_types, bool background)
++{
++	struct content_html_object **link, *object;
++
++	for (link = &c->old_objects; *link != NULL; link = &(*link)->next) {
++		object = *link;
++
++		if (object->box != NULL && object->url != NULL &&
++		    object->background == background &&
++		    object->permitted_types == permitted_types &&
++		    nsurl_compare(object->url, url, NSURL_COMPLETE)) {
++			*link = object->next;
++			html_object_give(c, object, box);
++			return true;
++		}
++	}
++
++	return false;
++}
++
++
++/* exported interface documented in html/object.h */
++void html_object_free_old_objects(html_content *c)
++{
++	struct content_html_object *current = c->object_list;
++
++	for (struct content_html_object *object = c->old_objects;
++	     object != NULL; object = object->next) {
++		if (object->box != NULL && object->content != NULL &&
++		    content_get_status(object->content) !=
++				CONTENT_STATUS_DONE) {
++			c->base.active--;
++		}
++		c->num_objects--;
++	}
++	c->object_list = c->old_objects;
++	c->old_objects = NULL;
++	html_object_free_objects(c);
++	c->object_list = current;
++}
++
++
++/** Forget objects of a tree of boxes. */
++static void html_object_leave_boxes(struct box *box)
++{
++	for (; box != NULL; box = box->next) {
++		box->object = NULL;
++		box->background = NULL;
++		html_object_leave_boxes(box->children);
++	}
++}
++
++
++/* exported interface documented in html/object.h */
++void html_object_return_objects(html_content *c)
++{
++	struct content_html_object *object;
++
++	/* Some belong to new boxes now, so the old ones lose all of them */
++	html_object_leave_boxes(c->layout);
++	while ((object = c->object_list) != NULL) {
++		c->object_list = object->next;
++		object->next = c->old_objects;
++		c->old_objects = object;
++	}
++	html_object_free_old_objects(c);
++}
++
++
+ /* exported interface documented in html/object.h */
+ bool
+ html_fetch_object(html_content *c,
+@@ -761,6 +865,11 @@ html_fetch_object(html_content *c,
+ 	if (c->aborted)
+ 		return true;
+ 
++	if (box != NULL && html_object_take_old(c, url, box, permitted_types,
++			background)) {
++		return true;
++	}
++
+ 	child.charset = c->encoding;
+ 	child.quirks = c->base.quirks;
+ 
+@@ -796,6 +905,8 @@ html_fetch_object(html_content *c,
+ 		return error != NSERROR_NOMEM;
+ 	}
+ 
++	object->url = nsurl_ref(url);
++
+ 	/* add to content object list */
+ 	object->next = c->object_list;
+ 	c->object_list = object;
+diff --git a/lib/netsurf/content/handlers/html/object.h b/lib/netsurf/content/handlers/html/object.h
+index d5651efd3..62e943f8b 100644
+--- a/lib/netsurf/content/handlers/html/object.h
++++ b/lib/netsurf/content/handlers/html/object.h
+@@ -113,4 +113,20 @@ int html_object_width(const struct css_unit_ctx *unit_len_ctx,
+ int html_object_height(const struct css_unit_ctx *unit_len_ctx,
+ 		struct hlcache_handle *object);
+ 
++/**
++ * Free objects which no new box has used.
++ *
++ * \param html  Page whose boxes were made again
++ */
++void html_object_free_old_objects(struct html_content *html);
++
++/**
++ * Free all objects after boxes could not be made again.
++ *
++ * Old boxes stay, but their pictures were used by the new ones.
++ *
++ * \param html  Page whose boxes were not made again
++ */
++void html_object_return_objects(struct html_content *html);
++
+ #endif
+diff --git a/lib/netsurf/content/handlers/html/private.h b/lib/netsurf/content/handlers/html/private.h
+index 56cd957d5..b03f4c702 100644
+--- a/lib/netsurf/content/handlers/html/private.h
++++ b/lib/netsurf/content/handlers/html/private.h
+@@ -136,6 +136,23 @@ typedef struct html_content {
+ 	 * is in progress.
+ 	 */
+ 	void *box_conversion_context;
++	/** Boxes are going to be made again */
++	bool rebuild_pending;
++	/** Style sheets were changed since boxes were made */
++	bool styles_changed;
++	/** Boxes are being made again now */
++	bool rebuilding;
++	/** How many times it was done */
++	unsigned int rebuilds;
++	/** Element which has the focus of keys, for the event change */
++	dom_node *changed_node;
++	/** A script changes only a value of a control */
++	bool value_changing;
++	/** Size of the window at the last layout */
++	int last_width;
++	int last_height;
++	/** How long it took to make boxes again, in milliseconds */
++	int rebuild_time;
+ 	/** Box tree, or NULL. */
+ 	struct box *layout;
+ 	/** Document background colour. */
+@@ -168,6 +185,8 @@ typedef struct html_content {
+ 	unsigned int num_objects;
+ 	/** List of objects. */
+ 	struct content_html_object *object_list;
++	/** Objects of old boxes, while new ones are made */
++	struct content_html_object *old_objects;
+ 	/** Forms, in reverse order to document. */
+ 	struct form *forms;
+ 	/** Hash table of imagemaps. */
+@@ -229,6 +248,14 @@ extern bool html_redraw_debug;
+ void html__redraw_a_box(html_content *htmlc, struct box *box);
+ 
+ 
++/**
++ * The user has changed a text in a control.
++ *
++ * Scripts get the event change when another control or NULL comes.
++ */
++void html_set_changed(html_content *htmlc, dom_node *node);
++
++
+ /**
+  * Complete conversion of an HTML document
+  *
+@@ -331,20 +358,6 @@ nserror html_css_fetcher_add_item(dom_string *data, struct nsurl *base_url,
+ 		uint32_t *key);
+ 
+ 
+-/* Events */
+-/**
+- * Construct an event and fire it at the DOM
+- *
+- */
+-bool fire_generic_dom_event(dom_string *type, dom_node *target,
+-		    bool bubbles, bool cancelable);
+-
+-/**
+- * Construct a keyboard event and fire it at the DOM
+- */
+-bool fire_dom_keyboard_event(dom_string *type, dom_node *target,
+-		bool bubbles, bool cancelable, uint32_t key);
+-
+ /* Useful dom_string pointers */
+ struct dom_string;
+ 
+@@ -368,4 +381,27 @@ extern struct dom_string *html_dom_string_text_javascript;
+ extern struct dom_string *html_dom_string_type;
+ extern struct dom_string *html_dom_string_src;
+ 
++/**
++ * Complete a form which was made from the document.
++ *
++ * \param htmlc  Page with the form
++ * \param f      Form whose address and encoding are set
++ * \return NSERROR_OK or an error code
++ */
++nserror html_resolve_form(html_content *htmlc, struct form *f);
++
++/**
++ * Tell the frontend about fonts of the style sheets.
++ *
++ * \param htmlc  Page with a selection context
++ */
++void html_announce_fonts(html_content *htmlc);
++
++/**
++ * Free a list of inline frames.
++ *
++ * \param iframe  First of them or NULL
++ */
++void html_destroy_iframe(struct content_html_iframe *iframe);
++
+ #endif
+diff --git a/lib/netsurf/content/handlers/html/rebuild.c b/lib/netsurf/content/handlers/html/rebuild.c
+new file mode 100644
+index 000000000..3cf3b3374
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/rebuild.c
+@@ -0,0 +1,339 @@
++/*
++ * Copyright 2026 Manuele Conti
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Boxes of a page are made again after scripts have changed it.
++ *
++ * All changes which come together are used at once. Pictures and frames which
++ * are still in the page are kept, and so is the place of the caret.
++ */
++
++#include <assert.h>
++#include <netsurf_port.h>
++#include <stdlib.h>
++#include <string.h>
++#include <dom/dom.h>
++#include <nsutils/time.h>
++
++#include "utils/corestrings.h"
++#include "utils/errors.h"
++#include "utils/nsurl.h"
++#include "utils/talloc.h"
++#include "netsurf/misc.h"
++#include "netsurf/content.h"
++#include "content/content_protected.h"
++#include "content/hlcache.h"
++#include "css/select.h"
++#include "desktop/frames.h"
++#include "desktop/gui_internal.h"
++#include "desktop/selection.h"
++#include "desktop/textarea.h"
++
++#include "html/html.h"
++#include "html/private.h"
++#include "html/box.h"
++#include "html/box_construct.h"
++#include "html/box_inspect.h"
++#include "html/css.h"
++#include "html/form_internal.h"
++#include "html/imagemap.h"
++#include "html/interaction.h"
++#include "html/object.h"
++#include "html/rebuild.h"
++
++/** Shortest delay between a change and its display, in milliseconds */
++#define REBUILD_DELAY 20
++
++/** Parts of the page which belong to its boxes */
++struct box_state {
++	int *bctx;
++	struct box *layout;
++	struct form *forms;
++	struct content_html_iframe *iframe;
++};
++
++/** Result of the last conversion, they never overlap */
++static bool converted;
++
++
++/** Set a result of a conversion which has ended. */
++static void html_rebuild_converted(html_content *html, bool success)
++{
++	html->box_conversion_context = NULL;
++	converted = success;
++}
++
++
++/** Forget what depends on boxes that are going to be freed. */
++static void html_rebuild_leave_boxes(html_content *html)
++{
++	union html_drag_owner drag_owner = { .no_owner = true };
++	union html_selection_owner selection_owner = { .none = true };
++	union html_focus_owner focus_owner = { .self = true };
++
++	if (html->visible_select_menu != NULL) {
++		html->visible_select_menu = NULL;
++	}
++	if (html->drag_type != HTML_DRAG_NONE) {
++		html_set_drag_type(html, HTML_DRAG_NONE, drag_owner, NULL);
++	}
++	if (html->selection_type != HTML_SELECTION_NONE) {
++		selection_clear(html->sel, false);
++		html_set_selection(html, HTML_SELECTION_NONE,
++				selection_owner, true);
++	}
++	if (html->focus_type != HTML_FOCUS_SELF) {
++		html_set_focus(html, HTML_FOCUS_SELF, focus_owner,
++				true, 0, 0, 0, NULL);
++	}
++}
++
++
++/** Free a tree of boxes. */
++static void html_rebuild_free_box(struct box *box)
++{
++	for (struct box *b = box; b != NULL; b = b->next) {
++		struct form_control *gadget = b->gadget;
++
++		html_rebuild_free_box(b->children);
++
++		/* A control without a form has no other owner */
++		if (gadget != NULL && gadget->form == NULL &&
++		    gadget->box == b) {
++			b->gadget = NULL;
++			gadget->box = NULL;
++			form_free_control(gadget);
++		}
++	}
++}
++
++
++/** Free what a state owns. */
++static void html_rebuild_free_state(struct box_state *state)
++{
++	struct form *form, *prev;
++
++	html_rebuild_free_box(state->layout);
++	for (form = state->forms; form != NULL; form = prev) {
++		prev = form->prev;
++		form_free(form);
++	}
++	html_destroy_iframe(state->iframe);
++	talloc_free(state->bctx);
++}
++
++
++/** Are frames in the page the same as they were? */
++static bool html_rebuild_same_frames(const struct content_html_iframe *a,
++		const struct content_html_iframe *b)
++{
++	for (; a != NULL && b != NULL; a = a->next, b = b->next) {
++		if ((a->url == NULL) != (b->url == NULL) ||
++		    (a->url != NULL && !nsurl_compare(a->url, b->url,
++				NSURL_COMPLETE))) {
++			return false;
++		}
++	}
++
++	return a == NULL && b == NULL;
++}
++
++
++/** Put the caret back to the control where it was. */
++static void html_rebuild_focus(html_content *html, dom_node *node, int caret)
++{
++	struct box *box = box_for_node(node);
++
++	if (box == NULL || box->gadget == NULL || (
++	    box->gadget->type != GADGET_TEXTAREA &&
++	    box->gadget->type != GADGET_TEXTBOX &&
++	    box->gadget->type != GADGET_PASSWORD) ||
++	    box->gadget->data.text.ta == NULL) {
++		return;
++	}
++
++	textarea_set_caret(box->gadget->data.text.ta, caret);
++}
++
++
++/** Make boxes again now. */
++static void html_rebuild(void *p)
++{
++	html_content *html = p;
++	struct box_state old, unused;
++	struct content_html_object *objects;
++	dom_node *focus = NULL;
++	dom_node *root = NULL;
++	css_select_ctx *select_ctx;
++	uint64_t start, end;
++	int caret = 0;
++	nserror error;
++
++	html->rebuild_pending = false;
++	if (html->layout == NULL || !html->had_initial_layout ||
++	    html->box_conversion_context != NULL || html->aborted ||
++	    html->reflowing || html->frameset != NULL ||
++	    (html->base.status != CONTENT_STATUS_READY &&
++	    html->base.status != CONTENT_STATUS_DONE)) {
++		return;
++	}
++	if (dom_document_get_document_element(html->document, &root) !=
++			DOM_NO_ERR || root == NULL) {
++		return;
++	}
++
++	html->rebuilding = true;
++	html->rebuilds++;
++	nsu_getmonotonic_ms(&start);
++
++	if (html->styles_changed || html_css_sheets_changed(html)) {
++		if (html_css_new_selection_context(html, &select_ctx) ==
++				NSERROR_OK) {
++			css_select_ctx_destroy(html->select_ctx);
++			html->select_ctx = select_ctx;
++			html_announce_fonts(html);
++		}
++		html->styles_changed = false;
++	}
++
++	if (html->focus_type == HTML_FOCUS_TEXTAREA &&
++	    html->focus_owner.textarea->gadget != NULL &&
++	    html->focus_owner.textarea->node != NULL) {
++		focus = dom_node_ref(html->focus_owner.textarea->node);
++		caret = textarea_get_caret(html->focus_owner.textarea->
++				gadget->data.text.ta);
++	}
++	html_rebuild_leave_boxes(html);
++
++	old.bctx = html->bctx;
++	old.layout = html->layout;
++	old.forms = html->forms;
++	old.iframe = html->iframe;
++	objects = html->object_list;
++
++	html->bctx = NULL;
++	html->layout = NULL;
++	html->forms = html_forms_get_forms(html->encoding,
++			(dom_html_document *) html->document);
++	for (struct form *f = html->forms; f != NULL; f = f->prev) {
++		html_resolve_form(html, f);
++	}
++	html->iframe = NULL;
++	html->object_list = NULL;
++	html->old_objects = objects;
++
++	converted = false;
++	error = dom_to_box_now(root, html, html_rebuild_converted,
++			&html->box_conversion_context);
++	dom_node_unref(root);
++
++	if (error != NSERROR_OK || !converted || html->layout == NULL) {
++		/* The page stays as it was, but without pictures */
++		unused.bctx = html->bctx;
++		unused.layout = html->layout;
++		unused.forms = html->forms;
++		unused.iframe = html->iframe;
++		html->bctx = old.bctx;
++		html->layout = old.layout;
++		html->forms = old.forms;
++		html->iframe = old.iframe;
++		html_object_return_objects(html);
++		html_rebuild_free_state(&unused);
++		if (focus != NULL) {
++			dom_node_unref(focus);
++		}
++		html->rebuilding = false;
++		return;
++	}
++
++	imagemap_destroy(html);
++	(void) imagemap_extract(html);
++
++	/* Windows of frames need their new boxes before the layout */
++	if (html->bw != NULL && html_rebuild_same_frames(old.iframe,
++			html->iframe)) {
++		browser_window_move_iframes(html->bw, html->iframe);
++	} else if (html->bw != NULL) {
++		browser_window_destroy_iframes(html->bw);
++	}
++
++	html_object_free_old_objects(html);
++	html_rebuild_free_state(&old);
++
++	if (html->base.active > 0) {
++		html->base.status = CONTENT_STATUS_READY;
++	}
++	content__reformat(&html->base, false, html->base.available_width,
++			html->base.available_height);
++	if (html->bw != NULL && html->iframe != NULL &&
++	    !browser_window_has_iframes(html->bw)) {
++		browser_window_create_iframes(html->bw);
++	}
++
++	if (focus != NULL) {
++		html_rebuild_focus(html, focus, caret);
++		dom_node_unref(focus);
++	}
++
++	html->rebuilding = false;
++	nsu_getmonotonic_ms(&end);
++	html->rebuild_time = end - start;
++}
++
++
++/* exported function documented in html/rebuild.h */
++void html_rebuild_later(html_content *html, bool styles)
++{
++	int delay;
++
++	if (styles) {
++		html->styles_changed = true;
++	}
++	if (html->rebuild_pending || html->layout == NULL) {
++		return;
++	}
++
++	/* Scripts can change the page all the time, leave some for others */
++	delay = html->rebuild_time * 3;
++	if (delay < REBUILD_DELAY) {
++		delay = REBUILD_DELAY;
++	}
++	html->rebuild_pending =
++		guit->misc->schedule(delay, html_rebuild, html) == NSERROR_OK;
++}
++
++
++/* exported function documented in html/rebuild.h */
++void html_rebuild_now(html_content *html)
++{
++	if (html->rebuild_pending && !html->rebuilding) {
++		html_rebuild_cancel(html);
++		html_rebuild(html);
++	}
++}
++
++
++/* exported function documented in html/rebuild.h */
++void html_rebuild_cancel(html_content *html)
++{
++	if (html->rebuild_pending) {
++		guit->misc->schedule(-1, html_rebuild, html);
++		html->rebuild_pending = false;
++	}
++}
+diff --git a/lib/netsurf/content/handlers/html/rebuild.h b/lib/netsurf/content/handlers/html/rebuild.h
+new file mode 100644
+index 000000000..b0b8f144f
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/rebuild.h
+@@ -0,0 +1,58 @@
++/*
++ * Copyright 2026 Manuele Conti
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Making of boxes after a change of the document.
++ */
++
++#ifndef NETSURF_HTML_REBUILD_H
++#define NETSURF_HTML_REBUILD_H
++
++#include <stdbool.h>
++
++struct html_content;
++
++/**
++ * Make boxes again soon.
++ *
++ * More calls before it happens are one. Nothing is done before the page has
++ * its first boxes.
++ *
++ * \param html    Page whose document was changed
++ * \param styles  Style sheets were changed too
++ */
++void html_rebuild_later(struct html_content *html, bool styles);
++
++/**
++ * Make boxes again now if they are planned.
++ *
++ * All boxes of the page can be other ones after it.
++ *
++ * \param html  Page
++ */
++void html_rebuild_now(struct html_content *html);
++
++/**
++ * Forget what html_rebuild_later() has planned.
++ *
++ * \param html  Page which is going to be destroyed
++ */
++void html_rebuild_cancel(struct html_content *html);
++
++#endif
+diff --git a/lib/netsurf/content/handlers/html/script.c b/lib/netsurf/content/handlers/html/script.c
+index 554fc4f70..ebb5b91a7 100644
+--- a/lib/netsurf/content/handlers/html/script.c
++++ b/lib/netsurf/content/handlers/html/script.c
+@@ -98,6 +98,8 @@ nserror html_script_exec(html_content *c, bool allow_defer)
+ 						s->data.handle, &size );
+ 				script_handler(c->jsthread, data, size,
+ 					       nsurl_access(hlcache_handle_get_url(s->data.handle)));
++				js_post_event(c->jsthread, c->scripts[i].node,
++						"load", NULL);
+ 				have_run_something = true;
+ 				/* We have to re-acquire this here since the
+ 				 * c->scripts array may have been reallocated
+@@ -146,6 +148,7 @@ html_process_new_script(html_content *c,
+ 	nscript->defer = false;
+ 
+ 	nscript->type = type;
++	nscript->node = NULL;
+ 
+ 	nscript->mimetype = dom_string_ref(mimetype); /* reference mimetype */
+ 
+@@ -192,6 +195,7 @@ convert_script_async_cb(hlcache_handle *script,
+ 		      nsurl_access(hlcache_handle_get_url(script)),
+ 		      event->data.errordata.errormsg);
+ 
++		js_post_event(parent->jsthread, s->node, "error", NULL);
+ 		hlcache_handle_release(script);
+ 		s->data.handle = NULL;
+ 		parent->base.active--;
+@@ -255,6 +259,7 @@ convert_script_defer_cb(hlcache_handle *script,
+ 		      nsurl_access(hlcache_handle_get_url(script)),
+ 		      event->data.errordata.errormsg);
+ 
++		js_post_event(parent->jsthread, s->node, "error", NULL);
+ 		hlcache_handle_release(script);
+ 		s->data.handle = NULL;
+ 		parent->base.active--;
+@@ -325,6 +330,8 @@ convert_script_sync_cb(hlcache_handle *script,
+ 			data = content_get_source_data(s->data.handle, &size );
+ 			script_handler(parent->jsthread, data, size,
+ 				       nsurl_access(hlcache_handle_get_url(s->data.handle)));
++			js_post_event(parent->jsthread,
++					parent->scripts[i].node, "load", NULL);
+ 		}
+ 
+ 		/* continue parse */
+@@ -342,6 +349,7 @@ convert_script_sync_cb(hlcache_handle *script,
+ 		      nsurl_access(hlcache_handle_get_url(script)),
+ 		      event->data.errordata.errormsg);
+ 
++		js_post_event(parent->jsthread, s->node, "error", NULL);
+ 		hlcache_handle_release(script);
+ 		s->data.handle = NULL;
+ 		parent->base.active--;
+@@ -463,6 +471,8 @@ exec_src_script(html_content *c,
+ 		return DOM_HUBBUB_NOMEM;
+ 	}
+ 
++	nscript->node = dom_node_ref(node);
++
+ 	/* set up child fetch encoding and quirks */
+ 	child.charset = c->encoding;
+ 	child.quirks = c->base.quirks;
+@@ -557,6 +567,66 @@ exec_inline_script(html_content *c, dom_node *node, dom_string *mimetype)
+ }
+ 
+ 
++/** Find an attribute by its name, the caller frees the value. */
++static dom_string *script_attribute(dom_node *node, const char *name)
++{
++	dom_string *key, *value = NULL;
++
++	if (dom_string_create((const uint8_t *) name, strlen(name), &key) !=
++			DOM_NO_ERR) {
++		return NULL;
++	}
++	(void) dom_element_get_attribute(node, key, &value);
++	dom_string_unref(key);
++
++	return value;
++}
++
++
++/**
++ * Handle kinds of scripts which are not a program in one file.
++ *
++ * \return true if there is nothing else to do
++ */
++static bool process_special_script(html_content *c, dom_node *node,
++		dom_string *type, dom_string *src)
++{
++	dom_string *text = NULL;
++	const char *name = dom_string_data(type);
++	nsurl *joined;
++
++	if (strcasecmp(name, "importmap") == 0) {
++		js_notify(c->jsthread, "setImportMap", node);
++		return true;
++	}
++	if (strcasecmp(name, "module") != 0) {
++		/* There is another one for those who know modules */
++		text = script_attribute(node, "nomodule");
++		if (text != NULL) {
++			dom_string_unref(text);
++			return true;
++		}
++		return false;
++	}
++	if (src != NULL) {
++		if (nsurl_join(c->base_url, dom_string_data(src), &joined) ==
++				NSERROR_OK) {
++			js_exec_module(c->jsthread, NULL, 0,
++					nsurl_access(joined), node);
++			nsurl_unref(joined);
++		}
++	} else if (dom_node_get_text_content(node, &text) == DOM_NO_ERR &&
++			text != NULL) {
++		js_exec_module(c->jsthread,
++				(const uint8_t *) dom_string_data(text),
++				dom_string_byte_length(text), NULL, node);
++		dom_string_unref(text);
++	}
++
++	return true;
++}
++
++
+ /**
+  * process script node parser callback
+  *
+@@ -590,12 +660,24 @@ html_process_script(void *ctx, dom_node *node)
+ 	      node);
+ 
+ 	exc = dom_element_get_attribute(node, corestring_dom_type, &mimetype);
++	if (exc == DOM_NO_ERR && mimetype != NULL &&
++			dom_string_byte_length(mimetype) == 0) {
++		dom_string_unref(mimetype);
++		mimetype = NULL;
++	}
+ 	if (exc != DOM_NO_ERR || mimetype == NULL) {
+ 		mimetype = dom_string_ref(corestring_dom_text_javascript);
+ 	}
+ 
+ 	exc = dom_element_get_attribute(node, corestring_dom_src, &src);
+-	if (exc != DOM_NO_ERR || src == NULL) {
++	if (exc != DOM_NO_ERR) {
++		src = NULL;
++	}
++	if (process_special_script(c, node, mimetype, src)) {
++		if (src != NULL) {
++			dom_string_unref(src);
++		}
++	} else if (src == NULL) {
+ 		err = exec_inline_script(c, node, mimetype);
+ 	} else {
+ 		err = exec_src_script(c, node, mimetype, src);
+@@ -659,6 +741,11 @@ nserror html_script_free(html_content *html)
+ 			break;
+ 		}
+ 	}
++	for (i = 0; i != html->scripts_count; i++) {
++		if (html->scripts[i].node != NULL) {
++			dom_node_unref(html->scripts[i].node);
++		}
++	}
+ 	free(html->scripts);
+ 
+ 	return NSERROR_OK;
+diff --git a/lib/netsurf/content/handlers/javascript/js.h b/lib/netsurf/content/handlers/javascript/js.h
+index 55f8e22ef..4bec7fa39 100644
+--- a/lib/netsurf/content/handlers/javascript/js.h
++++ b/lib/netsurf/content/handlers/javascript/js.h
+@@ -25,7 +25,6 @@
+ 
+ #include "utils/errors.h"
+ 
+-struct dom_event;
+ struct dom_document;
+ struct dom_node;
+ struct dom_element;
+@@ -129,36 +128,89 @@ void js_destroythread(jsthread *thread);
+ bool js_exec(jsthread *thread, const uint8_t *txt, size_t txtlen, const char *name);
+ 
+ /**
+- * fire an event at a dom node
++ * Run a module after the document was read.
++ *
++ * \param thread  Thread of the page
++ * \param txt     Source, or NULL if it has to be loaded
++ * \param txtlen  Size of the source
++ * \param url     Address of the module, or NULL if it is in the page
++ * \param node    Element which has asked for it
++ */
++void js_exec_module(jsthread *thread, const uint8_t *txt, size_t txtlen, const char *url, struct dom_node *node);
++
++/** Properties of an event from the user */
++typedef struct js_event {
++	/** Position in the window */
++	int x;
++	int y;
++	/** Number of the button, and a mask with all which are pressed */
++	int button;
++	int buttons;
++	/** Number of clicks */
++	int count;
++	bool ctrl;
++	bool shift;
++	bool alt;
++	/** Name of the key as in web standards */
++	const char *key;
++} js_event;
++
++/**
++ * Send an event to scripts now.
++ *
++ * Boxes of the page can be other ones after this.
++ *
++ * \param thread  Thread of the page, nothing is done if it is NULL
++ * \param node    Where the event happens
++ * \param type    Name of the event
++ * \param event   Properties or NULL
++ * \return false if what the browser does has to be prevented
++ */
++bool js_send_event(jsthread *thread, struct dom_node *node, const char *type, const js_event *event);
++
++/**
++ * Send an event to scripts later, it can not prevent anything.
++ *
++ * More events of the same type which wait for one node are only one.
+  */
+-bool js_fire_event(jsthread *thread, const char *type, struct dom_document *doc, struct dom_node *target);
++void js_post_event(jsthread *thread, struct dom_node *node, const char *type, const js_event *event);
++
++/** Call a function of web.js with a node, now or later. */
++void js_notify(jsthread *thread, const char *what, struct dom_node *node);
++void js_post_notify(jsthread *thread, struct dom_node *node, const char *what);
+ 
+-bool
+-js_dom_event_add_listener(jsthread *thread,
+-			  struct dom_document *document,
+-			  struct dom_node *node,
+-			  struct dom_string *event_type_dom,
+-			  void *js_funcval);
++/** Ask a function of web.js with a number. */
++bool js_ask(jsthread *thread, const char *what, int number);
+ 
+-/*** New Events ***/
++/**
++ * Go to another place in the page.
++ *
++ * \param thread  Thread of the page or NULL
++ * \param url     Address of a link
++ * \return false if it is another page
++ */
++bool js_follow(jsthread *thread, const char *url);
++
++/**
++ * Get the element which gets keys.
++ *
++ * \return Node with a reference, or NULL
++ */
++struct dom_node *js_key_target(jsthread *thread);
+ 
+ /**
+  * Handle a new element being created.
+  *
+- * This is called once an element is inserted into the DOM document handled
+- * by the context provided.  The JS implementation must then scan the element
+- * for on* attributes and register appropriate listeners for those handlers.
++ * This is called once an element is inserted into the document. Attributes
++ * such as onclick are looked for in it.
+  */
+ void js_handle_new_element(jsthread *thread, struct dom_element *node);
+ 
+ /**
+- * Handle an event propagation finished callback.
++ * Is a script running now?
+  *
+- * This is called once an event finishes propagating, no matter how it
+- * finishes.  The intent here is that the JS context can perform any cleanups
+- * it may need to perform before the DOM finishes and the event may end up
+- * freed.
++ * \return true if a change of a document can come from a script
+  */
+-void js_event_cleanup(jsthread *thread, struct dom_event *evt);
++bool js_is_running(void);
+ 
+ #endif /* NETSURF_JAVASCRIPT_JS_H_ */
+diff --git a/lib/netsurf/desktop/browser_history.c b/lib/netsurf/desktop/browser_history.c
+index 42a152ee7..8a96b6261 100644
+--- a/lib/netsurf/desktop/browser_history.c
++++ b/lib/netsurf/desktop/browser_history.c
+@@ -36,6 +36,8 @@
+ #include "netsurf/browser_window.h"
+ #include "content/hlcache.h"
+ #include "content/urldb.h"
++#include "html/html.h"
++#include "javascript/js.h"
+ #include "netsurf/bitmap.h"
+ #include "utils/corestrings.h"
+ 
+@@ -510,6 +512,31 @@ void browser_window_history_destroy(struct browser_window *bw)
+ 
+ 
+ 
++/** Get the scripts of the page in a window. */
++static struct jsthread *get_scripts(struct browser_window *bw)
++{
++	if (bw == NULL || bw->current_content == NULL ||
++	    content_get_type(bw->current_content) != CONTENT_HTML) {
++		return NULL;
++	}
++
++	return html_get_scripts(bw->current_content);
++}
++
++
++/** Pages can add states to the history without loading anything. */
++static bool can_move_in_page(struct browser_window *bw, int count)
++{
++	return js_ask(get_scripts(bw), "canMove", count);
++}
++
++
++static bool move_in_page(struct browser_window *bw, int count)
++{
++	return js_ask(get_scripts(bw), "moveState", count);
++}
++
++
+ /* exported interface documented in desktop/browser_history.h */
+ nserror browser_window_history_back(struct browser_window *bw, bool new_window)
+ {
+@@ -531,6 +558,9 @@ nserror browser_window_history_back(struct browser_window *bw, bool new_window)
+ 		}
+ 	}
+ 
++	if (!new_window && move_in_page(bw, -1)) {
++		return NSERROR_OK;
++	}
+ 	if (!bw || !bw->history || !bw->history->current ||
+ 	    !bw->history->current->back) {
+ 		return NSERROR_BAD_PARAMETER;
+@@ -545,6 +575,9 @@ nserror browser_window_history_back(struct browser_window *bw, bool new_window)
+ nserror browser_window_history_forward(struct browser_window *bw,
+ 				       bool new_window)
+ {
++	if (!new_window && move_in_page(bw, 1)) {
++		return NSERROR_OK;
++	}
+ 	if (!bw || !bw->history || !bw->history->current ||
+ 	    !bw->history->current->forward_pref) {
+ 		return NSERROR_BAD_PARAMETER;
+@@ -557,15 +590,16 @@ nserror browser_window_history_forward(struct browser_window *bw,
+ /* exported interface documented in desktop/browser_history.h */
+ bool browser_window_history_back_available(struct browser_window *bw)
+ {
+-	return (bw && bw->history && bw->history->current &&
+-			bw->history->current->back);
++	return can_move_in_page(bw, -1) || (bw && bw->history &&
++			bw->history->current && bw->history->current->back);
+ }
+ 
+ 
+ /* exported interface documented in desktop/browser_history.h */
+ bool browser_window_history_forward_available(struct browser_window *bw)
+ {
+-	return (bw && bw->history && bw->history->current &&
++	return can_move_in_page(bw, 1) || (bw && bw->history &&
++			bw->history->current &&
+ 			bw->history->current->forward_pref);
+ }
+ 
+diff --git a/lib/netsurf/desktop/frames.c b/lib/netsurf/desktop/frames.c
+index 85f18793e..9e7c1d7ed 100644
+--- a/lib/netsurf/desktop/frames.c
++++ b/lib/netsurf/desktop/frames.c
+@@ -1048,3 +1048,22 @@ bool browser_window_frame_resize_start(struct browser_window *bw,
+ 	return browser_window_resize_frames(root, mouse,
+ 			x + offx, y + offy, pointer);
+ }
++
++
++/* exported interface documented in desktop/frames.h */
++void browser_window_move_iframes(struct browser_window *bw,
++		struct content_html_iframe *iframe)
++{
++	for (int i = 0; i < bw->iframe_count && iframe != NULL; i++) {
++		bw->iframes[i].box = iframe->box;
++		iframe->box->iframe = &bw->iframes[i];
++		iframe = iframe->next;
++	}
++}
++
++
++/* exported interface documented in desktop/frames.h */
++bool browser_window_has_iframes(const struct browser_window *bw)
++{
++	return bw->iframes != NULL;
++}
+diff --git a/lib/netsurf/desktop/frames.h b/lib/netsurf/desktop/frames.h
+index dda31824b..8db7181ed 100644
+--- a/lib/netsurf/desktop/frames.h
++++ b/lib/netsurf/desktop/frames.h
+@@ -27,6 +27,7 @@
+ struct scrollbar_msg_data;
+ struct content_html_iframe;
+ struct content_html_frames;
++struct content_html_iframe;
+ 
+ /**
+  * Create and open iframes for a browser window.
+@@ -43,6 +44,22 @@ nserror browser_window_create_iframes(struct browser_window *bw);
+  */
+ void browser_window_recalculate_iframes(struct browser_window *bw);
+ 
++/**
++ * Give iframes of a browser window to new boxes.
++ *
++ * \param bw      The browser window with the page
++ * \param iframe  The same frames as before with their new boxes
++ */
++void browser_window_move_iframes(struct browser_window *bw, struct content_html_iframe *iframe);
++
++/**
++ * Has a browser window any iframes?
++ *
++ * \param bw The browser window
++ * \return true if they were created
++ */
++bool browser_window_has_iframes(const struct browser_window *bw);
++
+ /**
+  * Invalidate an iframe causing a redraw.
+  *
+diff --git a/lib/netsurf/desktop/textarea.c b/lib/netsurf/desktop/textarea.c
+index e2dd71760..3298776ec 100644
+--- a/lib/netsurf/desktop/textarea.c
++++ b/lib/netsurf/desktop/textarea.c
+@@ -217,13 +217,8 @@ static inline void textarea_reset_selection(struct textarea *ta)
+ }
+ 
+ 
+-/**
+- * Get the caret's position
+- *
+- * \param ta Text area
+- * \return 0-based byte offset of caret location, or -1 on error
+- */
+-static int textarea_get_caret(struct textarea *ta)
++/* exported interface, documented in textarea.h */
++int textarea_get_caret(struct textarea *ta)
+ {
+ 	/* Ensure caret isn't hidden */
+ 	if (ta->caret_pos.byte_off < 0)
+diff --git a/lib/netsurf/desktop/textarea.h b/lib/netsurf/desktop/textarea.h
+index 82e0de95b..5663aa93f 100644
+--- a/lib/netsurf/desktop/textarea.h
++++ b/lib/netsurf/desktop/textarea.h
+@@ -232,6 +232,14 @@ const char * textarea_data(struct textarea *ta, unsigned int *len);
+  */
+ bool textarea_set_caret(struct textarea *ta, int caret);
+ 
++/**
++ * Get the caret's position
++ *
++ * \param ta Text area
++ * \return 0-based byte offset of caret location, or -1 on error
++ */
++int textarea_get_caret(struct textarea *ta);
++
+ 
+ /**
+  * Handle redraw requests for text areas
+diff --git a/lib/netsurf/utils/corestringlist.h b/lib/netsurf/utils/corestringlist.h
+index 5cdbb3af7..39e8473da 100644
+--- a/lib/netsurf/utils/corestringlist.h
++++ b/lib/netsurf/utils/corestringlist.h
+@@ -252,6 +252,7 @@ CORESTRING_DOM_STRING(href);
+ CORESTRING_DOM_STRING(hreflang);
+ CORESTRING_DOM_STRING(hspace);
+ /* http-equiv: see below */
++CORESTRING_DOM_STRING(form);
+ CORESTRING_DOM_STRING(id);
+ CORESTRING_DOM_STRING(input);
+ CORESTRING_DOM_STRING(invalid);
