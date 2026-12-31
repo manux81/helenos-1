@@ -295,10 +295,13 @@ static void tcp_conn_transmit_segment(tcp_conn_t *conn, tcp_segment_t *seg)
 
 	seg->wnd = conn->rcv_wnd;
 
-	if ((seg->ctrl & CTL_ACK) != 0)
+	if ((seg->ctrl & CTL_ACK) != 0) {
 		seg->ack = conn->rcv_nxt;
-	else
+		conn->ack_segs = 0;
+		conn->rcv_adv = conn->rcv_nxt + conn->rcv_wnd;
+	} else {
 		seg->ack = 0;
+	}
 
 	tcp_tqueue_send_immed(conn, seg);
 }

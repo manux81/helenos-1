@@ -271,6 +271,15 @@ struct tcp_conn {
 	/** Time-Wait timeout timer */
 	fibril_timer_t *tw_timer;
 
+	/** Delayed acknowledgement timer */
+	fibril_timer_t *ack_timer;
+	/** Acknowledgement timer is set */
+	bool ack_timer_set;
+	/** Number of received segments that were not acknowledged */
+	unsigned ack_segs;
+	/** End of the last receive window that was sent */
+	uint32_t rcv_adv;
+
 	/** Receive buffer */
 	uint8_t *rcv_buf;
 	/** Receive buffer size */

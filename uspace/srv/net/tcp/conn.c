@@ -59,6 +59,11 @@
 #define RCV_BUF_SIZE 65535
 #define SND_BUF_SIZE 4096
 
+/** Acknowledge at least every second segment (RFC 1122, 4.2.3.2) */
+#define ACK_SEGMENTS 2
+/** Longest delay of an acknowledgement in microseconds */
+#define ACK_DELAY (40 * 1000)
+
 #define MAX_SEGMENT_LIFETIME	(15*1000*1000) //(2*60*1000*1000)
 #define TIME_WAIT_TIMEOUT	(2*MAX_SEGMENT_LIFETIME)
 
@@ -77,6 +82,7 @@ tcp_lb_t tcp_conn_lb = tcp_lb_none;
 static void tcp_conn_seg_process(tcp_conn_t *, tcp_segment_t *);
 static void tcp_conn_tw_timer_set(tcp_conn_t *);
 static void tcp_conn_tw_timer_clear(tcp_conn_t *);
+static void tcp_conn_ack_data(tcp_conn_t *);
 static void tcp_transmit_segment(inet_ep2_t *, tcp_segment_t *);
 static void tcp_conn_trim_seg_to_wnd(tcp_conn_t *, tcp_segment_t *);
 static void tcp_reply_rst(inet_ep2_t *, tcp_segment_t *);
@@ -127,6 +133,10 @@ tcp_conn_t *tcp_conn_new(inet_ep2_t *epp)
 
 	conn->tw_timer = fibril_timer_create(&conn->lock);
 	if (conn->tw_timer == NULL)
+		goto error;
+
+	conn->ack_timer = fibril_timer_create(&conn->lock);
+	if (conn->ack_timer == NULL)
 		goto error;
 
 	/* One for the user, one for not being in closed state */
@@ -194,6 +204,8 @@ error:
 		free(conn->snd_buf);
 	if (conn != NULL && conn->tw_timer != NULL)
 		fibril_timer_destroy(conn->tw_timer);
+	if (conn != NULL && conn->ack_timer != NULL)
+		fibril_timer_destroy(conn->ack_timer);
 	if (conn != NULL)
 		free(conn);
 
@@ -230,6 +242,8 @@ static void tcp_conn_free(tcp_conn_t *conn)
 		free(conn->snd_buf);
 	if (conn->tw_timer != NULL)
 		fibril_timer_destroy(conn->tw_timer);
+	if (conn->ack_timer != NULL)
+		fibril_timer_destroy(conn->ack_timer);
 	free(conn);
 }
 
@@ -1106,7 +1120,7 @@ static cproc_t tcp_conn_seg_proc_text(tcp_conn_t *conn, tcp_segment_t *seg)
 
 	/* Send ACK */
 	if (xfer_size > 0)
-		tcp_tqueue_ctrl_seg(conn, CTL_ACK);
+		tcp_conn_ack_data(conn);
 
 	if (xfer_size < seg->len) {
 		/* Trim part of segment which we just received */
@@ -1383,6 +1397,60 @@ void tcp_conn_tw_timer_clear(tcp_conn_t *conn)
 	if (fibril_timer_clear_locked(conn->tw_timer) == fts_active)
 		tcp_conn_delref(conn);
 	log_msg(LOG_DEFAULT, LVL_DEBUG2, "tcp_conn_tw_timer_clear() end");
+}
+
+/** Delayed acknowledgement timeout handler.
+ *
+ * @param arg	Connection
+ */
+static void ack_timeout_func(void *arg)
+{
+	tcp_conn_t *conn = (tcp_conn_t *) arg;
+
+	tcp_conn_lock(conn);
+	conn->ack_timer_set = false;
+
+	/* It could have been sent with data in the meantime */
+	if (conn->cstate != st_closed && conn->ack_segs > 0)
+		tcp_tqueue_ctrl_seg(conn, CTL_ACK);
+
+	tcp_conn_unlock(conn);
+	tcp_conn_delref(conn);
+}
+
+/** Acknowledge a segment with data now or a little later.
+ *
+ * @param conn	Connection
+ */
+static void tcp_conn_ack_data(tcp_conn_t *conn)
+{
+	conn->ack_segs++;
+	if (conn->ack_segs >= ACK_SEGMENTS) {
+		tcp_tqueue_ctrl_seg(conn, CTL_ACK);
+		return;
+	}
+
+	if (!conn->ack_timer_set) {
+		conn->ack_timer_set = true;
+		tcp_conn_addref(conn);
+		fibril_timer_set_locked(conn->ack_timer, ACK_DELAY,
+		    ack_timeout_func, (void *) conn);
+	}
+}
+
+/** Tell the other side about space in the receive buffer if it matters.
+ *
+ * Small changes are sent together with the next acknowledgement
+ * (RFC 1122, 4.2.3.3).
+ *
+ * @param conn	Connection
+ */
+void tcp_conn_window_update(tcp_conn_t *conn)
+{
+	uint32_t opened = conn->rcv_nxt + conn->rcv_wnd - conn->rcv_adv;
+
+	if (opened >= conn->rcv_buf_size / 4)
+		tcp_tqueue_ctrl_seg(conn, CTL_ACK);
 }
 
 /** Trim segment to the receive window.
