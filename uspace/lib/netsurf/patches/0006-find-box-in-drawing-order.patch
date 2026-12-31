@@ -1,0 +1,192 @@
+diff --git a/lib/netsurf/content/handlers/html/box_inspect.c b/lib/netsurf/content/handlers/html/box_inspect.c
+index c1315622c..da5bdb917 100644
+--- a/lib/netsurf/content/handlers/html/box_inspect.c
++++ b/lib/netsurf/content/handlers/html/box_inspect.c
+@@ -667,7 +667,8 @@ bool html_box_is_flat(const struct box *box)
+ }
+ 
+ 
+-/** Does the pointer go through the box? What is in it can still be hit. */
++/** Does the pointer go through the box? What is in it can still be hit,
++ * also when the box is hidden. */
+ static bool box_ignores_pointer(const struct box *box)
+ {
+ 	const struct box *b = box;
+@@ -676,8 +677,9 @@ static bool box_ignores_pointer(const struct box *box)
+ 		b = b->parent;
+ 	}
+ 
+-	return b != NULL && css_computed_pointer_events(b->style) ==
+-		CSS_POINTER_EVENTS_NONE;
++	return b != NULL && (css_computed_pointer_events(b->style) ==
++		CSS_POINTER_EVENTS_NONE || css_computed_visibility(b->style) ==
++		CSS_VISIBILITY_HIDDEN);
+ }
+ 
+ 
+@@ -696,68 +698,88 @@ static bool box_is_drawn(const struct box *box)
+ }
+ 
+ 
+-/** Find the box with the highest z-index at a point, NULL if there is none */
+-static struct box *
+-box_find_stacked(const css_unit_ctx *unit_len_ctx, struct box *box,
+-		 int x, int y)
++/** What is at a point in one stacking context */
++struct box_hit {
++	/** The last box of those without z-index above 0 */
++	struct box *flat;
++	/** Box in the one with the highest z-index */
++	struct box *stacked;
++	int32_t z_index;
++};
++
++
++/**
++ * Find the box which is drawn last at a point.
++ *
++ * Boxes are searched in the same order as they are drawn.
++ *
++ * \param unit_len_ctx  Length conversion context
++ * \param hit           Stacking context, updated with what was found
++ * \param box           Box to search
++ * \param x             Position relative to the box
++ * \param y             Position relative to the box
++ */
++static void
++box_find_hit(const css_unit_ctx *unit_len_ctx, struct box_hit *hit,
++	     struct box *box, int x, int y)
+ {
+-	struct box *found = NULL;
+-	int32_t highest = 0;
+-	bool skip_children = false;
++	struct box_hit inner = { NULL, NULL, 0 };
++	struct box_hit *context = hit;
++	int32_t z_index = html_box_z_index(box);
++	struct box *found;
+ 	bool physically;
+-	int box_x = 0, box_y = 0;
+ 
+-	while ((box = box_next_xy(box, &box_x, &box_y, skip_children))) {
+-		int32_t z_index;
++	if (!box_is_drawn(box) ||
++	    !box_contains_point(unit_len_ctx, box, x, y, &physically)) {
++		return;
++	}
+ 
+-		skip_children = true;
+-		if (!box_is_drawn(box) ||
+-		    !box_contains_point(unit_len_ctx, box, x - box_x,
+-					y - box_y, &physically)) {
+-			continue;
+-		}
++	if (html_box_is_stacking(box)) {
++		context = &inner;
++	}
++	if (physically && !box_ignores_pointer(box)) {
++		context->flat = box;
++	}
+ 
+-		z_index = html_box_z_index(box);
+-		if (z_index > 0) {
+-			/* Boxes in it do not matter for others */
+-			if (physically && z_index >= highest &&
+-			    !box_ignores_pointer(box)) {
+-				highest = z_index;
+-				found = box;
+-			}
+-			continue;
+-		}
+-		if (html_box_is_stacking(box)) {
+-			/* What is in it is not above other boxes */
+-			continue;
++	x += scrollbar_get_offset(box->scroll_x);
++	y += scrollbar_get_offset(box->scroll_y);
++	for (struct box *c = box->children; c != NULL; c = c->next) {
++		if (!box_is_float(c)) {
++			box_find_hit(unit_len_ctx, context, c,
++					x - c->x, y - c->y);
+ 		}
+-
+-		box_x -= scrollbar_get_offset(box->scroll_x);
+-		box_y -= scrollbar_get_offset(box->scroll_y);
+-		skip_children = false;
++	}
++	for (struct box *c = box->float_children; c != NULL;
++	     c = c->next_float) {
++		box_find_hit(unit_len_ctx, context, c, x - c->x, y - c->y);
+ 	}
+ 
+-	return found;
++	if (context == hit) {
++		return;
++	}
++	found = inner.stacked != NULL ? inner.stacked : inner.flat;
++	if (found == NULL) {
++		return;
++	}
++	if (z_index > 0) {
++		if (hit->stacked == NULL || z_index >= hit->z_index) {
++			hit->stacked = found;
++			hit->z_index = z_index;
++		}
++	} else if (z_index == 0 || hit->flat == NULL) {
++		hit->flat = found;
++	}
+ }
+ 
+ 
+-/** Is one of the boxes in the other one, or are they the same? */
+-static bool box_related(const struct box *a, const struct box *b)
++/** Is a box the other one or is it around it? */
++static bool box_is_around(const struct box *box, const struct box *inner)
+ {
+-	const struct box *p;
+-
+-	for (p = a; p != NULL; p = p->parent) {
+-		if (p == b) {
+-			return true;
+-		}
+-	}
+-	for (p = b; p != NULL; p = p->parent) {
+-		if (p == a) {
+-			return true;
+-		}
++	while (inner != NULL && inner != box) {
++		inner = inner->parent;
+ 	}
+ 
+-	return false;
++	return inner != NULL;
+ }
+ 
+ 
+@@ -768,21 +790,23 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
+ 	     const int x, const int y,
+ 	     int *box_x, int *box_y)
+ {
+-	/* It covers other boxes while a point is looked for from the root */
+-	static struct box *stacked;
++	/* It covers others while a point is looked for from the root */
++	static struct box *top;
+ 	bool skip_children;
+ 	bool physically;
+ 
+ 	assert(box);
+ 
+ 	if (box->parent == NULL) {
+-		stacked = box_find_stacked(unit_len_ctx, box, x, y);
++		struct box_hit hit = { NULL, NULL, 0 };
++
++		box_find_hit(unit_len_ctx, &hit, box, x - *box_x, y - *box_y);
++		top = hit.stacked != NULL ? hit.stacked : hit.flat;
+ 	}
+ 
+ 	skip_children = false;
+ 	while ((box = box_next_xy(box, box_x, box_y, skip_children))) {
+-		if (box_is_drawn(box) &&
+-		    (stacked == NULL || box_related(box, stacked)) &&
++		if (box_is_around(box, top) &&
+ 		    box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
+ 				       &physically)) {
+ 			*box_x -= scrollbar_get_offset(box->scroll_x);
