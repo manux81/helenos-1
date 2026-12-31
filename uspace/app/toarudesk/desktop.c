@@ -125,6 +125,16 @@ static int dock_hover = -1;
 static int dock_pointed = -1;
 static int dock_item_h;
 
+/** Start an application, or what the user has instead of it. */
+static void launch(const char *command)
+{
+	char cmd[512];
+
+	deskcfg_resolve(command, cmd, sizeof(cmd));
+	if (toaru_run(cmd) != 0)
+		printf("toarudesk: cannot start '%s'\n", cmd);
+}
+
 static void menu_launch(struct MenuEntry *self)
 {
 	struct MenuEntry_Normal *entry = (struct MenuEntry_Normal *)self;
@@ -135,8 +145,7 @@ static void menu_launch(struct MenuEntry *self)
 	else
 		snprintf(cmd, sizeof(cmd), "%s", entry->action);
 
-	if (toaru_run(cmd) != 0)
-		printf("toarudesk: cannot start '%s'\n", cmd);
+	launch(cmd);
 }
 
 /** Get pinned application which owns the window, -1 if there is none. */
@@ -492,8 +501,8 @@ static void dock_activate(int item)
 
 	if (first >= 0) {
 		toaru_wm_activate(tasks[next >= 0 ? next : first].id);
-	} else if (toaru_run(pinned[item].cmd) != 0) {
-		printf("toarudesk: cannot start '%s'\n", pinned[item].cmd);
+	} else {
+		launch(pinned[item].cmd);
 	}
 }
 
