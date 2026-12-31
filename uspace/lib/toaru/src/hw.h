@@ -64,7 +64,8 @@ extern bool hw_init(int *, int *);
 extern bool hw_set_appearance(uint32_t);
 extern hw_win_t *hw_create(void *, const char *, int, int, int, int, unsigned);
 extern void hw_destroy(hw_win_t *);
-extern void hw_flip(hw_win_t *, const uint32_t *, int, int, int, int, int);
+extern void hw_flip(hw_win_t *, const uint32_t *, int, int, int, int, int, int,
+    int);
 extern bool hw_resize(hw_win_t *, int, int, int, int);
 extern void hw_move(hw_win_t *, int, int);
 extern void hw_get_pos(hw_win_t *, int *, int *);

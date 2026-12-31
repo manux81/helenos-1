@@ -434,12 +434,16 @@ static void round_corners(hw_win_t *win, const uint32_t *src, int x, int y,
  * @param h Height of the part
  * @param side Thickness of the frame if the window has round corners or zero
  */
-void hw_flip(hw_win_t *win, const uint32_t *src, int x, int y, int w, int h,
-    int side)
+void hw_flip(hw_win_t *win, const uint32_t *src, int sw, int sh, int x, int y,
+    int w, int h, int side)
 {
 	gfx_rect_t rect;
 
-	if (win->bitmap == NULL)
+	/*
+	 * A program may already draw to its new buffer while the window still
+	 * has the old size. All of it is shown when the resize is done.
+	 */
+	if (win->bitmap == NULL || src == NULL || sw != win->w || sh != win->h)
 		return;
 
 	if (x < 0) {
