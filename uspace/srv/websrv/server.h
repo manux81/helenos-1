@@ -256,6 +256,8 @@ extern struct gui_layout_table font_table;
 extern errno_t plot_begin_bitmap(plot_target_t *, uint32_t *, int, int);
 extern void plot_begin_context(plot_target_t *, vgfx_context_t *);
 extern void plot_end(plot_target_t *);
+/** Get a font of the system: bold, with letters of the same width */
+extern vgfx_font_t *plot_font(bool, bool);
 
 /* picture.c */
 struct bitmap {
@@ -271,6 +273,11 @@ struct bitmap {
 	bool opaque;
 	/** File which can be decoded again or @c NULL */
 	struct content *source;
+	/** Picture which is drawn for every size or @c NULL */
+	struct svg *svg;
+	/** Size for which it was drawn */
+	int asked_width;
+	int asked_height;
 	bool failed;
 };
 extern bool picture_prepare(struct bitmap *, int, int);

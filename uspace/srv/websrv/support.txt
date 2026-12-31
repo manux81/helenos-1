@@ -36,6 +36,10 @@ WORKS
   MutationObserver, history.pushState [tried], custom elements
 
 PARTLY
+  SVG in files and written in a page or made by scripts [tried]: shapes, paths,
+  gradients, clipping, text, symbols and style sheets inside of it. Not style
+  sheets of the page, filters, masks, patterns, markers, animations, pictures
+  inside of it and events of its parts
   Lists of nodes: childNodes, children and the like are read once, they do not
   follow later changes
   IntersectionObserver and ResizeObserver look at the page from time to time
@@ -63,7 +67,7 @@ MISSING
   Shadow DOM, synchronous XMLHttpRequest, Atomics, EventSource, WebAssembly,
   Canvas, Web Workers, service workers, IndexedDB, WebCrypto
   except random numbers
-  SVG, WebP, AVIF, video, sound
+  WebP, AVIF, video, sound
   Content Security Policy
 
 

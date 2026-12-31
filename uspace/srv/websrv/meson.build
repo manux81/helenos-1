@@ -41,6 +41,7 @@ src = files(
 	'paint.c',
 	'plot.c',
 	'socket.c',
+	'svg.c',
 	'trace.c',
 	'view.c',
 	'webfont.c',

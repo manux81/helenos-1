@@ -45,7 +45,9 @@
 #include <mem.h>
 #include <stdlib.h>
 #include <str.h>
+#include <string.h>
 #include "server.h"
+#include "svg.h"
 
 #include "content/content_factory.h"
 #include "content/content_protected.h"
@@ -113,6 +115,43 @@ static uint32_t *shrink(const uint32_t *pixels, int width, int height, int w,
 	return out;
 }
 
+/** Pixels of a picture are used now. */
+static void remember_pixels(struct bitmap *b)
+{
+	list_prepend(&b->link, &used);
+	used_memory += (size_t) b->stored_width * b->stored_height *
+	    sizeof(uint32_t);
+	while (used_memory > max_memory && list_last(&used) != &b->link)
+		forget_pixels(list_get_instance(list_last(&used),
+		    struct bitmap, link));
+}
+
+/** Draw a picture made of lines, it is sharp only in the right size. */
+static bool prepare_svg(struct bitmap *b, int width, int height)
+{
+	uint32_t *pixels;
+
+	if (b->pixels != NULL && b->asked_width == width &&
+	    b->asked_height == height) {
+		list_remove(&b->link);
+		list_prepend(&b->link, &used);
+		return true;
+	}
+	forget_pixels(b);
+	b->asked_width = width;
+	b->asked_height = height;
+	trace_begin(port_work_picture, NULL);
+	if (svg_render(b->svg, &width, &height, &pixels) == EOK) {
+		b->pixels = pixels;
+		b->stored_width = width;
+		b->stored_height = height;
+		b->opaque = false;
+		remember_pixels(b);
+	}
+	trace_end();
+	return b->pixels != NULL;
+}
+
 /** Decode a picture when it is really drawn.
  *
  * Only pixels for the given size are kept. Photos are usually several times
@@ -129,6 +168,8 @@ bool picture_prepare(struct bitmap *b, int width, int height)
 
 	if (b->source == NULL)
 		return b->pixels != NULL;
+	if (b->svg != NULL)
+		return prepare_svg(b, width, height);
 	width = min(width, b->width);
 	height = min(height, b->height);
 	if (b->pixels != NULL && b->stored_width >= width &&
@@ -165,11 +206,7 @@ bool picture_prepare(struct bitmap *b, int width, int height)
 	b->pixels = image.pixels;
 	b->stored_width = image.width;
 	b->stored_height = image.height;
-	list_prepend(&b->link, &used);
-	used_memory += (size_t) image.width * image.height * sizeof(uint32_t);
-	while (used_memory > max_memory && list_last(&used) != &b->link)
-		forget_pixels(list_get_instance(list_last(&used),
-		    struct bitmap, link));
+	remember_pixels(b);
 	return true;
 }
 
@@ -198,6 +235,7 @@ static void picture_destroy(void *arg)
 	struct bitmap *b = arg;
 
 	forget_pixels(b);
+	svg_close(b->svg);
 	free(b);
 }
 
@@ -282,6 +320,13 @@ struct gui_bitmap_table picture_table = {
 	.render = picture_render
 };
 
+static bool is_svg(struct content *c)
+{
+	const char *type = lwc_string_data(c->mime_type);
+
+	return strstr(type, "svg") != NULL;
+}
+
 /** Create a picture whose pixels are decoded later. */
 static struct bitmap *create_later(struct content *c)
 {
@@ -296,6 +341,14 @@ static struct bitmap *create_later(struct content *c)
 	if (b == NULL)
 		return NULL;
 	b->source = c;
+	if (is_svg(c)) {
+		if (svg_open((const char *) data, size, &b->svg) != EOK) {
+			free(b);
+			return NULL;
+		}
+		svg_size(b->svg, &b->width, &b->height);
+		return b;
+	}
 	if (gfximage_size(data, size, &b->width, &b->height) != EOK) {
 		gfximage_t image;
 
@@ -391,7 +444,9 @@ static const char *picture_types[] = {
 	"image/bmp",
 	"image/x-bmp",
 	"image/x-ms-bmp",
-	"image/tiff"
+	"image/tiff",
+	"image/svg",
+	"image/svg+xml"
 };
 
 /** Say to NetSurf which pictures can be shown. */
