@@ -46,6 +46,7 @@
 #include "html/box.h"
 #include "html/box_manipulate.h"
 #include "html/box_construct.h"
+#include "html/paint.h"
 #include "html/box_special.h"
 #include "html/box_normalise.h"
 #include "html/form_internal.h"
@@ -113,8 +114,8 @@ static const box_type box_map[] = {
 	BOX_NONE,            /* CSS_DISPLAY_NONE */
 	BOX_FLEX,            /* CSS_DISPLAY_FLEX */
 	BOX_INLINE_FLEX,     /* CSS_DISPLAY_INLINE_FLEX */
-	BOX_BLOCK,           /* CSS_DISPLAY_GRID */
-	BOX_INLINE_BLOCK,    /* CSS_DISPLAY_INLINE_GRID */
+	BOX_FLEX,            /* CSS_DISPLAY_GRID, see layout_grid() */
+	BOX_INLINE_FLEX,     /* CSS_DISPLAY_INLINE_GRID */
 };
 
 
@@ -473,6 +474,7 @@ box_construct_generate(dom_node *n,
 		if (css_computed_background_image(style, &bgimage_uri) ==
 				CSS_BACKGROUND_IMAGE_IMAGE &&
 				bgimage_uri != NULL &&
+				!html_paint_is_gradient(bgimage_uri) &&
 				nsoption_bool(background_images)) {
 			nsurl *url;
 
@@ -629,6 +631,7 @@ static inline bool box__containing_block_is_flex(
 static bool
 box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 {
+	void *old_node_data;
 	dom_string *title0, *s;
 	lwc_string *id = NULL;
 	enum css_display_e css_display;
@@ -649,6 +652,12 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 		 * the pre with a tag */
 		props.containing_block->flags &= ~PRE_STRIP;
 	}
+
+	/* It can have a box from before a change of the page, which is wrong
+	 * if there will be no new one */
+	(void) dom_node_set_user_data(ctx->n,
+			corestring_dom___ns_key_box_node_data, NULL, NULL,
+			&old_node_data);
 
 	if (props.node_is_root == false) {
 		root_style = ctx->root_box->style;
@@ -740,6 +749,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 			(css_display == CSS_DISPLAY_INLINE ||
 			 css_display == CSS_DISPLAY_INLINE_BLOCK ||
 			 css_display == CSS_DISPLAY_INLINE_TABLE ||
+			 css_display == CSS_DISPLAY_INLINE_GRID ||
 			 css_display == CSS_DISPLAY_INLINE_FLEX)) {
 		/* Special case for absolute positioning: make absolute inlines
 		 * into inline block so that the boxes are constructed in an
@@ -762,6 +772,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 			case BOX_INLINE_FLEX:
 				box->type = BOX_FLEX;
 				break;
+			case BOX_INLINE:
 			case BOX_INLINE_BLOCK:
 				box->type = BOX_BLOCK;
 				break;
@@ -838,6 +849,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 	/* Kick off fetch for any background image */
 	if (css_computed_background_image(box->style, &bgimage_uri) ==
 			CSS_BACKGROUND_IMAGE_IMAGE && bgimage_uri != NULL &&
+			!html_paint_is_gradient(bgimage_uri) &&
 			nsoption_bool(background_images) == true) {
 		nsurl *url;
 		nserror error;

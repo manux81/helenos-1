@@ -1576,13 +1576,82 @@ html_get_contextual_content(struct content *c, int x, int y,
 
 
 /**
- * Scroll deepest thing within the content which can be scrolled at given point
+ * Scroll the innermost box at a point which can be moved.
  *
- * \param c	html content to look inside
- * \param x	x-coordinate of point of interest
- * \param y	y-coordinate of point of interest
- * \param scrx	number of px try to scroll something in x direction
- * \param scry	number of px try to scroll something in y direction
+ * \param html   HTML content
+ * \param box    Box to look into
+ * \param box_x  Position of this box
+ * \param box_y  Position of this box
+ * \param x      Position of the point
+ * \param y      Position of the point
+ * \param scrx   Pixels to move right, or one of SCROLL_*
+ * \param scry   Pixels to move down, or one of SCROLL_*
+ * \return true if something was moved
+ */
+static bool html__scroll_box(html_content *html, struct box *box,
+		int box_x, int box_y, int x, int y, int scrx, int scry)
+{
+	bool handled_scroll = false;
+
+	do {
+		box = box_at_point(&html->unit_len_ctx, box, x, y,
+				&box_x, &box_y);
+		if (box == NULL) {
+			return false;
+		}
+	} while (box->style != NULL && css_computed_visibility(box->style) ==
+			CSS_VISIBILITY_HIDDEN);
+
+	if (html__scroll_box(html, box, box_x, box_y, x, y, scrx, scry)) {
+		return true;
+	}
+
+	/* Pass into iframe */
+	if (box->iframe != NULL) {
+		float scale = browser_window_get_scale(box->iframe);
+
+		if (browser_window_scroll_at_point(box->iframe,
+				(x - box_x) * scale, (y - box_y) * scale,
+				scrx, scry)) {
+			return true;
+		}
+	}
+
+	/* Pass into textarea widget */
+	if (box->gadget != NULL && (box->gadget->type == GADGET_TEXTAREA ||
+			box->gadget->type == GADGET_PASSWORD ||
+			box->gadget->type == GADGET_TEXTBOX) &&
+			textarea_scroll(box->gadget->data.text.ta,
+					scrx, scry)) {
+		return true;
+	}
+
+	/* Pass into object */
+	if (box->object != NULL && content_scroll_at_point(box->object,
+			x - box_x, y - box_y, scrx, scry)) {
+		return true;
+	}
+
+	/* Handle box scrollbars */
+	if (box->scroll_y != NULL && scrollbar_scroll(box->scroll_y, scry)) {
+		handled_scroll = true;
+	}
+
+	if (box->scroll_x != NULL && scrollbar_scroll(box->scroll_x, scrx)) {
+		handled_scroll = true;
+	}
+
+	return handled_scroll;
+}
+
+/**
+ * Scroll the content at coordinate
+ *
+ * \param c     html content to look inside
+ * \param x     x-coordinate of point of interest
+ * \param y     y-coordinate of point of interest
+ * \param scrx  number of px try to scroll something in x direction
+ * \param scry  number of px try to scroll something in y direction
  * \return true iff scroll was consumed by something in the content
  */
 static bool
@@ -1590,58 +1659,7 @@ html_scroll_at_point(struct content *c, int x, int y, int scrx, int scry)
 {
 	html_content *html = (html_content *) c;
 
-	struct box *box = html->layout;
-	struct box *next;
-	int box_x = 0, box_y = 0;
-	bool handled_scroll = false;
-
-	/* TODO: invert order; visit deepest box first */
-
-	while ((next = box_at_point(&html->unit_len_ctx, box, x, y,
-			&box_x, &box_y)) != NULL) {
-		box = next;
-
-		if (box->style && css_computed_visibility(box->style) ==
-				CSS_VISIBILITY_HIDDEN)
-			continue;
-
-		/* Pass into iframe */
-		if (box->iframe) {
-			float scale = browser_window_get_scale(box->iframe);
-
-			if (browser_window_scroll_at_point(box->iframe,
-							   (x - box_x) * scale,
-							   (y - box_y) * scale,
-							   scrx, scry) == true)
-				return true;
-		}
-
-		/* Pass into textarea widget */
-		if (box->gadget && (box->gadget->type == GADGET_TEXTAREA ||
-				box->gadget->type == GADGET_PASSWORD ||
-				box->gadget->type == GADGET_TEXTBOX) &&
-				textarea_scroll(box->gadget->data.text.ta,
-						scrx, scry) == true)
-			return true;
-
-		/* Pass into object */
-		if (box->object != NULL && content_scroll_at_point(
-				box->object, x - box_x, y - box_y,
-				scrx, scry) == true)
-			return true;
-
-		/* Handle box scrollbars */
-		if (box->scroll_y && scrollbar_scroll(box->scroll_y, scry))
-			handled_scroll = true;
-
-		if (box->scroll_x && scrollbar_scroll(box->scroll_x, scrx))
-			handled_scroll = true;
-
-		if (handled_scroll == true)
-			return true;
-	}
-
-	return false;
+	return html__scroll_box(html, html->layout, 0, 0, x, y, scrx, scry);
 }
 
 /** Helper for file gadgets to store their filename unencoded on the

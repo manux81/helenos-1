@@ -59,8 +59,8 @@ struct flex_item_data {
 	int min_cross;
 	int max_cross;
 
-	/** Outer width which the content needs, if it matters */
-	int content_min_width;
+	/** Outer main size which the content needs, if it matters */
+	int content_min_main;
 
 	/** Height given by a column or 0 */
 	int column_height;
@@ -144,16 +144,8 @@ static void layout_flex_ctx__destroy(struct flex_ctx *ctx)
 	}
 }
 
-/**
- * Get size of a gap
- *
- * \param[in] content    HTML content containing flex box
- * \param[in] flex       Flex container
- * \param[in] get        Function to read the gap
- * \param[in] available  Size for percentages
- * \return the size in pixels
- */
-static int layout_flex__gap(
+/* documented in layout_internal.h */
+int layout_flex_gap(
 		const html_content *content,
 		const struct box *flex,
 		uint8_t (*get)(const css_computed_style *, css_fixed *,
@@ -334,6 +326,36 @@ static int layout_flex__content_min_width(const struct flex_ctx *ctx,
 }
 
 /**
+ * Get the least outer height of an item of a column.
+ *
+ * It is laid out already.
+ *
+ * \param[in] ctx             Flex layout context
+ * \param[in] b               Box of the item
+ * \param[in] height_is_auto  Its height is that of the content
+ * \return height in pixels
+ */
+static int layout_flex__content_min_height(const struct flex_ctx *ctx,
+		const struct box *b, bool height_is_auto)
+{
+	css_fixed length = 0;
+	css_unit unit = CSS_UNIT_PX;
+
+	if (!height_is_auto) {
+		return 0;
+	}
+
+	if (b->type != BOX_TABLE &&
+	    (css_computed_min_height(b->style, &length, &unit) ==
+			CSS_MIN_HEIGHT_SET ||
+	     css_computed_overflow_y(b->style) != CSS_OVERFLOW_VISIBLE)) {
+		return 0;
+	}
+
+	return b->height + lh__delta_outer_main(ctx->flex, b);
+}
+
+/**
  * Calculate an item's base and target main sizes.
  *
  * \param[in] ctx              Flex layout context
@@ -373,6 +395,8 @@ static inline bool layout_flex__base_and_main_sizes(
 	}
 
 	if (ctx->horizontal == false) {
+		bool height_is_auto = b->height == AUTO;
+
 		if (b->width == AUTO) {
 			b->width = lh__box_align_self(ctx->flex, b) ==
 					CSS_ALIGN_SELF_STRETCH ?
@@ -391,6 +415,8 @@ static inline bool layout_flex__base_and_main_sizes(
 		if (!layout_flex_item(ctx, item, b->width)) {
 			return false;
 		}
+		item->content_min_main = layout_flex__content_min_height(ctx,
+				b, height_is_auto);
 	}
 
 	if (item->base_size == AUTO) {
@@ -405,10 +431,10 @@ static inline bool layout_flex__base_and_main_sizes(
 
 	if (ctx->horizontal) {
 		item->base_size = min(item->base_size, available_width);
-		item->content_min_width =
+		item->content_min_main =
 				layout_flex__content_min_width(ctx, b);
 		item->base_size = max(item->base_size,
-				item->content_min_width);
+				item->content_min_main);
 	}
 
 	item->target_main_size = item->base_size;
@@ -421,6 +447,10 @@ static inline bool layout_flex__base_and_main_sizes(
 
 	if (item->main_size < item->min_main + delta_outer_main) {
 		item->main_size = item->min_main + delta_outer_main;
+	}
+
+	if (item->main_size < item->content_min_main) {
+		item->main_size = item->content_min_main;
 	}
 
 	NSLOG(flex, DEEPDEBUG, "flex-item box: %p: base_size: %i, main_size %i",
@@ -696,12 +726,11 @@ static inline int layout_flex__get_min_max_violations(
 					item->min_main);
 		}
 
-		if (ctx->horizontal &&
-		    target_main_size < item->content_min_width) {
-			target_main_size = item->content_min_width;
+		if (target_main_size < item->content_min_main) {
+			target_main_size = item->content_min_main;
 			item->min_violation = true;
-			NSLOG(flex, DEEPDEBUG, "Violation: box min_width: %i",
-					item->content_min_width);
+			NSLOG(flex, DEEPDEBUG, "Violation: content: %i",
+					item->content_min_main);
 		}
 
 		if (target_main_size < 0) {
@@ -1191,6 +1220,15 @@ static void layout_flex__place_lines(struct flex_ctx *ctx)
 	int extra_remainder = 0;
 	int extra = 0;
 
+	if (ctx->wrap == CSS_FLEX_WRAP_NOWRAP && ctx->line.count == 1 &&
+	    ctx->available_cross != AUTO &&
+	    ctx->available_cross != UNKNOWN_WIDTH) {
+		/* The only line is as large as its container, items which
+		 * do not fit are cut or scrolled */
+		ctx->line.data[0].cross_size = ctx->available_cross;
+		ctx->cross_size = ctx->available_cross;
+	}
+
 	if (ctx->available_cross != AUTO &&
 	    ctx->available_cross > ctx->cross_size &&
 	    ctx->line.count > 0) {
@@ -1235,6 +1273,10 @@ bool layout_flex(struct box *flex, int available_width,
 	bool height_is_auto = false;
 	bool success = false;
 
+	if (lh__box_is_grid(flex)) {
+		return layout_grid(flex, available_width, content);
+	}
+
 	ctx = layout_flex_ctx__create(content, flex);
 	if (ctx == NULL) {
 		return false;
@@ -1271,10 +1313,10 @@ bool layout_flex(struct box *flex, int available_width,
 		ctx->available_cross = available_width;
 	}
 
-	ctx->gap_main = layout_flex__gap(content, flex, ctx->horizontal ?
+	ctx->gap_main = layout_flex_gap(content, flex, ctx->horizontal ?
 			css_computed_column_gap : css_computed_row_gap,
 			ctx->available_main);
-	ctx->gap_cross = layout_flex__gap(content, flex, ctx->horizontal ?
+	ctx->gap_cross = layout_flex_gap(content, flex, ctx->horizontal ?
 			css_computed_row_gap : css_computed_column_gap,
 			ctx->available_cross);
 
@@ -1302,6 +1344,14 @@ bool layout_flex(struct box *flex, int available_width,
 	if (flex->height != AUTO) {
 		if (max_height >= 0 && flex->height > max_height) {
 			flex->height = max_height;
+
+			if (height_is_auto && max_height > 0) {
+				/* Items have less space than they need */
+				layout_flex_ctx__destroy(ctx);
+				flex->flex_height = max_height;
+				return layout_flex(flex, original_width,
+						content);
+			}
 		}
 		if (min_height >  0 && flex->height < min_height) {
 			flex->height = min_height;

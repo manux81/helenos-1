@@ -190,6 +190,7 @@ bool (*port_random)(uint8_t *, size_t);
 int port_opacity = 256;
 void *(*port_group_start)(const struct redraw_context *, const struct rect *);
 void (*port_group_end)(const struct redraw_context *, void *, int);
+port_paint_t port_paint;
 
 nserror port_schedule_script(int ms, void (*func)(void *), void *arg)
 {

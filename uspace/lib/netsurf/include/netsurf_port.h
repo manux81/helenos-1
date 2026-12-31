@@ -72,6 +72,55 @@ extern void *(*port_group_start)(const struct redraw_context *,
  */
 extern void (*port_group_end)(const struct redraw_context *, void *, int);
 
+/** Color of a gradient */
+typedef struct {
+	/** From 0 at the start to 1 at the end, it can be larger */
+	float position;
+	/** 0xAARRGGBB */
+	uint32_t color;
+} port_stop_t;
+
+#define PORT_STOPS 16
+
+typedef struct {
+	bool radial;
+	/** Start of a linear gradient or the center */
+	float x0, y0;
+	/** End of a linear gradient or radii */
+	float x1, y1;
+	int count;
+	port_stop_t stops[PORT_STOPS];
+} port_gradient_t;
+
+typedef struct {
+	bool inside;
+	/** 0xAARRGGBB */
+	uint32_t color;
+	float x, y, blur, spread;
+} port_shadow_t;
+
+/** Drawing of boxes with round corners. Functions can be NULL.
+ *
+ * Radii are x and y for each corner, clockwise from the top left one.
+ */
+typedef struct {
+	/** Fill a rectangle by a color of NetSurf, or by a gradient */
+	void (*fill)(const struct redraw_context *, const struct rect *,
+	    const float *, uint32_t, const port_gradient_t *);
+	/** Widths and colors 0xAARRGGBB are for top, right, bottom and left */
+	void (*border)(const struct redraw_context *, const struct rect *,
+	    const float *, const int *, const uint32_t *);
+	void (*shadow)(const struct redraw_context *, const struct rect *,
+	    const float *, const port_shadow_t *);
+	/** Remember corners, so that nothing is drawn outside of them */
+	void *(*corners_start)(const struct redraw_context *,
+	    const struct rect *, const float *);
+	/** The argument can be NULL */
+	void (*corners_end)(const struct redraw_context *, void *);
+} port_paint_t;
+
+extern port_paint_t port_paint;
+
 /** Answer of a server for a script */
 typedef struct {
 	/** Status of HTTP */

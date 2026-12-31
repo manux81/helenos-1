@@ -886,6 +886,7 @@ static void layout_minmax_block(
 	enum css_box_sizing_e bs = CSS_BOX_SIZING_CONTENT_BOX;
 	bool using_min_border_box = false;
 	bool using_max_border_box = false;
+	int item_width;
 	bool child_has_height = false;
 
 	assert(block->type == BOX_BLOCK ||
@@ -1054,9 +1055,39 @@ static void layout_minmax_block(
 		}
 	}
 
+	if (lh__box_is_grid(block)) {
+		layout_grid_minmax(block, content, &min, &max);
+	} else if (lh__box_is_flex_container(block) && block->children !=
+			NULL && lh__flex_main_is_horizontal(block)) {
+		int gaps = -layout_flex_gap(content, block,
+				css_computed_column_gap, AUTO);
+
+		for (child = block->children; child; child = child->next) {
+			if (child->style == NULL || !lh__box_is_absolute(child))
+				gaps += layout_flex_gap(content, block,
+						css_computed_column_gap, AUTO);
+		}
+		if (gaps > 0) {
+			max += gaps;
+			if (css_computed_flex_wrap(block->style) ==
+					CSS_FLEX_WRAP_NOWRAP)
+				min += gaps;
+		}
+	}
+
 	if (max < min) {
 		box_dump(stderr, block, 0, true);
 		assert(0);
+	}
+
+	/* an item asks for its width, it can still be made smaller */
+	if (lh__box_is_flex_item(block) && css_computed_width_px(block->style,
+			&content->unit_len_ctx, -1, &item_width) ==
+			CSS_WIDTH_SET) {
+		using_max_border_box = bs == CSS_BOX_SIZING_BORDER_BOX;
+		using_min_border_box = using_max_border_box;
+		max = item_width;
+		min = min(min, max);
 	}
 
 	/* fixed width takes priority */
