@@ -90,6 +90,7 @@ libs = [
 	'nscss',
 	'nsdom',
 	'nsutils',
+	'brotli',
 	'quickjs',
 	'netsurf',
 	'webview',
