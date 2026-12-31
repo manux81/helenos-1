@@ -31,6 +31,7 @@
 #include <display/event.h>
 #include <errno.h>
 #include <fibril_synch.h>
+#include <io/keycode.h>
 #include <ipc/display.h>
 #include <ipc/services.h>
 #include <ipcgfx/client.h>
@@ -821,6 +822,71 @@ errno_t display_set_appearance(display_t *display, uint32_t appearance)
 	rc = async_req_1_0(exch, DISPLAY_SET_APPEARANCE, appearance);
 	async_exchange_end(exch);
 	return rc;
+}
+
+/** Get the usual configuration of placing windows. */
+void display_snap_defaults(display_snap_config_t *config)
+{
+	static const uint16_t keys[display_snap_limit] = {
+		[display_snap_left] = KC_LEFT,
+		[display_snap_right] = KC_RIGHT,
+		[display_snap_top] = KC_UP,
+		[display_snap_bottom] = KC_DOWN,
+		[display_snap_top_left] = KC_U,
+		[display_snap_top_right] = KC_I,
+		[display_snap_bottom_left] = KC_J,
+		[display_snap_bottom_right] = KC_K,
+		[display_snap_first_third] = KC_A,
+		[display_snap_center_third] = KC_S,
+		[display_snap_last_third] = KC_D,
+		[display_snap_first_two_thirds] = KC_Q,
+		[display_snap_last_two_thirds] = KC_E,
+		[display_snap_maximize] = KC_ENTER,
+		[display_snap_almost_maximize] = 0,
+		[display_snap_maximize_height] = KC_UP,
+		[display_snap_larger] = KC_EQUALS,
+		[display_snap_smaller] = KC_MINUS,
+		[display_snap_center] = KC_C,
+		[display_snap_restore] = KC_BACKSPACE
+	};
+
+	config->drag = true;
+	config->shortcuts = true;
+	config->cycle = true;
+	config->gap = 0;
+	for (unsigned i = 0; i < display_snap_limit; i++) {
+		config->keys[i].key = keys[i];
+		config->keys[i].mods = display_snap_ctrl | display_snap_alt |
+		    (i == display_snap_maximize_height ? display_snap_shift :
+		    0);
+	}
+}
+
+/** Change how windows are placed.
+ *
+ * @param display Display
+ * @param config Configuration
+ * @return EOK on success or an error code
+ */
+errno_t display_set_snap(display_t *display,
+    const display_snap_config_t *config)
+{
+	async_exch_t *exch;
+	ipc_call_t answer;
+	aid_t req;
+	errno_t rc;
+	errno_t result;
+
+	exch = async_exchange_begin(display->sess);
+	req = async_send_0(exch, DISPLAY_SET_SNAP, &answer);
+	rc = async_data_write_start(exch, config, sizeof(*config));
+	async_exchange_end(exch);
+	if (rc != EOK) {
+		async_forget(req);
+		return rc;
+	}
+	async_wait_for(req, &result);
+	return result;
 }
 
 /** Display events are pending.

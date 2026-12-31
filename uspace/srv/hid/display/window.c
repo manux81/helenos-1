@@ -50,6 +50,7 @@
 #include "client.h"
 #include "display.h"
 #include "seat.h"
+#include "snap.h"
 #include "window.h"
 #include "wmclient.h"
 
@@ -266,6 +267,7 @@ void ds_window_destroy(ds_window_t *wnd)
 	disp = wnd->display;
 	ds_window_get_shown_rect(wnd, &rect);
 
+	ds_snap_cancel(wnd);
 	ds_window_unfocus(wnd);
 
 	ds_client_remove_window(wnd);
@@ -668,6 +670,7 @@ static void ds_window_start_move(ds_window_t *wnd, gfx_coord2_t *pos,
 	wnd->orig_pos_id = pos_id;
 	wnd->state = dsw_moving;
 	wnd->preview_pos = wnd->dpos;
+	ds_snap_drag_start(wnd);
 
 	(void) ds_window_repaint_preview(wnd, NULL);
 }
@@ -700,6 +703,7 @@ static void ds_window_finish_move(ds_window_t *wnd, gfx_coord2_t *pos)
 	ds_window_move(wnd, &nwpos);
 	if (!gfx_rect_is_empty(&old_rect))
 		(void) ds_display_paint(wnd->display, &old_rect);
+	(void) ds_snap_drop(wnd);
 }
 
 /** Update window position when moving by mouse drag.
@@ -730,6 +734,7 @@ static void ds_window_update_move(ds_window_t *wnd, gfx_coord2_t *pos)
 		gfx_coord2_add(&wnd->orig_pos, &dmove, &wnd->orig_pos);
 		wnd->preview_pos = nwpos;
 		ds_window_move(wnd, &nwpos);
+		ds_snap_drag(wnd, pos);
 		return;
 	}
 
@@ -767,6 +772,7 @@ static void ds_window_start_resize(ds_window_t *wnd,
 	wnd->orig_pos_id = pos_id;
 	wnd->state = dsw_resizing;
 	wnd->rsztype = rsztype;
+	wnd->snapped = false;
 	wnd->preview_rect = wnd->rect;
 
 	ctype = display_cursor_from_wrsz(rsztype);

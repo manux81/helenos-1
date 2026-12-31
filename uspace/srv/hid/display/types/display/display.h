@@ -44,6 +44,7 @@
 #include <io/input.h>
 #include <memgfx/memgc.h>
 #include <types/display/cursor.h>
+#include <types/display/snap.h>
 #include "cursor.h"
 #include "clonegc.h"
 #include "seat.h"
@@ -137,6 +138,17 @@ typedef struct ds_display {
 
 	/** Appearance of the desktop, its meaning is not known here */
 	uint32_t appearance;
+
+	/** How windows are placed to parts of the display */
+	display_snap_config_t snap;
+	/** Where the dragged window would go (display_snap_t) */
+	unsigned snap_place;
+	/** The same as a rectangle */
+	gfx_rect_t snap_rect;
+	/** Picture which shows it or @c NULL */
+	gfx_bitmap_t *snap_bitmap;
+	/** Key of a shortcut which is still pressed or zero */
+	unsigned snap_pressed;
 } ds_display_t;
 
 #endif

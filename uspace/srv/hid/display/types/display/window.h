@@ -132,6 +132,17 @@ typedef struct ds_window {
 	char *drop;
 	/** Menu shown by the panel or @c NULL */
 	char *menu;
+
+	/** It was placed to a part of the display */
+	bool snapped;
+	/** Which one (display_snap_t) */
+	unsigned snap_where;
+	/** How many times this was repeated */
+	unsigned snap_step;
+	/** Rectangle on the display before that */
+	gfx_rect_t free_rect;
+	/** Position before the window was dragged */
+	gfx_coord2_t drag_from;
 } ds_window_t;
 
 /** Window event queue entry */

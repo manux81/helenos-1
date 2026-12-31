@@ -65,6 +65,7 @@ static errno_t disp_window_drop(void *, sysarg_t, gfx_coord2_t *,
     const char *);
 static errno_t disp_window_get_drop(void *, sysarg_t, char **);
 static errno_t disp_set_appearance(void *, uint32_t);
+static errno_t disp_set_snap(void *, const display_snap_config_t *);
 static errno_t disp_window_set_menu(void *, sysarg_t, const char *);
 static errno_t disp_get_pointer(void *, gfx_coord2_t *);
 static errno_t disp_capture(void *, gfx_rect_t *, uint32_t *);
@@ -88,6 +89,7 @@ display_ops_t display_srv_ops = {
 	.window_drop = disp_window_drop,
 	.window_get_drop = disp_window_get_drop,
 	.set_appearance = disp_set_appearance,
+	.set_snap = disp_set_snap,
 	.window_set_menu = disp_window_set_menu,
 	.get_pointer = disp_get_pointer,
 	.capture = disp_capture
@@ -424,6 +426,21 @@ static errno_t disp_set_appearance(void *arg, uint32_t appearance)
 
 	ds_display_lock(client->display);
 	ds_display_set_appearance(client->display, appearance);
+	ds_display_unlock(client->display);
+	return EOK;
+}
+
+static errno_t disp_set_snap(void *arg, const display_snap_config_t *config)
+{
+	ds_client_t *client = (ds_client_t *) arg;
+
+	log_msg(LOG_DEFAULT, LVL_DEBUG, "disp_set_snap()");
+
+	/* Windows would not fit between larger gaps */
+	if (config->gap > 100)
+		return EINVAL;
+	ds_display_lock(client->display);
+	client->display->snap = *config;
 	ds_display_unlock(client->display);
 	return EOK;
 }

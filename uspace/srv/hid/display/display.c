@@ -49,6 +49,7 @@
 #include "display.h"
 #include "idevcfg.h"
 #include "seat.h"
+#include "snap.h"
 #include "window.h"
 #include "wmclient.h"
 
@@ -86,6 +87,7 @@ errno_t ds_display_create(gfx_context_t *gc, ds_display_flags_t flags,
 		return ENOMEM;
 	}
 
+	ds_snap_init(disp);
 	list_initialize(&disp->cursors);
 
 	for (i = 0; i < dcurs_limit; i++) {
@@ -141,6 +143,7 @@ void ds_display_destroy(ds_display_t *disp)
 		disp->cursor[i] = NULL;
 	}
 
+	ds_snap_fini(disp);
 	gfx_color_delete(disp->bg_color);
 	free(disp);
 }
@@ -1408,7 +1411,7 @@ static errno_t ds_display_paint_windows(ds_display_t *disp, gfx_rect_t *rect)
 		wnd = ds_display_prev_window(wnd);
 	}
 
-	return EOK;
+	return ds_snap_paint(disp, rect);
 }
 
 /** Paint display.

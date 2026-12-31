@@ -46,6 +46,7 @@
 #include "display.h"
 #include "idevcfg.h"
 #include "seat.h"
+#include "snap.h"
 #include "window.h"
 #include "wmclient.h"
 
@@ -348,6 +349,10 @@ errno_t ds_seat_post_kbd_event(ds_seat_t *seat, kbd_event_t *event)
 			return EOK;
 		}
 	}
+
+	if (seat->popup == NULL && ds_snap_key(seat->display, seat->focus,
+	    event))
+		return EOK;
 
 	dwindow = seat->popup;
 	if (dwindow == NULL)

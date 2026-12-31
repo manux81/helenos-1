@@ -624,6 +624,31 @@ static void display_set_appearance_srv(display_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void display_set_snap_srv(display_srv_t *srv, ipc_call_t *icall)
+{
+	display_snap_config_t config;
+	ipc_call_t call;
+	size_t size;
+	errno_t rc;
+
+	if (!async_data_write_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+	if (size != sizeof(config)) {
+		async_answer_0(&call, EINVAL);
+		async_answer_0(icall, EINVAL);
+		return;
+	}
+	rc = async_data_write_finalize(&call, &config, size);
+	if (rc == EOK) {
+		rc = srv->ops->set_snap != NULL ?
+		    srv->ops->set_snap(srv->arg, &config) : ENOTSUP;
+	}
+	async_answer_0(icall, rc);
+}
+
 static void display_window_set_menu_srv(display_srv_t *srv, ipc_call_t *icall)
 {
 	char *text;
@@ -806,6 +831,9 @@ void display_conn(ipc_call_t *icall, display_srv_t *srv)
 			break;
 		case DISPLAY_SET_APPEARANCE:
 			display_set_appearance_srv(srv, &call);
+			break;
+		case DISPLAY_SET_SNAP:
+			display_set_snap_srv(srv, &call);
 			break;
 		case DISPLAY_WINDOW_SET_MENU:
 			display_window_set_menu_srv(srv, &call);

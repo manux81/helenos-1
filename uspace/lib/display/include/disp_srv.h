@@ -39,6 +39,7 @@
 #include <errno.h>
 #include <gfx/coord.h>
 #include "display/wndparams.h"
+#include "types/display/snap.h"
 #include "types/display/cursor.h"
 #include "types/display/event.h"
 #include "types/display/info.h"
@@ -74,6 +75,7 @@ struct display_ops {
 	errno_t (*window_drop)(void *, sysarg_t, gfx_coord2_t *, const char *);
 	errno_t (*window_get_drop)(void *, sysarg_t, char **);
 	errno_t (*set_appearance)(void *, uint32_t);
+	errno_t (*set_snap)(void *, const display_snap_config_t *);
 	errno_t (*window_set_menu)(void *, sysarg_t, const char *);
 	errno_t (*get_pointer)(void *, gfx_coord2_t *);
 	errno_t (*capture)(void *, gfx_rect_t *, uint32_t *);

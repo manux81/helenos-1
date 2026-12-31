@@ -42,6 +42,7 @@
 #include "display/wndparams.h"
 #include "display/wndresize.h"
 #include "types/display.h"
+#include "types/display/snap.h"
 #include "types/display/cursor.h"
 #include "types/display/info.h"
 
@@ -51,6 +52,8 @@ extern void display_lock(display_t *);
 extern void display_unlock(display_t *);
 extern errno_t display_get_info(display_t *, display_info_t *);
 extern errno_t display_set_appearance(display_t *, uint32_t);
+extern void display_snap_defaults(display_snap_config_t *);
+extern errno_t display_set_snap(display_t *, const display_snap_config_t *);
 extern errno_t display_get_pointer(display_t *, gfx_coord2_t *);
 extern errno_t display_capture(display_t *, gfx_rect_t *, uint32_t *);
 
