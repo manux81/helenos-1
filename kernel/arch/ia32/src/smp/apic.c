@@ -308,8 +308,13 @@ int l_apic_send_custom_ipi(uint8_t apicid, uint8_t vector)
 	/* Wait for a destination cpu to accept our previous ipi. */
 	l_apic_wait_for_delivery();
 
-	icr.lo = l_apic[ICRlo];
-	icr.hi = l_apic[ICRhi];
+	/*
+	 * This is called for every wake up of a thread on another CPU while
+	 * locks are held. Registers are slow, namely in virtual machines, so
+	 * do not read what is going to be overwritten.
+	 */
+	icr.lo = 0;
+	icr.hi = 0;
 
 	icr.delmod = DELMOD_FIXED;
 	icr.destmod = DESTMOD_PHYS;
@@ -323,7 +328,7 @@ int l_apic_send_custom_ipi(uint8_t apicid, uint8_t vector)
 	l_apic[ICRhi] = icr.hi;
 	l_apic[ICRlo] = icr.lo;
 
-	return apic_poll_errors();
+	return 1;
 }
 
 /** Send all CPUs excluding CPU IPI vector.
