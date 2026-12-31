@@ -29,6 +29,7 @@
 deps = [ 'sif' ]
 src = files(
 	'src/deskcfg.c',
+	'src/extension.c',
 	'src/screen.c',
 	'src/startup.c',
 )

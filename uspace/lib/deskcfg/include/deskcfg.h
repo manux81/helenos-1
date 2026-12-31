@@ -99,6 +99,11 @@ extern errno_t deskcfg_save_appearance(uint32_t);
 extern errno_t deskcfg_load_value(const char *, char *, size_t);
 extern errno_t deskcfg_save_value(const char *, const char *);
 
+extern const char *deskcfg_get_program(const char *, char *, size_t);
+extern errno_t deskcfg_load_extension(const char *, char *, size_t);
+extern errno_t deskcfg_save_extension(const char *, const char *);
+extern void deskcfg_resolve(const char *, char *, size_t);
+
 extern const char *startup_mode_name(startup_mode_t);
 extern bool startup_mode_parse(const char *, startup_mode_t *);
 extern errno_t startup_load(startup_entry_t **, size_t *);
