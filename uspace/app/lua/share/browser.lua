@@ -615,6 +615,19 @@ local function print_page()
 	end
 end
 
+-- Requests of the page and what takes its time
+local tools
+
+local function show_tools(kind)
+	if tools and not tools.closed then
+		tools.show(kind)
+	else
+		tools = require("devtools").open(kind, function()
+			return current and current.view
+		end, function() navigate("reload") end)
+	end
+end
+
 -- Source, messages and elements of the page
 function show_text(kind)
 	local v = current and current.view.view
@@ -838,7 +851,13 @@ local function menus()
 			{ text = "Elements", on_click = function()
 				show_text("elements") end },
 			{ text = "Console", on_click = function()
-				show_text("console") end } }
+				show_text("console") end },
+			false,
+			{ text = "Network", icon = "list", shortcut = "Ctrl-Shift-E",
+				on_click = function() show_tools("network") end },
+			{ text = "Performance", icon = "chart",
+				shortcut = "Ctrl-Shift-P",
+				on_click = function() show_tools("performance") end } }
 	}
 end
 
@@ -851,6 +870,8 @@ more.on_click = function()
 		{ text = "History", icon = "list", on_click = show_history },
 		{ text = "Downloads", icon = "save", on_click = show_downloads },
 		{ text = "Find in Page", on_click = function() show_find(true) end },
+		{ text = "Developer Tools", icon = "chart", on_click = function()
+			show_tools("network") end },
 		false,
 		{ text = "Save as PDF...", icon = "save", on_click = save_pdf },
 		{ text = "Print...", icon = "print", on_click = print_page }

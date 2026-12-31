@@ -141,6 +141,8 @@ function View:get_selection() return self:get("selection") end
 function View:get_accessibility_tree() return self:get_json("tree") end
 function View:get_elements() return self:get_json("elements") end
 function View:get_console() return self:get_json("console") end
+function View:get_network() return self:get_json("network") end
+function View:get_performance() return self:get_json("performance") end
 function View:context(x, y) return self:get_json("context", x, y) end
 function View:evaluate(script) return self:get("value", 0, 0, script) end
 

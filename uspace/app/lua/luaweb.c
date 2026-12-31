@@ -98,6 +98,11 @@ typedef struct {
 	int pixels_width;
 	int pixels_height;
 	bool new_pixels;
+	/** Text which was asked for, one more than webview_what_t, or zero */
+	int asked;
+	/** The last answer that the program does not have yet and what it is */
+	char *answer;
+	int answer_what;
 	/** The program does not need it, the fibril frees it */
 	bool closed;
 } worker_t;
@@ -117,7 +122,8 @@ static const char *const actions[] = {
 
 static const char *const texts[] = {
 	"state", "session", "text", "tree", "elements", "dom", "source",
-	"console", "selection", "clipboard", "context", "value", NULL
+	"console", "selection", "clipboard", "context", "value",
+	"network", "performance", NULL
 };
 
 static int push_error(lua_State *L, errno_t rc)
@@ -197,6 +203,7 @@ static void free_worker(worker_t *w)
 	}
 	webview_destroy(w->view);
 	free(w->state);
+	free(w->answer);
 	free(w->pixels);
 	w->owner->workers--;
 	close_owner(w->owner);
@@ -260,6 +267,21 @@ static errno_t worker_fibril(void *arg)
 			free(job->text);
 			free(job);
 			fibril_mutex_lock(&w->lock);
+			continue;
+		}
+		if (w->asked != 0) {
+			int what = w->asked - 1;
+			char *text = NULL;
+
+			w->asked = 0;
+			fibril_mutex_unlock(&w->lock);
+			(void) webview_get(w->view, what, 0, 0, NULL, &text);
+			fibril_mutex_lock(&w->lock);
+			if (text != NULL) {
+				free(w->answer);
+				w->answer = text;
+				w->answer_what = what;
+			}
 			continue;
 		}
 		if (w->refresh) {
@@ -603,6 +625,34 @@ static int view_refresh(lua_State *L)
 	return 0;
 }
 
+/** ask(name): read a text later, answer() returns it */
+static int view_ask(lua_State *L)
+{
+	worker_t *w = get_view(L)->worker;
+	int what = luaL_checkoption(L, 2, NULL, texts);
+
+	luaL_argcheck(L, w != NULL, 1, "start() was not called");
+	fibril_mutex_lock(&w->lock);
+	w->asked = what + 1;
+	fibril_condvar_broadcast(&w->cv);
+	fibril_mutex_unlock(&w->lock);
+	return 0;
+}
+
+/** answer(): name and the text which was asked for, or nil */
+static int view_answer(lua_State *L)
+{
+	worker_t *w = get_view(L)->worker;
+
+	if (w == NULL || w->answer == NULL)
+		return 0;
+	lua_pushstring(L, texts[w->answer_what]);
+	lua_pushstring(L, w->answer);
+	free(w->answer);
+	w->answer = NULL;
+	return 2;
+}
+
 /** news(): state in JSON if there is a new one, or nil */
 static int view_news(lua_State *L)
 {
@@ -687,6 +737,8 @@ static const luaL_Reg view_methods[] = {
 	{ "start", view_start },
 	{ "post", view_post },
 	{ "refresh", view_refresh },
+	{ "ask", view_ask },
+	{ "answer", view_answer },
 	{ "news", view_news },
 	{ "picture", view_picture },
 	{ "action", view_action },

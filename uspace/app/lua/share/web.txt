@@ -36,6 +36,14 @@ view:get_accessibility_tree()   { { role, text, number, href, level, x, y, w,
                                 h }, ... }, role is heading, text, link, image,
                                 button, field, check, radio, list or file
 view:get_elements()             only those with a number, they can be used by
+view:get_network()              requests since the page has started to load:
+                                { now, requests = { { url, method, status,
+                                type, received, size, reused, error, start,
+                                connected, headers, end }, ... } }
+view:get_performance()          { now, first_drawn, loaded, sums = { { work,
+                                time, count }, ... }, slices = { { number of
+                                work from 0, start, time, about }, ... } }
+                                Times are in microseconds from the start.
 view:click(number), view:fill(number, text)
 view:press(key), view:write(text)
 view:export_pdf(path)

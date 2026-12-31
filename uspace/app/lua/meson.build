@@ -66,6 +66,7 @@ installed_data += [
 	{ 'src': 'share/image-lab.lua', 'name': 'image-lab.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/image.txt', 'name': 'image.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/browser.lua', 'name': 'browser.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/devtools.lua', 'name': 'devtools.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/web.lua', 'name': 'web.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/web.txt', 'name': 'web.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
