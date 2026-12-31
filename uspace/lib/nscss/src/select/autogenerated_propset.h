@@ -160,6 +160,27 @@ static inline css_error set_background_position(css_computed_style *style,
 #undef BACKGROUND_POSITION_SHIFT
 #undef BACKGROUND_POSITION_MASK
 
+static inline css_error set_transform(css_computed_style *style,
+		uint8_t type, css_fixed length_a, css_unit unit_a, css_fixed
+		length_b, css_unit unit_b, css_fixed xscale, css_fixed yscale)
+{
+	style->i.transform = (uint32_t) type | (unit_b << 3) | (unit_a << 8);
+	style->i.transform_a = length_a;
+	style->i.transform_b = length_b;
+	style->i.transform_xscale = xscale;
+	style->i.transform_yscale = yscale;
+
+	return CSS_OK;
+}
+
+static inline css_error set_pointer_events(css_computed_style *style,
+		uint8_t type)
+{
+	style->i.pointer_events = type;
+
+	return CSS_OK;
+}
+
 static inline css_error set_background_size(css_computed_style *style,
 		uint8_t type, css_fixed length_a, css_unit unit_a, css_fixed
 		length_b, css_unit unit_b)

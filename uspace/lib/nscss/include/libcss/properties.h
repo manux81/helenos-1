@@ -142,6 +142,8 @@ enum css_properties_e {
 	CSS_PROP_STROKE_OPACITY			= 0x07d,
 	CSS_PROP_ROW_GAP			= 0x07e,
 	CSS_PROP_BACKGROUND_SIZE		= 0x07f,
+	CSS_PROP_TRANSFORM			= 0x080,
+	CSS_PROP_POINTER_EVENTS			= 0x081,
 
 	CSS_N_PROPERTIES
 };
@@ -856,6 +858,18 @@ enum css_text_transform_e {
 	CSS_TEXT_TRANSFORM_UPPERCASE		= 0x2,
 	CSS_TEXT_TRANSFORM_LOWERCASE		= 0x3,
 	CSS_TEXT_TRANSFORM_NONE			= 0x4
+};
+
+enum css_transform_e {
+	CSS_TRANSFORM_INHERIT			= 0x0,
+	CSS_TRANSFORM_NONE			= 0x1,
+	CSS_TRANSFORM_SET			= 0x2
+};
+
+enum css_pointer_events_e {
+	CSS_POINTER_EVENTS_INHERIT		= 0x0,
+	CSS_POINTER_EVENTS_AUTO			= 0x1,
+	CSS_POINTER_EVENTS_NONE			= 0x2
 };
 
 enum css_top_e {

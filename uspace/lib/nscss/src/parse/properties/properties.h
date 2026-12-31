@@ -386,6 +386,9 @@ css_error css__parse_pitch(css_language *c,
 css_error css__parse_play_during(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
+css_error css__parse_pointer_events(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
 css_error css__parse_position(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
@@ -440,6 +443,9 @@ css_error css__parse_text_transform(css_language *c,
 css_error css__parse_top(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
+css_error css__parse_transform(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
 css_error css__parse_unicode_bidi(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
@@ -482,6 +488,8 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
 #define UNIT_MASK_BACKGROUND_COLOR      (0)
 #define UNIT_MASK_BACKGROUND_IMAGE      (0)
 #define UNIT_MASK_BACKGROUND_SIZE          (UNIT_LENGTH|UNIT_PCT)
+#define UNIT_MASK_TRANSFORM                (UNIT_LENGTH|UNIT_PCT)
+#define UNIT_MASK_POINTER_EVENTS           (0)
 #define UNIT_MASK_BACKGROUND_POSITION   (UNIT_LENGTH | UNIT_PCT)
 #define UNIT_MASK_BACKGROUND_REPEAT     (0)
 #define UNIT_MASK_BORDER_COLLAPSE       (0)

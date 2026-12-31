@@ -154,6 +154,27 @@ static inline uint8_t get_background_position(const css_computed_style *style,
 #undef BACKGROUND_POSITION_SHIFT
 #undef BACKGROUND_POSITION_MASK
 
+static inline uint8_t get_transform(const css_computed_style *style,
+		css_fixed *length_a, css_unit *unit_a, css_fixed *length_b,
+		css_unit *unit_b, css_fixed *xscale, css_fixed *yscale)
+{
+	uint32_t bits = style->i.transform;
+
+	*length_a = style->i.transform_a;
+	*length_b = style->i.transform_b;
+	*unit_a = bits >> 8;
+	*unit_b = (bits >> 3) & 0x1f;
+	*xscale = style->i.transform_xscale;
+	*yscale = style->i.transform_yscale;
+
+	return bits & 0x7;
+}
+
+static inline uint8_t get_pointer_events(const css_computed_style *style)
+{
+	return style->i.pointer_events;
+}
+
 static inline uint8_t get_background_size(const css_computed_style *style,
 		css_fixed *length_a, css_unit *unit_a, css_fixed *length_b,
 		css_unit *unit_b)

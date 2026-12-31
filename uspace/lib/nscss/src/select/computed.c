@@ -1001,6 +1001,19 @@ uint8_t css_computed_min_width(const css_computed_style *style,
 	return min_width;
 }
 
+uint8_t css_computed_transform(const css_computed_style *style,
+		css_fixed *x, css_unit *xunit,
+		css_fixed *y, css_unit *yunit,
+		css_fixed *xscale, css_fixed *yscale)
+{
+	return get_transform(style, x, xunit, y, yunit, xscale, yscale);
+}
+
+uint8_t css_computed_pointer_events(const css_computed_style *style)
+{
+	return get_pointer_events(style);
+}
+
 uint8_t css_computed_background_size(const css_computed_style *style,
 		css_fixed *width, css_unit *wunit,
 		css_fixed *height, css_unit *hunit)
@@ -1478,6 +1491,22 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
 
 		if (resolve_calc(style, &h, &hu) || changed) {
 			error = set_background_size(style, type, w, wu, h, hu);
+			if (error != CSS_OK)
+				return error;
+		}
+	}
+
+	/* Fix up transform */
+	{
+		css_fixed x = 0, y = 0, sx = F_1, sy = F_1;
+		css_unit xu = CSS_UNIT_PX, yu = CSS_UNIT_PX;
+		uint8_t type = get_transform(style, &x, &xu, &y, &yu,
+				&sx, &sy);
+		bool changed = resolve_calc(style, &x, &xu);
+
+		if (resolve_calc(style, &y, &yu) || changed) {
+			error = set_transform(style, type, x, xu, y, yu,
+					sx, sy);
 			if (error != CSS_OK)
 				return error;
 		}

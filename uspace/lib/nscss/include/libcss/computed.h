@@ -437,6 +437,16 @@ uint8_t css_computed_text_indent(
 uint8_t css_computed_white_space(
 		const css_computed_style *style);
 
+/** Get the lengths which a box is moved by and its scales */
+uint8_t css_computed_transform(
+		const css_computed_style *style,
+		css_fixed *x, css_unit *xunit,
+		css_fixed *y, css_unit *yunit,
+		css_fixed *xscale, css_fixed *yscale);
+
+uint8_t css_computed_pointer_events(
+		const css_computed_style *style);
+
 uint8_t css_computed_background_size(
 		const css_computed_style *style,
 		css_fixed *width, css_unit *wunit,

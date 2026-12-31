@@ -73,6 +73,18 @@ enum op_background_image {
 	BACKGROUND_IMAGE_NONE		= 0x0000
 };
 
+/** The same as enum css_transform_e, set has 2 lengths and 2 scales */
+enum op_transform {
+	TRANSFORM_NONE			= 0x0001,
+	TRANSFORM_SET			= 0x0002
+};
+
+/** The same as enum css_pointer_events_e */
+enum op_pointer_events {
+	POINTER_EVENTS_AUTO		= 0x0001,
+	POINTER_EVENTS_NONE		= 0x0002
+};
+
 /** The same as enum css_background_size_e, lengths follow for each letter */
 enum op_background_size {
 	BACKGROUND_SIZE_AUTO		= 0x0001,

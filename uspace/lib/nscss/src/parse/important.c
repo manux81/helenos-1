@@ -142,6 +142,11 @@ void css__make_style_important(css_style *style)
 					offset += 2;
 				break;
 
+			case CSS_PROP_TRANSFORM:
+				if (value == TRANSFORM_SET)
+					offset += 6; /* 2 lengths, 2 scales */
+				break;
+
 			case CSS_PROP_BORDER_SPACING:
 				if (value == BORDER_SPACING_SET)
 					offset += 4; /* two length + units */

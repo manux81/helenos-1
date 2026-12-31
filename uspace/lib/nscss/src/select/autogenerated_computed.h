@@ -222,6 +222,15 @@ struct css_computed_style_i {
 	css_fixed background_size_a;
 	css_fixed background_size_b;
 
+	/* transform: aaaaabbbbbttt : unit_a | unit_b | type */
+	uint32_t transform;
+	css_fixed transform_a;
+	css_fixed transform_b;
+	css_fixed transform_xscale;
+	css_fixed transform_yscale;
+
+	uint32_t pointer_events;
+
 	css_color background_color;
 	lwc_string *background_image;
 	css_fixed background_position_a;

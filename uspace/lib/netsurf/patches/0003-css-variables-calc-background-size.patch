@@ -1,11 +1,21 @@
 diff --git a/lib/nscss/include/libcss/computed.h b/lib/nscss/include/libcss/computed.h
-index 374f05466..41f412d34 100644
+index 374f05466..8eb6238f3 100644
 --- a/lib/nscss/include/libcss/computed.h
 +++ b/lib/nscss/include/libcss/computed.h
-@@ -437,6 +437,11 @@ uint8_t css_computed_text_indent(
+@@ -437,6 +437,21 @@ uint8_t css_computed_text_indent(
  uint8_t css_computed_white_space(
  		const css_computed_style *style);
  
++/** Get the lengths which a box is moved by and its scales */
++uint8_t css_computed_transform(
++		const css_computed_style *style,
++		css_fixed *x, css_unit *xunit,
++		css_fixed *y, css_unit *yunit,
++		css_fixed *xscale, css_fixed *yscale);
++
++uint8_t css_computed_pointer_events(
++		const css_computed_style *style);
++
 +uint8_t css_computed_background_size(
 +		const css_computed_style *style,
 +		css_fixed *width, css_unit *wunit,
@@ -15,18 +25,20 @@ index 374f05466..41f412d34 100644
  		const css_computed_style *style,
  		css_fixed *hlength, css_unit *hunit,
 diff --git a/lib/nscss/include/libcss/properties.h b/lib/nscss/include/libcss/properties.h
-index 312581e37..49575fc83 100644
+index 312581e37..8ee2f7378 100644
 --- a/lib/nscss/include/libcss/properties.h
 +++ b/lib/nscss/include/libcss/properties.h
-@@ -141,6 +141,7 @@ enum css_properties_e {
+@@ -141,6 +141,9 @@ enum css_properties_e {
  	CSS_PROP_FILL_OPACITY			= 0x07c,
  	CSS_PROP_STROKE_OPACITY			= 0x07d,
  	CSS_PROP_ROW_GAP			= 0x07e,
 +	CSS_PROP_BACKGROUND_SIZE		= 0x07f,
++	CSS_PROP_TRANSFORM			= 0x080,
++	CSS_PROP_POINTER_EVENTS			= 0x081,
  
  	CSS_N_PROPERTIES
  };
-@@ -194,6 +195,17 @@ enum css_background_image_e {
+@@ -194,6 +197,17 @@ enum css_background_image_e {
  	CSS_BACKGROUND_IMAGE_IMAGE		= 0x1
  };
  
@@ -44,6 +56,25 @@ index 312581e37..49575fc83 100644
  enum css_background_position_e {
  	CSS_BACKGROUND_POSITION_INHERIT		= 0x0,
  	CSS_BACKGROUND_POSITION_SET		= 0x1
+@@ -846,6 +860,18 @@ enum css_text_transform_e {
+ 	CSS_TEXT_TRANSFORM_NONE			= 0x4
+ };
+ 
++enum css_transform_e {
++	CSS_TRANSFORM_INHERIT			= 0x0,
++	CSS_TRANSFORM_NONE			= 0x1,
++	CSS_TRANSFORM_SET			= 0x2
++};
++
++enum css_pointer_events_e {
++	CSS_POINTER_EVENTS_INHERIT		= 0x0,
++	CSS_POINTER_EVENTS_AUTO			= 0x1,
++	CSS_POINTER_EVENTS_NONE			= 0x2
++};
++
+ enum css_top_e {
+ 	CSS_TOP_INHERIT				= 0x0,
+ 	CSS_TOP_SET				= 0x1,
 diff --git a/lib/nscss/include/libcss/unit.h b/lib/nscss/include/libcss/unit.h
 index 67194c1de..925edb988 100644
 --- a/lib/nscss/include/libcss/unit.h
@@ -111,7 +142,7 @@ index 67194c1de..925edb988 100644
  }
  #endif
 diff --git a/lib/nscss/meson.build b/lib/nscss/meson.build
-index 99a9ef1fe..1a28b5166 100644
+index 99a9ef1fe..cf4b54754 100644
 --- a/lib/nscss/meson.build
 +++ b/lib/nscss/meson.build
 @@ -138,6 +138,7 @@ src = files(
@@ -122,7 +153,16 @@ index 99a9ef1fe..1a28b5166 100644
  	'src/parse/properties/border.c',
  	'src/parse/properties/border_color.c',
  	'src/parse/properties/border_spacing.c',
-@@ -189,6 +190,7 @@ src = files(
+@@ -166,6 +167,8 @@ src = files(
+ 	'src/parse/properties/padding.c',
+ 	'src/parse/properties/pause.c',
+ 	'src/parse/properties/play_during.c',
++	'src/parse/properties/pointer_events.c',
++	'src/parse/properties/transform.c',
+ 	'src/parse/properties/properties.c',
+ 	'src/parse/properties/quotes.c',
+ 	'src/parse/properties/stroke_opacity.c',
+@@ -189,6 +192,7 @@ src = files(
  	'src/select/properties/background_image.c',
  	'src/select/properties/background_position.c',
  	'src/select/properties/background_repeat.c',
@@ -130,7 +170,23 @@ index 99a9ef1fe..1a28b5166 100644
  	'src/select/properties/border_bottom_color.c',
  	'src/select/properties/border_bottom_style.c',
  	'src/select/properties/border_bottom_width.c',
-@@ -311,6 +313,7 @@ src = files(
+@@ -279,6 +283,7 @@ src = files(
+ 	'src/select/properties/pitch.c',
+ 	'src/select/properties/pitch_range.c',
+ 	'src/select/properties/play_during.c',
++	'src/select/properties/pointer_events.c',
+ 	'src/select/properties/position.c',
+ 	'src/select/properties/quotes.c',
+ 	'src/select/properties/richness.c',
+@@ -296,6 +301,7 @@ src = files(
+ 	'src/select/properties/text_decoration.c',
+ 	'src/select/properties/text_indent.c',
+ 	'src/select/properties/text_transform.c',
++	'src/select/properties/transform.c',
+ 	'src/select/properties/top.c',
+ 	'src/select/properties/unicode_bidi.c',
+ 	'src/select/properties/vertical_align.c',
+@@ -311,6 +317,7 @@ src = files(
  	'src/select/select.c',
  	'src/select/strings.c',
  	'src/select/unit.c',
@@ -175,13 +231,25 @@ index d7991946a..f7ec5f5a6 100644
  
  	UNIT_ANGLE = (1 << 10),
 diff --git a/lib/nscss/src/bytecode/opcodes.h b/lib/nscss/src/bytecode/opcodes.h
-index 504e2148f..f0f25adfe 100644
+index 504e2148f..0f3c5f635 100644
 --- a/lib/nscss/src/bytecode/opcodes.h
 +++ b/lib/nscss/src/bytecode/opcodes.h
-@@ -73,6 +73,16 @@ enum op_background_image {
+@@ -73,6 +73,28 @@ enum op_background_image {
  	BACKGROUND_IMAGE_NONE		= 0x0000
  };
  
++/** The same as enum css_transform_e, set has 2 lengths and 2 scales */
++enum op_transform {
++	TRANSFORM_NONE			= 0x0001,
++	TRANSFORM_SET			= 0x0002
++};
++
++/** The same as enum css_pointer_events_e */
++enum op_pointer_events {
++	POINTER_EVENTS_AUTO		= 0x0001,
++	POINTER_EVENTS_NONE		= 0x0002
++};
++
 +/** The same as enum css_background_size_e, lengths follow for each letter */
 +enum op_background_size {
 +	BACKGROUND_SIZE_AUTO		= 0x0001,
@@ -212,10 +280,10 @@ index 216b17c4a..c2dc5b8e8 100644
  			/* Remove the '-' we read above */
  			lexer->bytesReadForToken -= 1;
 diff --git a/lib/nscss/src/parse/important.c b/lib/nscss/src/parse/important.c
-index bd1c50817..7896969a1 100644
+index bd1c50817..5d8ed2c51 100644
 --- a/lib/nscss/src/parse/important.c
 +++ b/lib/nscss/src/parse/important.c
-@@ -135,6 +135,13 @@ void css__make_style_important(css_style *style)
+@@ -135,6 +135,18 @@ void css__make_style_important(css_style *style)
  					offset += 2; /* length + units */
  				break;
  
@@ -224,6 +292,11 @@ index bd1c50817..7896969a1 100644
 +					offset += 4;
 +				else if (value >= BACKGROUND_SIZE_SET_W)
 +					offset += 2;
++				break;
++
++			case CSS_PROP_TRANSFORM:
++				if (value == TRANSFORM_SET)
++					offset += 6; /* 2 lengths, 2 scales */
 +				break;
 +
  			case CSS_PROP_BORDER_SPACING:
@@ -685,8 +758,67 @@ index 000000000..115107ef9
 +
 +	return error;
 +}
+diff --git a/lib/nscss/src/parse/properties/pointer_events.c b/lib/nscss/src/parse/properties/pointer_events.c
+new file mode 100644
+index 000000000..b6f7c0cfd
+--- /dev/null
++++ b/lib/nscss/src/parse/properties/pointer_events.c
+@@ -0,0 +1,53 @@
++/*
++ * This file is part of LibCSS.
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include <assert.h>
++#include <string.h>
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "parse/properties/properties.h"
++#include "parse/properties/utils.h"
++
++/**
++ * Parse pointer-events
++ *
++ * The values for SVG are the same as auto here.
++ *
++ * \param c       Parsing context
++ * \param vector  Vector of tokens to process
++ * \param ctx     Pointer to vector iteration context
++ * \param result  Resulting style
++ * \return CSS_OK on success,
++ *         CSS_NOMEM on memory exhaustion,
++ *         CSS_INVALID if the input is not valid
++ */
++css_error css__parse_pointer_events(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	enum flag_value flag_value;
++	uint16_t value = POINTER_EVENTS_AUTO;
++	bool match;
++
++	if (token == NULL || token->type != CSS_TOKEN_IDENT)
++		return CSS_INVALID;
++
++	parserutils_vector_iterate(vector, ctx);
++	flag_value = get_css_flag_value(c, token);
++	if (flag_value != FLAG_VALUE__NONE)
++		return css_stylesheet_style_flag_value(result, flag_value,
++				CSS_PROP_POINTER_EVENTS);
++
++	if (lwc_string_caseless_isequal(token->idata, c->strings[NONE],
++			&match) == lwc_error_ok && match)
++		value = POINTER_EVENTS_NONE;
++
++	return css__stylesheet_style_appendOPV(result,
++			CSS_PROP_POINTER_EVENTS, 0, value);
++}
 diff --git a/lib/nscss/src/parse/properties/properties.c b/lib/nscss/src/parse/properties/properties.c
-index ddae9c79d..e04a807ec 100644
+index ddae9c79d..09a028c54 100644
 --- a/lib/nscss/src/parse/properties/properties.c
 +++ b/lib/nscss/src/parse/properties/properties.c
 @@ -22,6 +22,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
@@ -697,16 +829,34 @@ index ddae9c79d..e04a807ec 100644
  	css__parse_border,
  	css__parse_border_bottom,
  	css__parse_border_bottom_color,
-@@ -268,6 +269,7 @@ const uint32_t property_unit_mask[CSS_N_PROPERTIES] = {
+@@ -132,6 +133,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_pitch_range,
+ 	css__parse_pitch,
+ 	css__parse_play_during,
++	css__parse_pointer_events,
+ 	css__parse_position,
+ 	css__parse_quotes,
+ 	css__parse_richness,
+@@ -150,6 +152,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_text_indent,
+ 	css__parse_text_transform,
+ 	css__parse_top,
++	css__parse_transform,
+ 	css__parse_unicode_bidi,
+ 	css__parse_vertical_align,
+ 	css__parse_visibility,
+@@ -268,6 +271,9 @@ const uint32_t property_unit_mask[CSS_N_PROPERTIES] = {
  	[CSS_PROP_FILL_OPACITY]          = UNIT_MASK_FILL_OPACITY,
  	[CSS_PROP_STROKE_OPACITY]        = UNIT_MASK_STROKE_OPACITY,
  	[CSS_PROP_ROW_GAP]               = UNIT_MASK_ROW_GAP,
 +	[CSS_PROP_BACKGROUND_SIZE]       = UNIT_MASK_BACKGROUND_SIZE,
++	[CSS_PROP_TRANSFORM]             = UNIT_MASK_TRANSFORM,
++	[CSS_PROP_POINTER_EVENTS]        = UNIT_MASK_POINTER_EVENTS,
  	[CSS_PROP_BREAK_AFTER]           = UNIT_MASK_BREAK_AFTER,
  	[CSS_PROP_BREAK_BEFORE]          = UNIT_MASK_BREAK_BEFORE,
  	[CSS_PROP_BREAK_INSIDE]          = UNIT_MASK_BREAK_INSIDE,
 diff --git a/lib/nscss/src/parse/properties/properties.h b/lib/nscss/src/parse/properties/properties.h
-index 03b631b77..90146a996 100644
+index 03b631b77..d5ef7ceec 100644
 --- a/lib/nscss/src/parse/properties/properties.h
 +++ b/lib/nscss/src/parse/properties/properties.h
 @@ -46,6 +46,10 @@ css_error css__parse_background_color(css_language *c,
@@ -720,14 +870,268 @@ index 03b631b77..90146a996 100644
  css_error css__parse_background_position(css_language *c,
  		const parserutils_vector *vector, int32_t *ctx,
  		css_style *result);
-@@ -477,6 +481,7 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
+@@ -382,6 +386,9 @@ css_error css__parse_pitch(css_language *c,
+ css_error css__parse_play_during(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
++css_error css__parse_pointer_events(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
+ css_error css__parse_position(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
+@@ -436,6 +443,9 @@ css_error css__parse_text_transform(css_language *c,
+ css_error css__parse_top(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
++css_error css__parse_transform(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
+ css_error css__parse_unicode_bidi(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
+@@ -477,6 +487,9 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
  #define UNIT_MASK_BACKGROUND_ATTACHMENT (0)
  #define UNIT_MASK_BACKGROUND_COLOR      (0)
  #define UNIT_MASK_BACKGROUND_IMAGE      (0)
 +#define UNIT_MASK_BACKGROUND_SIZE          (UNIT_LENGTH|UNIT_PCT)
++#define UNIT_MASK_TRANSFORM                (UNIT_LENGTH|UNIT_PCT)
++#define UNIT_MASK_POINTER_EVENTS           (0)
  #define UNIT_MASK_BACKGROUND_POSITION   (UNIT_LENGTH | UNIT_PCT)
  #define UNIT_MASK_BACKGROUND_REPEAT     (0)
  #define UNIT_MASK_BORDER_COLLAPSE       (0)
+diff --git a/lib/nscss/src/parse/properties/transform.c b/lib/nscss/src/parse/properties/transform.c
+new file mode 100644
+index 000000000..5f9b5130a
+--- /dev/null
++++ b/lib/nscss/src/parse/properties/transform.c
+@@ -0,0 +1,226 @@
++/*
++ * This file is part of LibCSS.
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include <assert.h>
++#include <string.h>
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "parse/properties/properties.h"
++#include "parse/properties/utils.h"
++
++/** Most arguments of a transform function, matrix3d() has 16 */
++#define MAX_ARGS 16
++
++/** What the functions of a transform do together */
++struct transform {
++	css_fixed move[2];
++	uint32_t unit[2];
++	css_fixed scale[2];
++};
++
++/** Move further by a length, false if the sum cannot be kept */
++static bool add_move(struct transform *t, int i, css_fixed value,
++		uint32_t unit)
++{
++	if (value == 0 && unit != UNIT_CALC_EXPR)
++		return true;
++
++	if (unit != UNIT_CALC_EXPR)
++		value = FMUL(value, t->scale[i]);
++	else if (t->scale[i] != F_1 && t->scale[i] != 0)
++		return false;
++
++	if (t->move[i] == 0 && t->unit[i] != UNIT_CALC_EXPR) {
++		t->move[i] = value;
++		t->unit[i] = unit;
++		return true;
++	}
++
++	if (t->unit[i] != unit || unit == UNIT_CALC_EXPR)
++		return false;
++
++	t->move[i] += value;
++	return true;
++}
++
++/** Use one function, angles and depth have no effect on the result */
++static bool add_function(struct transform *t, const char *name, size_t len,
++		const css_fixed *arg, const uint32_t *unit, int count)
++{
++#define IS(s) (len == sizeof(s) - 1 && strncasecmp(name, s, len) == 0)
++	if (IS("translate") && count <= 2)
++		return add_move(t, 0, arg[0], unit[0]) &&
++				(count < 2 || add_move(t, 1, arg[1], unit[1]));
++	if (IS("translate3d") && count == 3)
++		return add_move(t, 0, arg[0], unit[0]) &&
++				add_move(t, 1, arg[1], unit[1]);
++	if (IS("translatex") && count == 1)
++		return add_move(t, 0, arg[0], unit[0]);
++	if (IS("translatey") && count == 1)
++		return add_move(t, 1, arg[0], unit[0]);
++
++	if ((IS("scale") && count <= 2) || (IS("scale3d") && count == 3)) {
++		t->scale[0] = FMUL(t->scale[0], arg[0]);
++		t->scale[1] = FMUL(t->scale[1], arg[count > 1 ? 1 : 0]);
++		return true;
++	}
++	if (IS("scalex") && count == 1) {
++		t->scale[0] = FMUL(t->scale[0], arg[0]);
++		return true;
++	}
++	if (IS("scaley") && count == 1) {
++		t->scale[1] = FMUL(t->scale[1], arg[0]);
++		return true;
++	}
++
++	if ((IS("matrix") && count == 6) || (IS("matrix3d") && count == 16)) {
++		int move = count == 6 ? 4 : 12;
++
++		if (!add_move(t, 0, arg[move], UNIT_PX) ||
++				!add_move(t, 1, arg[move + 1], UNIT_PX))
++			return false;
++		t->scale[0] = FMUL(t->scale[0], arg[0]);
++		t->scale[1] = FMUL(t->scale[1], arg[count == 6 ? 3 : 5]);
++		return true;
++	}
++
++	return IS("translatez") || IS("scalez") || IS("perspective") ||
++			(len >= 6 && strncasecmp(name, "rotate", 6) == 0) ||
++			(len >= 4 && strncasecmp(name, "skew", 4) == 0);
++#undef IS
++}
++
++/** Parse the arguments of a function up to its closing bracket */
++static css_error parse_arguments(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_fixed *arg, uint32_t *unit, int *count)
++{
++	const css_token *token;
++
++	for (*count = 0; *count < MAX_ARGS; ) {
++		int i = *count;
++
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++		if (token == NULL)
++			return CSS_INVALID;
++
++		if (token->type == CSS_TOKEN_NUMBER) {
++			size_t consumed = 0;
++
++			arg[i] = css__number_from_lwc_string(token->idata,
++					false, &consumed);
++			if (consumed != lwc_string_length(token->idata))
++				return CSS_INVALID;
++			unit[i] = UNIT_PX;
++			parserutils_vector_iterate(vector, ctx);
++		} else {
++			css_error error = css__parse_unit_specifier(c, vector,
++					ctx, UNIT_PX, &arg[i], &unit[i]);
++
++			if (error != CSS_OK)
++				return error;
++		}
++		(*count)++;
++
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_iterate(vector, ctx);
++		if (tokenIsChar(token, ')'))
++			return CSS_OK;
++		if (!tokenIsChar(token, ','))
++			return CSS_INVALID;
++	}
++
++	return CSS_INVALID;
++}
++
++/**
++ * Parse transform
++ *
++ * Only moves and scales are kept.
++ *
++ * \param c       Parsing context
++ * \param vector  Vector of tokens to process
++ * \param ctx     Pointer to vector iteration context
++ * \param result  Resulting style
++ * \return CSS_OK on success,
++ *         CSS_NOMEM on memory exhaustion,
++ *         CSS_INVALID if the input is not valid
++ *
++ * Post condition: \a *ctx is updated with the next token to process
++ *                 If the input is invalid, then \a *ctx remains unchanged.
++ */
++css_error css__parse_transform(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	int32_t orig_ctx = *ctx;
++	const css_token *token;
++	enum flag_value flag_value;
++	struct transform t = {
++		.unit = { UNIT_PX, UNIT_PX },
++		.scale = { F_1, F_1 }
++	};
++	css_error error;
++	bool match;
++
++	token = parserutils_vector_peek(vector, *ctx);
++	if (token == NULL)
++		return CSS_INVALID;
++
++	flag_value = get_css_flag_value(c, token);
++	if (flag_value != FLAG_VALUE__NONE) {
++		parserutils_vector_iterate(vector, ctx);
++		return css_stylesheet_style_flag_value(result, flag_value,
++				CSS_PROP_TRANSFORM);
++	}
++
++	if (token->type == CSS_TOKEN_IDENT &&
++			lwc_string_caseless_isequal(token->idata,
++			c->strings[NONE], &match) == lwc_error_ok && match) {
++		parserutils_vector_iterate(vector, ctx);
++		return css__stylesheet_style_appendOPV(result,
++				CSS_PROP_TRANSFORM, 0, TRANSFORM_NONE);
++	}
++
++	if (token->type != CSS_TOKEN_FUNCTION)
++		return CSS_INVALID;
++
++	while (token != NULL && token->type == CSS_TOKEN_FUNCTION) {
++		css_fixed arg[MAX_ARGS] = { 0 };
++		uint32_t unit[MAX_ARGS] = { 0 };
++		lwc_string *name = token->idata;
++		int count;
++
++		parserutils_vector_iterate(vector, ctx);
++		error = parse_arguments(c, vector, ctx, arg, unit, &count);
++		if (error == CSS_OK && !add_function(&t, lwc_string_data(name),
++				lwc_string_length(name), arg, unit, count))
++			error = CSS_INVALID;
++		if (error != CSS_OK) {
++			*ctx = orig_ctx;
++			return error;
++		}
++
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++	}
++
++	error = css__stylesheet_style_appendOPV(result, CSS_PROP_TRANSFORM, 0,
++			TRANSFORM_SET);
++	if (error == CSS_OK)
++		error = css__stylesheet_style_vappend(result, 6,
++				(css_code_t) t.move[0], (css_code_t) t.unit[0],
++				(css_code_t) t.move[1], (css_code_t) t.unit[1],
++				(css_code_t) t.scale[0],
++				(css_code_t) t.scale[1]);
++	if (error != CSS_OK)
++		*ctx = orig_ctx;
++
++	return error;
++}
 diff --git a/lib/nscss/src/parse/properties/utils.c b/lib/nscss/src/parse/properties/utils.c
 index d377a4057..d3cc9d99b 100644
 --- a/lib/nscss/src/parse/properties/utils.c
@@ -960,7 +1364,7 @@ index a079f3565..4cb35d18b 100644
  		const parserutils_vector *vector, int32_t *ctx,
  		uint32_t default_unit,
 diff --git a/lib/nscss/src/parse/propstrings.c b/lib/nscss/src/parse/propstrings.c
-index 30093a598..b343a4f34 100644
+index 30093a598..cfa63c9b9 100644
 --- a/lib/nscss/src/parse/propstrings.c
 +++ b/lib/nscss/src/parse/propstrings.c
 @@ -96,6 +96,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
@@ -971,8 +1375,24 @@ index 30093a598..b343a4f34 100644
  	SMAP("border"),
  	SMAP("border-bottom"),
  	SMAP("border-bottom-color"),
+@@ -206,6 +207,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("pitch-range"),
+ 	SMAP("pitch"),
+ 	SMAP("play-during"),
++	SMAP("pointer-events"),
+ 	SMAP("position"),
+ 	SMAP("quotes"),
+ 	SMAP("richness"),
+@@ -224,6 +226,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("text-indent"),
+ 	SMAP("text-transform"),
+ 	SMAP("top"),
++	SMAP("transform"),
+ 	SMAP("unicode-bidi"),
+ 	SMAP("vertical-align"),
+ 	SMAP("visibility"),
 diff --git a/lib/nscss/src/parse/propstrings.h b/lib/nscss/src/parse/propstrings.h
-index 863082e7c..7e4c29bd7 100644
+index 863082e7c..d4fe7e31b 100644
 --- a/lib/nscss/src/parse/propstrings.h
 +++ b/lib/nscss/src/parse/propstrings.h
 @@ -40,7 +40,7 @@ enum {
@@ -984,11 +1404,27 @@ index 863082e7c..7e4c29bd7 100644
  	BORDER_BOTTOM_COLOR, BORDER_BOTTOM_STYLE, BORDER_BOTTOM_WIDTH,
  	BORDER_COLLAPSE, BORDER_COLOR, BORDER_LEFT, BORDER_LEFT_COLOR,
  	BORDER_LEFT_STYLE, BORDER_LEFT_WIDTH, BORDER_RIGHT, BORDER_RIGHT_COLOR,
+@@ -62,11 +62,13 @@ enum {
+ 	OUTLINE_STYLE, OUTLINE_WIDTH, OVERFLOW, OVERFLOW_X, OVERFLOW_Y, PADDING,
+ 	PADDING_BOTTOM, PADDING_LEFT, PADDING_RIGHT, PADDING_TOP,
+ 	PAGE_BREAK_AFTER, PAGE_BREAK_BEFORE, PAGE_BREAK_INSIDE, PAUSE,
+-	PAUSE_AFTER, PAUSE_BEFORE, PITCH_RANGE, PITCH, PLAY_DURING, POSITION,
++	PAUSE_AFTER, PAUSE_BEFORE, PITCH_RANGE, PITCH, PLAY_DURING,
++	POINTER_EVENTS, POSITION,
+ 	QUOTES, RICHNESS, RIGHT, ROW_GAP, SPEAK_HEADER, SPEAK_NUMERAL,
+ 	SPEAK_PUNCTUATION, SPEAK, SPEECH_RATE, STRESS, STROKE_OPACITY,
+ 	TABLE_LAYOUT, TEXT_ALIGN, TEXT_DECORATION, TEXT_INDENT, TEXT_TRANSFORM,
+-	TOP, UNICODE_BIDI, VERTICAL_ALIGN, VISIBILITY, VOICE_FAMILY, VOLUME,
++	TOP, TRANSFORM, UNICODE_BIDI, VERTICAL_ALIGN, VISIBILITY, VOICE_FAMILY,
++	VOLUME,
+ 	WHITE_SPACE, WIDOWS, WIDTH, WORD_SPACING, WRITING_MODE, Z_INDEX,
+ 
+ 	LAST_PROP = Z_INDEX,
 diff --git a/lib/nscss/src/select/autogenerated_computed.h b/lib/nscss/src/select/autogenerated_computed.h
-index f6c3c460c..56a934809 100644
+index f6c3c460c..24e3da46e 100644
 --- a/lib/nscss/src/select/autogenerated_computed.h
 +++ b/lib/nscss/src/select/autogenerated_computed.h
-@@ -217,6 +217,11 @@ struct css_computed_style_i {
+@@ -217,6 +217,20 @@ struct css_computed_style_i {
   */
  	uint32_t bits[15];
  
@@ -997,17 +1433,47 @@ index f6c3c460c..56a934809 100644
 +	css_fixed background_size_a;
 +	css_fixed background_size_b;
 +
++	/* transform: aaaaabbbbbttt : unit_a | unit_b | type */
++	uint32_t transform;
++	css_fixed transform_a;
++	css_fixed transform_b;
++	css_fixed transform_xscale;
++	css_fixed transform_yscale;
++
++	uint32_t pointer_events;
++
  	css_color background_color;
  	lwc_string *background_image;
  	css_fixed background_position_a;
 diff --git a/lib/nscss/src/select/autogenerated_propget.h b/lib/nscss/src/select/autogenerated_propget.h
-index 91695aa6b..102da360e 100644
+index 91695aa6b..b75993f84 100644
 --- a/lib/nscss/src/select/autogenerated_propget.h
 +++ b/lib/nscss/src/select/autogenerated_propget.h
-@@ -154,6 +154,20 @@ static inline uint8_t get_background_position(const css_computed_style *style,
+@@ -154,6 +154,41 @@ static inline uint8_t get_background_position(const css_computed_style *style,
  #undef BACKGROUND_POSITION_SHIFT
  #undef BACKGROUND_POSITION_MASK
  
++static inline uint8_t get_transform(const css_computed_style *style,
++		css_fixed *length_a, css_unit *unit_a, css_fixed *length_b,
++		css_unit *unit_b, css_fixed *xscale, css_fixed *yscale)
++{
++	uint32_t bits = style->i.transform;
++
++	*length_a = style->i.transform_a;
++	*length_b = style->i.transform_b;
++	*unit_a = bits >> 8;
++	*unit_b = (bits >> 3) & 0x1f;
++	*xscale = style->i.transform_xscale;
++	*yscale = style->i.transform_yscale;
++
++	return bits & 0x7;
++}
++
++static inline uint8_t get_pointer_events(const css_computed_style *style)
++{
++	return style->i.pointer_events;
++}
++
 +static inline uint8_t get_background_size(const css_computed_style *style,
 +		css_fixed *length_a, css_unit *unit_a, css_fixed *length_b,
 +		css_unit *unit_b)
@@ -1026,13 +1492,34 @@ index 91695aa6b..102da360e 100644
  #define BACKGROUND_REPEAT_SHIFT 14
  #define BACKGROUND_REPEAT_MASK 0x1c000
 diff --git a/lib/nscss/src/select/autogenerated_propset.h b/lib/nscss/src/select/autogenerated_propset.h
-index 651e6ff02..21525c54b 100644
+index 651e6ff02..6be885867 100644
 --- a/lib/nscss/src/select/autogenerated_propset.h
 +++ b/lib/nscss/src/select/autogenerated_propset.h
-@@ -160,6 +160,18 @@ static inline css_error set_background_position(css_computed_style *style,
+@@ -160,6 +160,39 @@ static inline css_error set_background_position(css_computed_style *style,
  #undef BACKGROUND_POSITION_SHIFT
  #undef BACKGROUND_POSITION_MASK
  
++static inline css_error set_transform(css_computed_style *style,
++		uint8_t type, css_fixed length_a, css_unit unit_a, css_fixed
++		length_b, css_unit unit_b, css_fixed xscale, css_fixed yscale)
++{
++	style->i.transform = (uint32_t) type | (unit_b << 3) | (unit_a << 8);
++	style->i.transform_a = length_a;
++	style->i.transform_b = length_b;
++	style->i.transform_xscale = xscale;
++	style->i.transform_yscale = yscale;
++
++	return CSS_OK;
++}
++
++static inline css_error set_pointer_events(css_computed_style *style,
++		uint8_t type)
++{
++	style->i.pointer_events = type;
++
++	return CSS_OK;
++}
++
 +static inline css_error set_background_size(css_computed_style *style,
 +		uint8_t type, css_fixed length_a, css_unit unit_a, css_fixed
 +		length_b, css_unit unit_b)
@@ -1227,7 +1714,7 @@ index 4f5fd4d56..af7c7adce 100644
 +
  #endif /* css_select_calc_h_ */
 diff --git a/lib/nscss/src/select/computed.c b/lib/nscss/src/select/computed.c
-index a62b39d52..bc0b09529 100644
+index a62b39d52..3bba1f755 100644
 --- a/lib/nscss/src/select/computed.c
 +++ b/lib/nscss/src/select/computed.c
 @@ -70,6 +70,35 @@ static css_error compute_absolute_length_pair(css_computed_style *style,
@@ -1266,10 +1753,23 @@ index a62b39d52..bc0b09529 100644
  
  /**
   * Create a computed style
-@@ -972,6 +1001,13 @@ uint8_t css_computed_min_width(const css_computed_style *style,
+@@ -972,6 +1001,26 @@ uint8_t css_computed_min_width(const css_computed_style *style,
  	return min_width;
  }
  
++uint8_t css_computed_transform(const css_computed_style *style,
++		css_fixed *x, css_unit *xunit,
++		css_fixed *y, css_unit *yunit,
++		css_fixed *xscale, css_fixed *yscale)
++{
++	return get_transform(style, x, xunit, y, yunit, xscale, yscale);
++}
++
++uint8_t css_computed_pointer_events(const css_computed_style *style)
++{
++	return get_pointer_events(style);
++}
++
 +uint8_t css_computed_background_size(const css_computed_style *style,
 +		css_fixed *width, css_unit *wunit,
 +		css_fixed *height, css_unit *hunit)
@@ -1280,7 +1780,7 @@ index a62b39d52..bc0b09529 100644
  uint8_t css_computed_background_repeat(const css_computed_style *style)
  {
  	return get_background_repeat(style);
-@@ -1379,6 +1415,19 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
+@@ -1379,6 +1428,19 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
  			&size.data.length.value,
  			&size.data.length.unit);
  
@@ -1300,7 +1800,7 @@ index a62b39d52..bc0b09529 100644
  	error = css_unit_compute_absolute_font_size(ref_length,
  			unit_ctx->root_style,
  			unit_ctx->font_size_default,
-@@ -1420,6 +1469,20 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
+@@ -1420,6 +1482,36 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
  	if (error != CSS_OK)
  		return error;
  
@@ -1318,10 +1818,26 @@ index a62b39d52..bc0b09529 100644
 +		}
 +	}
 +
++	/* Fix up transform */
++	{
++		css_fixed x = 0, y = 0, sx = F_1, sy = F_1;
++		css_unit xu = CSS_UNIT_PX, yu = CSS_UNIT_PX;
++		uint8_t type = get_transform(style, &x, &xu, &y, &yu,
++				&sx, &sy);
++		bool changed = resolve_calc(style, &x, &xu);
++
++		if (resolve_calc(style, &y, &yu) || changed) {
++			error = set_transform(style, type, x, xu, y, yu,
++					sx, sy);
++			if (error != CSS_OK)
++				return error;
++		}
++	}
++
  	/* Fix up background-color */
  	error = compute_absolute_color(style,
  			get_background_color,
-@@ -1739,6 +1802,7 @@ css_error compute_absolute_border_side_width(css_computed_style *style,
+@@ -1739,6 +1831,7 @@ css_error compute_absolute_border_side_width(css_computed_style *style,
  		unit = CSS_UNIT_PX;
  		break;
  	case CSS_BORDER_WIDTH_WIDTH:
@@ -1329,7 +1845,7 @@ index a62b39d52..bc0b09529 100644
  		if (unit == CSS_UNIT_EX) {
  			length = FMUL(length, ex_size->value);
  			unit = ex_size->unit;
-@@ -1786,6 +1850,8 @@ css_error compute_absolute_gap(css_computed_style *style,
+@@ -1786,6 +1879,8 @@ css_error compute_absolute_gap(css_computed_style *style,
  		unit = CSS_UNIT_PX;
  		break;
  	case CSS_COLUMN_GAP_SET:
@@ -1338,7 +1854,7 @@ index a62b39d52..bc0b09529 100644
  		if (unit != CSS_UNIT_EX)
  			return CSS_OK;
  		length = FMUL(length, ex_size->value);
-@@ -1867,6 +1933,7 @@ css_error compute_absolute_line_height(css_computed_style *style,
+@@ -1867,6 +1962,7 @@ css_error compute_absolute_line_height(css_computed_style *style,
  	type = get_line_height(style, &length, &unit);
  
  	if (type == CSS_LINE_HEIGHT_DIMENSION) {
@@ -1346,7 +1862,7 @@ index a62b39d52..bc0b09529 100644
  		if (unit == CSS_UNIT_EX) {
  			length = FMUL(length, ex_size->value);
  			unit = ex_size->unit;
-@@ -2004,6 +2071,7 @@ css_error compute_absolute_vertical_align(css_computed_style *style,
+@@ -2004,6 +2100,7 @@ css_error compute_absolute_vertical_align(css_computed_style *style,
  	type = get_vertical_align(style, &length, &unit);
  
  	if (type == CSS_VERTICAL_ALIGN_SET) {
@@ -1354,7 +1870,7 @@ index a62b39d52..bc0b09529 100644
  		if (unit == CSS_UNIT_EX) {
  			length = FMUL(length, ex_size->value);
  			unit = ex_size->unit;
-@@ -2039,6 +2107,9 @@ css_error compute_absolute_length(css_computed_style *style,
+@@ -2039,6 +2136,9 @@ css_error compute_absolute_length(css_computed_style *style,
  
  	type = get(style, &length, &unit);
  
@@ -1364,7 +1880,7 @@ index a62b39d52..bc0b09529 100644
  	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_EX) {
  		length = FMUL(length, ex_size->value);
  		unit = ex_size->unit;
-@@ -2071,6 +2142,21 @@ css_error compute_absolute_length_calc(css_computed_style *style,
+@@ -2071,6 +2171,21 @@ css_error compute_absolute_length_calc(css_computed_style *style,
  
  	type = get(style, &length, &unit);
  
@@ -1386,7 +1902,7 @@ index a62b39d52..bc0b09529 100644
  	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_EX) {
  		length.value = FMUL(length.value, ex_size->value);
  		unit = ex_size->unit;
-@@ -2110,6 +2196,9 @@ css_error compute_absolute_length_pair(css_computed_style *style,
+@@ -2110,6 +2225,9 @@ css_error compute_absolute_length_pair(css_computed_style *style,
  		return CSS_OK;
  	}
  
@@ -1397,10 +1913,10 @@ index a62b39d52..bc0b09529 100644
  		length1 = FMUL(length1, ex_size->value);
  		unit1 = ex_size->unit;
 diff --git a/lib/nscss/src/select/dispatch.c b/lib/nscss/src/select/dispatch.c
-index a8e1d1c4d..61ff048ba 100644
+index a8e1d1c4d..bf817035a 100644
 --- a/lib/nscss/src/select/dispatch.c
 +++ b/lib/nscss/src/select/dispatch.c
-@@ -526,5 +526,9 @@ struct prop_table prop_dispatch[CSS_N_PROPERTIES] = {
+@@ -526,5 +526,17 @@ struct prop_table prop_dispatch[CSS_N_PROPERTIES] = {
  	{
  		PROPERTY_FUNCS(row_gap),
  		0,
@@ -1408,6 +1924,14 @@ index a8e1d1c4d..61ff048ba 100644
 +	{
 +		PROPERTY_FUNCS(background_size),
 +		0,
++	},
++	{
++		PROPERTY_FUNCS(transform),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(pointer_events),
++		1,
  	}
  };
 diff --git a/lib/nscss/src/select/hash.c b/lib/nscss/src/select/hash.c
@@ -1551,8 +2075,80 @@ index 0739c35b7..3a648277c 100644
  			break;
  		case BOTTOM_AUTO:
  			value = CSS_BOTTOM_AUTO;
+diff --git a/lib/nscss/src/select/properties/pointer_events.c b/lib/nscss/src/select/properties/pointer_events.c
+new file mode 100644
+index 000000000..0ce652681
+--- /dev/null
++++ b/lib/nscss/src/select/properties/pointer_events.c
+@@ -0,0 +1,66 @@
++/*
++ * This file is part of LibCSS
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "select/propset.h"
++#include "select/propget.h"
++#include "utils/utils.h"
++
++#include "select/properties/properties.h"
++#include "select/properties/helpers.h"
++
++css_error css__cascade_pointer_events(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	uint16_t value = CSS_POINTER_EVENTS_INHERIT;
++
++	UNUSED(style);
++
++	if (hasFlagValue(opv) == false)
++		value = getValue(opv);
++
++	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,
++			getFlagValue(opv))) {
++		return set_pointer_events(state->computed, value);
++	}
++
++	return CSS_OK;
++}
++
++css_error css__set_pointer_events_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	return set_pointer_events(style, hint->status);
++}
++
++css_error css__initial_pointer_events(css_select_state *state)
++{
++	return set_pointer_events(state->computed, CSS_POINTER_EVENTS_AUTO);
++}
++
++css_error css__copy_pointer_events(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_pointer_events(to, get_pointer_events(from));
++}
++
++css_error css__compose_pointer_events(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	uint8_t type = get_pointer_events(child);
++
++	return css__copy_pointer_events(
++			type == CSS_POINTER_EVENTS_INHERIT ? parent : child,
++			result);
++}
 diff --git a/lib/nscss/src/select/properties/properties.h b/lib/nscss/src/select/properties/properties.h
-index b19cd174e..d7d8c5251 100644
+index b19cd174e..b89f093a3 100644
 --- a/lib/nscss/src/select/properties/properties.h
 +++ b/lib/nscss/src/select/properties/properties.h
 @@ -31,6 +31,7 @@ PROPERTY_FUNCS(background_color);
@@ -1563,6 +2159,120 @@ index b19cd174e..d7d8c5251 100644
  PROPERTY_FUNCS(border_collapse);
  PROPERTY_FUNCS(border_spacing);
  PROPERTY_FUNCS(border_top_color);
+@@ -120,6 +121,7 @@ PROPERTY_FUNCS(pause_before);
+ PROPERTY_FUNCS(pitch_range);
+ PROPERTY_FUNCS(pitch);
+ PROPERTY_FUNCS(play_during);
++PROPERTY_FUNCS(pointer_events);
+ PROPERTY_FUNCS(position);
+ PROPERTY_FUNCS(quotes);
+ PROPERTY_FUNCS(richness);
+@@ -137,6 +139,7 @@ PROPERTY_FUNCS(text_align);
+ PROPERTY_FUNCS(text_decoration);
+ PROPERTY_FUNCS(text_indent);
+ PROPERTY_FUNCS(text_transform);
++PROPERTY_FUNCS(transform);
+ PROPERTY_FUNCS(top);
+ PROPERTY_FUNCS(unicode_bidi);
+ PROPERTY_FUNCS(vertical_align);
+diff --git a/lib/nscss/src/select/properties/transform.c b/lib/nscss/src/select/properties/transform.c
+new file mode 100644
+index 000000000..24c0d84ad
+--- /dev/null
++++ b/lib/nscss/src/select/properties/transform.c
+@@ -0,0 +1,92 @@
++/*
++ * This file is part of LibCSS
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "select/propset.h"
++#include "select/propget.h"
++#include "utils/utils.h"
++
++#include "select/properties/properties.h"
++#include "select/properties/helpers.h"
++
++css_error css__cascade_transform(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	uint16_t value = CSS_TRANSFORM_INHERIT;
++	css_fixed move[2] = { 0, 0 };
++	uint32_t unit[2] = { UNIT_PX, UNIT_PX };
++	css_fixed scale[2] = { F_1, F_1 };
++
++	if (hasFlagValue(opv) == false) {
++		value = getValue(opv);
++
++		for (int i = 0; value == TRANSFORM_SET && i < 2; i++) {
++			move[i] = *((css_fixed *) style->bytecode);
++			advance_bytecode(style, sizeof(move[i]));
++			unit[i] = *((uint32_t *) style->bytecode);
++			advance_bytecode(style, sizeof(unit[i]));
++		}
++		for (int i = 0; value == TRANSFORM_SET && i < 2; i++) {
++			scale[i] = *((css_fixed *) style->bytecode);
++			advance_bytecode(style, sizeof(scale[i]));
++		}
++	}
++
++	if (css__outranks_existing(getOpcode(opv), isImportant(opv), state,
++			getFlagValue(opv))) {
++		return set_transform(state->computed, value,
++				move[0], css__to_css_unit(unit[0]),
++				move[1], css__to_css_unit(unit[1]),
++				scale[0], scale[1]);
++	}
++
++	return CSS_OK;
++}
++
++css_error css__set_transform_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	return set_transform(style, hint->status,
++		hint->data.position.h.value, hint->data.position.h.unit,
++		hint->data.position.v.value, hint->data.position.v.unit,
++		F_1, F_1);
++}
++
++css_error css__initial_transform(css_select_state *state)
++{
++	return set_transform(state->computed, CSS_TRANSFORM_NONE,
++			0, CSS_UNIT_PX, 0, CSS_UNIT_PX, F_1, F_1);
++}
++
++css_error css__copy_transform(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	css_fixed x = 0, y = 0, sx = F_1, sy = F_1;
++	css_unit xunit = CSS_UNIT_PX, yunit = CSS_UNIT_PX;
++	uint8_t type = get_transform(from, &x, &xunit, &y, &yunit, &sx, &sy);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_transform(to, type, x, xunit, y, yunit, sx, sy);
++}
++
++css_error css__compose_transform(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	css_fixed x = 0, y = 0, sx = F_1, sy = F_1;
++	css_unit xunit = CSS_UNIT_PX, yunit = CSS_UNIT_PX;
++	uint8_t type = get_transform(child, &x, &xunit, &y, &yunit, &sx, &sy);
++
++	return css__copy_transform(
++			type == CSS_TRANSFORM_INHERIT ? parent : child,
++			result);
++}
 diff --git a/lib/nscss/src/select/select.c b/lib/nscss/src/select/select.c
 index 9e4e384ac..a4a3183e5 100644
 --- a/lib/nscss/src/select/select.c
