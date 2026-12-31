@@ -329,6 +329,21 @@ function Progress:draw(g, w, h)
 	end
 end
 
+-- Menu of a control with a text. It has the function edit(what).
+function Control:edit_menu(x, y, readonly)
+	local left, top = self:place()
+	local function item(text, icon, what, off)
+		return { text = text, icon = icon, off = off,
+			on_click = function() self:edit(what) end }
+	end
+	local none = not self:selection()
+	self.window:popup({
+		item("Cut", "cut", "cut", none or readonly or self.password),
+		item("Copy", "copy", "copy", none or self.password),
+		item("Paste", "paste", "paste", readonly), false,
+		item("Select All", nil, "select_all") }, left + x, top + y)
+end
+
 -- Text field -----------------------------------------------------------------
 
 local Field = class(Control)
@@ -365,6 +380,12 @@ function Field:draw(g, w, h)
 	local cursor = core.text_width(text:sub(1,
 		self:shown_pos(self.cursor) - 1))
 	self.shift = math.max(cursor - (w - 21), 0)
+	local a, b = self:selection()
+	if a and focused then
+		local x1 = core.text_width(text:sub(1, self:shown_pos(a) - 1))
+		local x2 = core.text_width(text:sub(1, self:shown_pos(b) - 1))
+		inside:rect(x1 - self.shift, y - 1, x2 - x1, 20, "#4a90e270")
+	end
 	if text == "" then
 		inside:text(focused and 5 or 0, y, self.hint or "", colors.dim)
 	else
@@ -375,44 +396,130 @@ function Field:draw(g, w, h)
 	end
 end
 
+-- First and last position of the selected text, or nil
+function Field:selection()
+	local a, b = self.anchor, self.cursor
+	if not a or a == b then return nil end
+	a = clamp(a, 1, #self.text + 1)
+	return math.min(a, b), math.max(a, b)
+end
+
+-- The cursor goes somewhere, with Shift it selects what is between
+function Field:move(pos, select)
+	if not select then
+		self.anchor = nil
+	elseif not self.anchor then
+		self.anchor = self.cursor
+	end
+	self.cursor = clamp(pos, 1, #self.text + 1)
+end
+
+function Field:select_all()
+	self.anchor, self.cursor = 1, #self.text + 1
+	touch()
+end
+
+function Field:pos_at(x)
+	local pos = pos_at(self:shown(), x - 9 + (self.shift or 0))
+	if self.password then
+		local count = (pos - 1) // #"•"
+		pos = utf8.offset(self.text, count + 1) or #self.text + 1
+	end
+	return pos
+end
+
 function Field:mouse(e)
-	if e.kind == "down" and e.left then
+	if e.kind == "down" and e.right then
 		self:grab_focus()
-		local pos = pos_at(self:shown(), e.x - 9 + (self.shift or 0))
-		if self.password then
-			local count = (pos - 1) // #"•"
-			pos = utf8.offset(self.text, count + 1) or #self.text + 1
+		self:edit_menu(e.x, e.y)
+	elseif e.kind == "down" and e.left then
+		self:grab_focus()
+		self:move(self:pos_at(e.x), e.shift)
+		self.selecting = true
+		-- Two clicks select a word, three of them everything
+		local now = core.time()
+		if self.clicked and now - self.clicked < 0.4 then
+			self.clicks = self.clicks + 1
+		else
+			self.clicks = 1
 		end
-		self.cursor = pos
+		self.clicked = now
+		if self.clicks == 2 and not self.password then
+			local a, b = self.cursor, self.cursor
+			while a > 1 and self.text:sub(a - 1, a - 1):find("[%w_\128-\255]") do
+				a = a - 1
+			end
+			while self.text:sub(b, b):find("[%w_\128-\255]") do b = b + 1 end
+			self.anchor, self.cursor = a, b
+			self.selecting = nil
+		elseif self.clicks >= 2 then
+			self:select_all()
+			self.selecting = nil
+		end
+	elseif e.kind == "drag" and self.selecting then
+		self:move(self:pos_at(e.x), true)
+	elseif e.kind == "up" or e.kind == "click" then
+		self.selecting = nil
 	end
 end
 
 function Field:insert(text)
 	text = text:gsub("%c", " ")
-	self.text = self.text:sub(1, self.cursor - 1) .. text ..
-		self.text:sub(self.cursor)
-	self.cursor = self.cursor + #text
+	local a, b = self:selection()
+	if not a then a, b = self.cursor, self.cursor end
+	self.text = self.text:sub(1, a - 1) .. text .. self.text:sub(b)
+	self.cursor = a + #text
+	self.anchor = nil
 	call(self.on_change, self, self.text)
+end
+
+-- What menus and keys do with the text: "cut", "copy", "paste", "select_all"
+function Field:edit(what)
+	local a, b = self:selection()
+	if what == "paste" then
+		self:insert(core.clipboard() or "")
+	elseif what == "select_all" then
+		self:select_all()
+	elseif a and not self.password then
+		core.clipboard(self.text:sub(a, b - 1))
+		if what == "cut" then self:insert("") end
+	end
+	touch()
 end
 
 function Field:key(e)
 	local text, cursor = self.text, self.cursor
-	if e.ctrl then
-		if e.key == "v" then
-			self:insert(core.clipboard() or "")
-		elseif e.key == "c" and not self.password then
-			core.clipboard(text)
-		else
-			return false
-		end
+	local a, b = self:selection()
+	local ctrl_keys = { a = "select_all", c = "copy", x = "cut", v = "paste" }
+	if e.ctrl and ctrl_keys[e.key] then
+		self:edit(ctrl_keys[e.key])
 	elseif e.key == "left" then
-		self.cursor = cursor > 1 and prev_char(text, cursor) or 1
+		if a and not e.shift then
+			self:move(a)
+		elseif e.ctrl then
+			local before = text:sub(1, cursor - 1)
+			self:move(before:find("%S*%s*$") or 1, e.shift)
+		else
+			self:move(cursor > 1 and prev_char(text, cursor) or 1, e.shift)
+		end
 	elseif e.key == "right" then
-		self.cursor = cursor <= #text and next_char(text, cursor) or cursor
+		if b and not e.shift then
+			self:move(b)
+		elseif e.ctrl then
+			local _, last = text:find("^%s*%S*", cursor)
+			self:move((last or #text) + 1, e.shift)
+		else
+			self:move(cursor <= #text and next_char(text, cursor) or
+				cursor, e.shift)
+		end
 	elseif e.key == "home" then
-		self.cursor = 1
+		self:move(1, e.shift)
 	elseif e.key == "end" then
-		self.cursor = #text + 1
+		self:move(#text + 1, e.shift)
+	elseif e.ctrl then
+		return false
+	elseif a and (e.key == "backspace" or e.key == "delete") then
+		self:insert("")
 	elseif e.key == "backspace" and cursor > 1 then
 		self.cursor = prev_char(text, cursor)
 		self.text = text:sub(1, self.cursor - 1) .. text:sub(cursor)
@@ -1049,8 +1156,29 @@ function Editor:find_states(last)
 	self.known = math.max(self.known, last)
 end
 
+-- See Field:edit()
+function Editor:edit(what)
+	local l1 = self:selection()
+	if what == "select_all" then
+		self:move(1, 1)
+		self:move(#self.lines, math.huge, true)
+	elseif what == "paste" then
+		if self.readonly then return end
+		self:insert((core.clipboard() or ""):gsub("\r", ""), "paste")
+	elseif l1 then
+		core.clipboard(self:selected_text())
+		if what == "cut" and not self.readonly then self:insert("") end
+	end
+	touch()
+end
+
 function Editor:mouse(e)
 	if self:scroll_mouse(e) then return end
+	if e.kind == "down" and e.right then
+		self:grab_focus()
+		self:edit_menu(e.x, e.y, self.readonly)
+		return
+	end
 	if not ((e.kind == "down" or e.kind == "drag") and e.left) then return end
 	if e.kind == "down" then self:grab_focus() end
 	local line = clamp((e.y - 6 + self.top) // self:row() + 1, 1, #self.lines)
@@ -1250,9 +1378,8 @@ function WebView:refresh(changed)
 	self.state = state
 	if self.view and state.copies ~= self.copies then
 		self.copies = state.copies
-		if self.window.focus == self then
-			core.clipboard(self.view:get("clipboard") or "")
-		end
+		-- Only the user copies, scripts can not do it
+		core.clipboard(self.view:get("clipboard") or "")
 	end
 	if state.menu and not self.menu_shown then
 		self.menu_shown = true
@@ -1387,6 +1514,16 @@ end
 local web_ctrl_keys = { c = "copy", x = "cut", a = "select_all", z = "undo",
 	y = "redo", left = "word_left", right = "word_right", home = "top",
 	["end"] = "bottom" }
+
+-- See Field:edit()
+function WebView:edit(what)
+	if self.failed or not self.view then return end
+	if what == "paste" then
+		self.view.handle:post("paste", 0, 0, 0, core.clipboard() or "")
+	else
+		self.view.handle:post("press", require("web").keys[what])
+	end
+end
 
 function WebView:key(e)
 	if self.failed or not self.view then return false end
@@ -1768,6 +1905,12 @@ function Window:popup(items, x, y)
 	end
 	self.menu_actions = actions
 	self.handle:popup(items, x, y)
+end
+
+-- For items of the menu Edit: "cut", "copy", "paste" or "select_all" in the
+-- control which has the focus
+function Window:edit(what)
+	if self.focus and self.focus.edit then self.focus:edit(what) end
 end
 
 -- Menus in the panel of the desktop. Item with a shortcut works also in a

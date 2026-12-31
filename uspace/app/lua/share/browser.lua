@@ -268,6 +268,9 @@ function Tab:menu(x, y)
 		add("Copy", "copy", function() v:press("copy") end)
 	end
 	if c.field then
+		if c.can_copy then
+			add("Cut", "cut", function() v:press("cut") end)
+		end
 		add("Paste", "paste", function() v:paste(ui.clipboard() or "") end)
 		add("Select All", nil, function() v:press("select_all") end)
 	end
@@ -491,28 +494,11 @@ do
 	function address:mouse(e)
 		local fresh = e.kind == "down" and not self:focused()
 		field.mouse(self, e)
-		if e.kind == "down" then self.fresh = fresh and self.text ~= "" end
-	end
-	function address:insert(text)
-		if self.fresh then self.text, self.cursor = "", 1 end
-		self.fresh = false
-		field.insert(self, text)
-	end
-	function address:key(e)
-		if self.fresh and (e.key == "backspace" or e.key == "delete") then
-			self.fresh = false
-			self.text, self.cursor = "", 1
-			self.edited = true
-			return true
-		end
-		if not e.text and not e.ctrl then self.fresh = false end
-		return field.key(self, e)
-	end
-	function address:draw(g, w, h)
-		field.draw(self, g, w, h)
-		if self.fresh and self:focused() then
-			g:rect(8, 6, math.min(ui.text_width(self.text, 14), w - 16),
-				h - 12, "#4a90e250")
+		if fresh and e.left then self.whole = true end
+		if e.kind == "drag" and self:selection() then self.whole = false end
+		if (e.kind == "up" or e.kind == "click") and self.whole then
+			self.whole = false
+			self:select_all()
 		end
 	end
 end
@@ -802,12 +788,14 @@ local function menus()
 			{ text = "Close Tab", icon = "close", shortcut = "Ctrl-W",
 				on_click = function() close_tab(current) end } },
 		{ title = "Edit",
-			{ text = "Copy", on_click = function()
-				current.view.view:press("copy") end },
-			{ text = "Paste", on_click = function()
-				current.view.view:paste(ui.clipboard() or "") end },
-			{ text = "Select All", on_click = function()
-				current.view.view:press("select_all") end },
+			{ text = "Cut", icon = "cut",
+				on_click = function() win:edit("cut") end },
+			{ text = "Copy", icon = "copy",
+				on_click = function() win:edit("copy") end },
+			{ text = "Paste", icon = "paste",
+				on_click = function() win:edit("paste") end },
+			{ text = "Select All",
+				on_click = function() win:edit("select_all") end },
 			false,
 			{ text = "Find in Page...", shortcut = "Ctrl-F",
 				on_click = function() show_find(true) end } },
@@ -923,9 +911,8 @@ function win.on_key(e)
 			current.view.view.handle:post("stop")
 		end
 	elseif e.ctrl and e.key == "l" then
-		address.cursor = #address.text + 1
 		win:set_focus(address)
-		address.fresh = address.text ~= ""
+		address:select_all()
 	elseif e.ctrl and e.key == "tab" then
 		next_tab(e.shift and -1 or 1)
 	elseif e.alt and e.key == "left" then
