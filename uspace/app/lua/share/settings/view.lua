@@ -69,6 +69,9 @@ function Page:menu(row) return self:add("menu", row) end
 function Page:option(row) return self:add("option", row) end
 -- { title, text, value, icon, page = { name, build } } or on_click
 function Page:link(row) return self:add("link", row) end
+-- { title, value, picture(g, x, y, w, h, color), on_record(on),
+--   on_change(text) }, keys for something
+function Page:shortcut(row) return self:add("shortcut", row) end
 -- { title, height, draw(g, w, h), on_press(x, y, w) }
 function Page:custom(row) return self:add("custom", row) end
 
@@ -105,7 +108,17 @@ end
 -- Panel -------------------------------------------------------------------------
 
 local ACTIVE = { switch = true, choice = true, slider = true, entry = true,
-	button = true, menu = true, option = true, link = true }
+	button = true, menu = true, option = true, link = true, shortcut = true }
+
+-- Width at the right side of a row which its text cannot use
+local function side_room(row)
+	if row.kind == "switch" or row.kind == "option" then return 90 end
+	if row.kind == "slider" then return 280 end
+	if row.kind == "info" then return 200 end
+	if row.kind == "button" then return ui.text_width(row.button, 14) + 70 end
+	if row.kind == "link" and not row.value then return 70 end
+	return 230
+end
 
 function M.create(win, x)
 	local view = win:canvas { x = x, y = 0 }
@@ -117,6 +130,14 @@ function M.create(win, x)
 	local held -- row whose slider is being moved, or "bar"
 	local over -- row under the pointer
 	local focus -- index of the row chosen by the keyboard
+	local recording -- row which waits for a new shortcut
+
+	-- Stop waiting for keys
+	local function stop_recording()
+		local row = recording
+		recording = nil
+		if row then row.on_record(false) end
+	end
 
 	local function current() return view.stack[#view.stack] end
 
@@ -163,10 +184,9 @@ function M.create(win, x)
 				if row.kind == "custom" then
 					row.h = row.height
 				else
-					local room = row.kind == "info" and 200 or 230
 					row.lines = row.text and row.text ~= "" and
-						wrap(row.text, width - room -
-							(row.icon and 34 or 0), 12) or {}
+						wrap(row.text, width - side_room(row) -
+							(row.icon and 34 or row.picture and 42 or 0), 12) or {}
 					row.h = math.max(46, 32 + #row.lines * 16 +
 						(#row.lines > 0 and 8 or 0))
 				end
@@ -191,7 +211,7 @@ function M.create(win, x)
 	-- Read values again, the user stays at the same place
 	function view:refresh()
 		local page = current()
-		if not page or held then return end
+		if not page or held or recording then return end
 		self.stack[#self.stack] = M.describe(page.def)
 		over = nil
 		win.dirty = true
@@ -222,12 +242,14 @@ function M.create(win, x)
 
 	-- Open a page of the first level
 	function view:start(def)
+		stop_recording()
 		self.stack = {}
 		self:open(def)
 	end
 
 	function view:back()
 		if #self.stack < 2 then return end
+		stop_recording()
 		self.stack[#self.stack] = nil
 		self.top, focus = 0, nil
 		self:refresh()
@@ -275,6 +297,10 @@ function M.create(win, x)
 			local text = ui.prompt(row.title, row.question or row.title .. ":",
 				tostring(row.value or ""))
 			if text then changed(row, text) end
+		elseif row.kind == "shortcut" then
+			stop_recording()
+			recording = row
+			row.on_record(true)
 		elseif row.page then
 			view:open(row.page)
 		elseif row.on_click then
@@ -321,10 +347,13 @@ function M.create(win, x)
 			if row.icon then
 				g:icon(row.icon, tx, y + (h - 20) // 2, 20, text)
 				tx = tx + 34
+			elseif row.picture then
+				row.picture(g, tx, y + (h - 20) // 2, 28, 20, text)
+				tx = tx + 42
 			end
 			local ty = #row.lines > 0 and y + 11 or middle
 			g:text(tx, ty, row.title, text, 14, "sans", row.kind == "info" and
-				w // 2 or w - 250)
+				w // 2 or x + w - side_room(row) - tx + PAD)
 			for i, line in ipairs(row.lines) do
 				g:text(tx, ty + 6 + i * 16, line, C.dim, 12)
 			end
@@ -348,6 +377,17 @@ function M.create(win, x)
 					C.button_border)
 				g:text(right - bw + 14, middle, row.button, row.danger and
 					C.bad or text, 14)
+			elseif row.kind == "shortcut" then
+				local wait = row == recording
+				local value = wait and "Press keys..." or row.value ~= "" and
+					row.value:gsub("%+", " + ") or "None"
+				local bw = 190
+				g:box(right - bw, y + (h - 28) // 2, bw, 28, 6, C.paper)
+				g:frame(right - bw, y + (h - 28) // 2, bw, 28, 6, wait and
+					C.accent or C.button_border)
+				local vw = ui.text_width(value, 13)
+				g:text(right - bw + (bw - vw) // 2, y + (h - 17) // 2, value,
+					wait and C.accent or row.value == "" and C.dim or text, 13)
 			elseif row.kind == "option" then
 				if row.selected then
 					g:icon("check", right - 20, y + (h - 20) // 2, 20, C.accent)
@@ -493,6 +533,7 @@ function M.create(win, x)
 		end
 		if e.kind == "down" and e.left then
 			focus = nil
+			if recording and over ~= recording then stop_recording() end
 			if over == "back" then
 				view:back()
 			elseif e.x >= w - 14 and bar(w, h) then
@@ -518,7 +559,37 @@ function M.create(win, x)
 		if over == old then return false end
 	end
 
+	local KEYS = { left = "Left", right = "Right", up = "Up", down = "Down",
+		enter = "Enter", backspace = "Backspace", delete = "Delete",
+		space = "Space", tab = "Tab", home = "Home", ["end"] = "End",
+		pageup = "PageUp", pagedown = "PageDown", insert = "Insert" }
+
+	-- Get keys for a shortcut
+	local function record(e)
+		local row = recording
+		if not e.key then return end -- only Ctrl, Alt or Shift
+		if e.key == "escape" and not (e.ctrl or e.alt) then
+			stop_recording()
+		elseif e.key == "backspace" and not (e.ctrl or e.alt) then
+			stop_recording()
+			row.on_change("")
+		elseif e.ctrl or e.alt then
+			stop_recording()
+			row.on_change((e.ctrl and "Ctrl+" or "") .. (e.alt and "Alt+" or
+				"") .. (e.shift and "Shift+" or "") ..
+				(KEYS[e.key] or e.key:upper()))
+		end
+		view:refresh()
+	end
+
+	-- Another control or window gets keys from now
+	function view:blur() stop_recording() end
+
 	function view.on_key(e)
+		if recording then
+			record(e)
+			return
+		end
 		local rows = active_rows()
 		local row = rows[focus or 0]
 		if e.key == "down" or e.key == "up" then

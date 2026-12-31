@@ -225,10 +225,12 @@ end
 
 -- Agents, other programs and the system itself can change something
 ui.timer(3, function()
+	if not win.active then view:blur() end
 	local page = view.stack[#view.stack]
 	if win.active and page and page.def.live and not view:busy() then
 		view:refresh()
 	end
 end).quiet = true
 win.on_theme = function() view:refresh() end
+win.on_close = function() view:blur() end
 ui.run()

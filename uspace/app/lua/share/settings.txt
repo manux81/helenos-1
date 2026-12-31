@@ -39,8 +39,9 @@ In a terminal: settings list, settings get mouse.speed, settings set mouse.speed
 Keys: appearance.theme, appearance.accent, desktop.background,
 desktop.dock_position, desktop.dock_size, desktop.dock_labels,
 desktop.clock_format, desktop.clock_date, desktop.clock_seconds,
-multitasking.panel_menus, keyboard.layout, mouse.speed, mouse.left_handed,
-mouse.natural_scroll, sound.volume, network.dns, agents.service,
+multitasking.panel_menus, windows.snap, windows.shortcuts, windows.cycle,
+windows.gap, windows.left_half and other shortcuts, keyboard.layout,
+mouse.speed, mouse.left_handed, mouse.natural_scroll, sound.volume, network.dns, agents.service,
 privacy.ssh_server, privacy.remote_terminal
 
 Example:
