@@ -50,7 +50,7 @@ index 97c930743..b3f74722f 100644
  		/* Special case for root element: force it to BLOCK, or the
  		 * rest of the layout will break. */
 diff --git a/lib/netsurf/content/handlers/html/box_special.c b/lib/netsurf/content/handlers/html/box_special.c
-index 032dd0e49..e270dc601 100644
+index 032dd0e49..9de69668c 100644
 --- a/lib/netsurf/content/handlers/html/box_special.c
 +++ b/lib/netsurf/content/handlers/html/box_special.c
 @@ -52,6 +52,7 @@
@@ -61,7 +61,7 @@ index 032dd0e49..e270dc601 100644
  
  
  static const content_type image_types = CONTENT_IMAGE;
-@@ -1846,6 +1847,49 @@ static bool box_textarea(dom_node *n,
+@@ -1846,6 +1847,52 @@ static bool box_textarea(dom_node *n,
  }
  
  
@@ -94,6 +94,9 @@ index 032dd0e49..e270dc601 100644
 +	}
 +	box->flags |= IS_REPLACED;
 +	ok = html_fetch_object(content, url, box, image_types, false);
++	if (ok) {
++		html_object_keep_previous(content, box, n);
++	}
 +	nsurl_unref(url);
 +
 +	/* The place is known before the picture is read */
@@ -111,7 +114,7 @@ index 032dd0e49..e270dc601 100644
  /**
   * \}
   */
-@@ -1929,6 +1973,11 @@ convert_special_elements(dom_node *node,
+@@ -1929,6 +1976,11 @@ convert_special_elements(dom_node *node,
  		break;
  
  	default:
@@ -122,6 +125,19 @@ index 032dd0e49..e270dc601 100644
 +		}
  		res = true;
  	}
+ 
+diff --git a/lib/netsurf/content/handlers/html/html.h b/lib/netsurf/content/handlers/html/html.h
+index bd66b8410..8f919cccf 100644
+--- a/lib/netsurf/content/handlers/html/html.h
++++ b/lib/netsurf/content/handlers/html/html.h
+@@ -116,6 +116,8 @@ struct content_html_object {
+ 	content_type permitted_types;
+ 	bool background;  /**< This object is a background image. */
+ 	struct nsurl *url;  /**< Address which it was made for */
++	/** Shown before the content is ready, or 0. */
++	struct hlcache_handle *previous;
+ };
+ 
  
 diff --git a/lib/netsurf/content/handlers/html/layout.c b/lib/netsurf/content/handlers/html/layout.c
 index 79a3c3de1..3cd243805 100644
@@ -264,6 +280,158 @@ index 79a3c3de1..3cd243805 100644
  			/* positioned inline-blocks:
  			 * set static position (x,y) only, rest of positioning
  			 * is handled later */
+diff --git a/lib/netsurf/content/handlers/html/object.c b/lib/netsurf/content/handlers/html/object.c
+index bd79ed79a..916a8d2b7 100644
+--- a/lib/netsurf/content/handlers/html/object.c
++++ b/lib/netsurf/content/handlers/html/object.c
+@@ -21,6 +21,7 @@
+  * Processing for html content object operations.
+  */
+ 
++#include <stdio.h>
+ #include <assert.h>
+ #include <ctype.h>
+ #include <stdint.h>
+@@ -152,6 +153,30 @@ html_object_nobox_callback(hlcache_handle *object,
+ }
+ 
+ 
++/** Callback for a picture which is shown until another one is ready. */
++static nserror
++html_object_previous_callback(hlcache_handle *object,
++			      const hlcache_event *event,
++			      void *pw)
++{
++	return NSERROR_OK;
++}
++
++
++/** Stop to show the previous picture. */
++static void html_object_leave_previous(struct content_html_object *object)
++{
++	if (object->previous == NULL) {
++		return;
++	}
++	if (object->box != NULL && object->box->object == object->previous) {
++		object->box->object = NULL;
++	}
++	hlcache_handle_release(object->previous);
++	object->previous = NULL;
++}
++
++
+ /**
+  * Callback for hlcache_handle_retrieve() for objects with a box.
+  */
+@@ -199,6 +224,7 @@ html_object_callback(hlcache_handle *object,
+ 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
+ 
+ 		html_object_done(box, object, o->background);
++		html_object_leave_previous(o);
+ 		if (!o->background && box->node != NULL) {
+ 			js_post_event(c->jsthread, box->node, "load", NULL);
+ 		}
+@@ -229,6 +255,7 @@ html_object_callback(hlcache_handle *object,
+ 		hlcache_handle_release(object);
+ 
+ 		o->content = NULL;
++		html_object_leave_previous(o);
+ 
+ 		c->base.active--;
+ 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
+@@ -744,6 +771,10 @@ nserror html_object_free_objects(html_content *html)
+ 			hlcache_handle_release(victim->content);
+ 		}
+ 
++		if (victim->previous != NULL) {
++			hlcache_handle_release(victim->previous);
++		}
++
+ 		html->object_list = victim->next;
+ 		if (victim->url != NULL) {
+ 			nsurl_unref(victim->url);
+@@ -769,6 +800,8 @@ static void html_object_give(html_content *c, struct content_html_object *object
+ 			content_get_status(object->content) ==
+ 			CONTENT_STATUS_READY) {
+ 		html_object_done(box, object->content, object->background);
++	} else if (object->previous != NULL) {
++		box->object = object->previous;
+ 	}
+ }
+ 
+@@ -832,6 +865,45 @@ static void html_object_leave_boxes(struct box *box)
+ }
+ 
+ 
++/* exported interface documented in html/object.h */
++void html_object_keep_previous(html_content *c, struct box *box,
++		struct dom_node *node)
++{
++	struct content_html_object *object = c->object_list;
++	struct content_html_object *old;
++
++	if (box->object != NULL || object == NULL || object->box != box ||
++			object->content == NULL || object->previous != NULL) {
++		return;
++	}
++
++	/* Old boxes are still there while new ones are made */
++	for (old = c->old_objects; old != NULL; old = old->next) {
++		if (old->box != NULL && old->box->node == node &&
++				!old->background) {
++			break;
++		}
++	}
++	if (old == NULL) {
++		return;
++	}
++
++	/* The page knows already that it is ready */
++	if (old->content != NULL && old->box->object == old->content) {
++		object->previous = old->content;
++		old->content = NULL;
++	} else {
++		object->previous = old->previous;
++		old->previous = NULL;
++	}
++	if (object->previous != NULL) {
++		(void) hlcache_handle_replace_callback(object->previous,
++				html_object_previous_callback, NULL);
++		box->object = object->previous;
++	}
++}
++
++
+ /* exported interface documented in html/object.h */
+ void html_object_return_objects(html_content *c)
+ {
+diff --git a/lib/netsurf/content/handlers/html/object.h b/lib/netsurf/content/handlers/html/object.h
+index 62e943f8b..b722e0e7c 100644
+--- a/lib/netsurf/content/handlers/html/object.h
++++ b/lib/netsurf/content/handlers/html/object.h
+@@ -25,6 +25,7 @@
+ #define NETSURF_HTML_OBJECT_H
+ 
+ struct html_content;
++struct dom_node;
+ struct browser_window;
+ struct box;
+ struct nsurl;
+@@ -47,6 +48,14 @@ struct css_unit_ctx;
+  */
+ bool html_fetch_object(struct html_content *c, struct nsurl *url, struct box *box, content_type permitted_types, bool background);
+ 
++/**
++ * Show the previous picture of an element until the new one is ready.
++ *
++ * It is called right after html_fetch_object() when boxes are made again.
++ */
++void html_object_keep_previous(struct html_content *c, struct box *box,
++		struct dom_node *node);
++
+ /**
+  * release memory of content objects associated with a HTML content
+  *
 diff --git a/lib/netsurf/content/handlers/html/svg.c b/lib/netsurf/content/handlers/html/svg.c
 new file mode 100644
 index 000000000..f06001ea5
