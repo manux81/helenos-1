@@ -559,6 +559,19 @@ errno_t ds_seat_post_ptd_event(ds_seat_t *seat, ptd_event_t *event)
 			return rc;
 	}
 
+	if (event->type == PTD_WHEEL && event->btn_num != 0) {
+		pevent.pos_id = event->pos_id;
+		pevent.type = POS_WHEEL;
+		pevent.btn_num = event->btn_num;
+		pevent.hpos = seat->pntpos.x;
+		pevent.vpos = seat->pntpos.y;
+
+		/* It is for the window under the pointer, with focus or not */
+		if (wnd != NULL && !ds_lift_has_pointer(disp, &seat->pntpos))
+			return ds_window_post_pos_event(wnd, &pevent);
+		return EOK;
+	}
+
 	if (event->type == PTD_MOVE) {
 		gfx_coord2_add(&seat->pntpos, &event->dmove, &npos);
 		gfx_coord2_clip(&npos, &disp->rect, &npos);

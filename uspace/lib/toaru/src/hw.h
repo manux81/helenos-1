@@ -22,6 +22,8 @@ typedef enum {
 	hwe_resize,
 	hwe_theme,
 	hwe_menu,
+	/** Steps of the wheel are in btn */
+	hwe_wheel,
 	hwe_wake,
 	hwe_wm
 } hw_ev_type_t;

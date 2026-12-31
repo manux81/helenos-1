@@ -78,10 +78,6 @@ errno_t ds_ievent_post_ptd(ds_display_t *disp, ptd_event_t *ptd)
 	ds_ievent_t *prev;
 	link_t *link;
 
-	ievent = calloc(1, sizeof(ds_ievent_t));
-	if (ievent == NULL)
-		return ENOMEM;
-
 	link = list_last(&disp->ievents);
 	if (link != NULL) {
 		prev = list_get_instance(link, ds_ievent_t, lievents);
@@ -103,9 +99,17 @@ errno_t ds_ievent_post_ptd(ds_display_t *disp, ptd_event_t *ptd)
 				prev->ev.ptd.apos = ptd->apos;
 				prev->ev.ptd.abounds = ptd->abounds;
 				return EOK;
+			} else if (prev->ev.ptd.type == PTD_WHEEL &&
+			    ptd->type == PTD_WHEEL) {
+				prev->ev.ptd.btn_num += ptd->btn_num;
+				return EOK;
 			}
 		}
 	}
+
+	ievent = calloc(1, sizeof(ds_ievent_t));
+	if (ievent == NULL)
+		return ENOMEM;
 
 	ievent->display = disp;
 	ievent->etype = det_ptd;
@@ -147,6 +151,7 @@ static errno_t ds_ievent_fibril(void *arg)
 			(void)ds_display_post_ptd_event(disp, &ievent->ev.ptd);
 			break;
 		}
+		free(ievent);
 	}
 
 	/* Signal to ds_ievent_fini() that the event processing fibril quit */

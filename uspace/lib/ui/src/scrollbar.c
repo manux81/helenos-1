@@ -962,6 +962,7 @@ ui_evclaim_t ui_scrollbar_pos_event(ui_scrollbar_t *scrollbar, pos_event_t *even
 		scrollbar->last_curs_pos = pos;
 		break;
 	case POS_DCLICK:
+	case POS_WHEEL:
 		break;
 	}
 

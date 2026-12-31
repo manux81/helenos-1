@@ -307,18 +307,9 @@ void mouse_push_event_move(mouse_dev_t *mdev, int dx, int dy, int dz)
 				async_msg_3(exch, INPUT_EVENT_MOVE,
 				    mdev->svc_id, dx, dy);
 
-			if (dz) {
-				// TODO: Implement proper wheel support
-				keycode_t code = dz > 0 ? KC_UP : KC_DOWN;
-
-				for (unsigned int i = 0; i < 3; i++)
-					async_msg_5(exch, INPUT_EVENT_KEY,
-					    0 /* XXX kbd_id */,
-					    KEY_PRESS, code, 0, 0);
-
-				async_msg_5(exch, INPUT_EVENT_KEY, KEY_RELEASE,
-				    0 /* XXX kbd_id */, code, 0, 0);
-			}
+			if (dz)
+				async_msg_2(exch, INPUT_EVENT_WHEEL,
+				    mdev->svc_id, dz);
 
 			async_exchange_end(exch);
 		}

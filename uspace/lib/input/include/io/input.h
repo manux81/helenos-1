@@ -57,6 +57,8 @@ typedef struct input_ev_ops {
 	    unsigned);
 	errno_t (*button)(input_t *, unsigned, int, int);
 	errno_t (*dclick)(input_t *, unsigned, int);
+	/** Steps of a wheel, others get keys instead of it */
+	errno_t (*wheel)(input_t *, unsigned, int);
 } input_ev_ops_t;
 
 /** Configuration of keyboards and mice */

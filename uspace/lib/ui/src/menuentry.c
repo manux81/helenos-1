@@ -613,6 +613,7 @@ ui_evclaim_t ui_menu_entry_pos_event(ui_menu_entry_t *mentry,
 		}
 		break;
 	case POS_DCLICK:
+	case POS_WHEEL:
 		break;
 	}
 

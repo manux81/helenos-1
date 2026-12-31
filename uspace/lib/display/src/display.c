@@ -42,6 +42,11 @@
 #include "../private/display.h"
 #include "../private/params.h"
 
+enum {
+	/** Keys instead of a step of a wheel */
+	wheel_lines = 3
+};
+
 static errno_t display_callback_create(display_t *);
 static void display_cb_conn(ipc_call_t *, void *);
 static errno_t display_get_window(display_t *, sysarg_t, display_window_t **);
@@ -889,6 +894,36 @@ errno_t display_set_snap(display_t *display,
 	return result;
 }
 
+/** Deliver steps of a wheel to a window.
+ *
+ * @param window Window
+ * @param event Event of type POS_WHEEL
+ */
+static void display_window_wheel(display_window_t *window, pos_event_t *event)
+{
+	int steps = (int) event->btn_num;
+	gfx_coord2_t pos;
+	kbd_event_t key = {
+		.type = KEY_PRESS,
+		.key = steps > 0 ? KC_UP : KC_DOWN
+	};
+
+	if (window->cb == NULL)
+		return;
+	if (window->cb->wheel_event != NULL) {
+		pos.x = (gfx_coord_t) event->hpos;
+		pos.y = (gfx_coord_t) event->vpos;
+		window->cb->wheel_event(window->cb_arg, &pos, steps);
+		return;
+	}
+	if (window->cb->kbd_event == NULL)
+		return;
+	for (int i = 0; i < wheel_lines * abs(steps); i++)
+		window->cb->kbd_event(window->cb_arg, &key);
+	key.type = KEY_RELEASE;
+	window->cb->kbd_event(window->cb_arg, &key);
+}
+
 /** Display events are pending.
  *
  * @param display Display
@@ -931,6 +966,10 @@ static void display_ev_pending(display_t *display, ipc_call_t *icall)
 			}
 			break;
 		case wev_pos:
+			if (event.ev.pos.type == POS_WHEEL) {
+				display_window_wheel(window, &event.ev.pos);
+				break;
+			}
 			if (window->cb != NULL && window->cb->pos_event != NULL) {
 				window->cb->pos_event(window->cb_arg,
 				    &event.ev.pos);

@@ -422,6 +422,7 @@ ui_evclaim_t ui_checkbox_pos_event(ui_checkbox_t *checkbox, pos_event_t *event)
 		}
 		break;
 	case POS_DCLICK:
+	case POS_WHEEL:
 		break;
 	}
 

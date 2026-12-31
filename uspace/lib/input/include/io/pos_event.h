@@ -46,7 +46,9 @@ typedef enum {
 	/** Button release */
 	POS_RELEASE,
 	/** Double click */
-	POS_DCLICK
+	POS_DCLICK,
+	/** Wheel was turned, btn_num are steps, see display_wnd_cb_t */
+	POS_WHEEL
 } pos_event_type_t;
 
 /** Positioning device event */

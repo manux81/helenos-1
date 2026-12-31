@@ -184,6 +184,19 @@ static void cb_pos(void *arg, pos_event_t *event)
 	event_put(&ev);
 }
 
+static void cb_wheel(void *arg, gfx_coord2_t *pos, int steps)
+{
+	hw_event_t ev = {
+		.type = hwe_wheel,
+		.arg = ((hw_win_t *)arg)->arg,
+		.x = pos->x,
+		.y = pos->y,
+		.btn = steps
+	};
+
+	event_put(&ev);
+}
+
 static void cb_resize(void *arg, gfx_rect_t *rect)
 {
 	hw_event_t ev = {
@@ -226,7 +239,8 @@ static display_wnd_cb_t wnd_cb = {
 	.resize_event = cb_resize,
 	.unfocus_event = cb_unfocus,
 	.appearance_event = cb_appearance,
-	.menu_event = cb_menu
+	.menu_event = cb_menu,
+	.wheel_event = cb_wheel
 };
 
 bool hw_init(int *w, int *h)
