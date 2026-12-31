@@ -71,6 +71,10 @@ enum {
 	save_time = 60 * 1000,
 	/** Shortest timer of a page in milliseconds */
 	min_timer = 40,
+	/** The same while the page starts */
+	min_start_timer = 4,
+	/** So long pages can start, in seconds */
+	start_time = 15,
 	/** Others can work after a longer job, in microseconds */
 	slow_job = 2000
 };
@@ -155,6 +159,23 @@ nserror engine_schedule(int ms, void (*func)(void *), void *arg)
 	return NSERROR_OK;
 }
 
+/** Is there a page which has just been opened?
+ *
+ * Applications in pages use many timers to start and nothing can be seen
+ * before they end, so they do not have to wait for each other.
+ */
+static bool is_starting(void)
+{
+	usec_t t = trace_now();
+
+	for (struct gui_window *view = views; view != NULL; view = view->next) {
+		if (view->load.start != 0 && t - view->load.start <
+		    SEC2USEC((usec_t) start_time))
+			return true;
+	}
+	return false;
+}
+
 /** Schedule a timer of a page.
  *
  * Pages use them for animations. Without limits they would take the whole
@@ -162,7 +183,8 @@ nserror engine_schedule(int ms, void (*func)(void *), void *arg)
  */
 static nserror schedule_script(int ms, void (*func)(void *), void *arg)
 {
-	nserror ret = engine_schedule(ms < 0 ? ms : max(ms, min_timer), func,
+	nserror ret = engine_schedule(ms < 0 ? ms : max(ms, is_starting() ?
+	    min_start_timer : min_timer), func,
 	    arg);
 
 	/* The new one is the first */
@@ -206,8 +228,8 @@ static usec_t run_jobs(void)
 		start = now() - start;
 		/* Leave the most of the time for others */
 		if (job->script)
-			scripts_at = now() + min(start * 4,
-			    SEC2USEC((usec_t) 3));
+			scripts_at = now() + (is_starting() ? 0 :
+			    min(start * 4, SEC2USEC((usec_t) 3)));
 		free(job);
 		/* The application should not wait for all of them */
 		if (start > slow_job) {

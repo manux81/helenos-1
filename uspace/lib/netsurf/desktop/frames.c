@@ -1048,3 +1048,22 @@ bool browser_window_frame_resize_start(struct browser_window *bw,
 	return browser_window_resize_frames(root, mouse,
 			x + offx, y + offy, pointer);
 }
+
+
+/* exported interface documented in desktop/frames.h */
+void browser_window_move_iframes(struct browser_window *bw,
+		struct content_html_iframe *iframe)
+{
+	for (int i = 0; i < bw->iframe_count && iframe != NULL; i++) {
+		bw->iframes[i].box = iframe->box;
+		iframe->box->iframe = &bw->iframes[i];
+		iframe = iframe->next;
+	}
+}
+
+
+/* exported interface documented in desktop/frames.h */
+bool browser_window_has_iframes(const struct browser_window *bw)
+{
+	return bw->iframes != NULL;
+}

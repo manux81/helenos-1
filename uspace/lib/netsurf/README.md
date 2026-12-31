@@ -14,6 +14,7 @@ add newer parts of CSS, they use a few functions from `netsurf_port.h`.
 | parserutils | LibParserUtils | 0.2.6 | MIT |
 | wapcaplet | LibWapcaplet | 0.4.4 | MIT |
 | nsutils | LibNSUtils | 0.1.2 | MIT |
+| quickjs | QuickJS-ng | 0.19.0 | MIT |
 
 `nsport` has what these libraries expect from libc and it does not have.
 `netsurf/port` has the same for NetSurf itself. LibNSGIF, LibNSBMP, libcurl,
@@ -38,5 +39,22 @@ What is supported and what was tried is in `srv/websrv/support.txt`.
 
 ## New release
 
-`tools/import.sh` copies sources and files which are made by perl, gperf and
-nsgenbind, so that HelenOS can be built without these tools.
+`tools/import.sh` copies sources and files which are made by perl and gperf, so
+that HelenOS can be built without these tools.
+
+## Scripts
+
+Scripts are run by QuickJS instead of Duktape, which comes with NetSurf and
+knows only ECMAScript 5. The binding is new, it is in
+`content/handlers/javascript/quickjs`:
+
+| File | What it has |
+| --- | --- |
+| engine.c | The functions of `js.h` for the rest of NetSurf |
+| runtime.c | Context of a page, timers, modules, storage, events |
+| dom.c, select.c, markup.c | Nodes of LibDOM, selectors, `innerHTML` |
+| request.c | Requests with CORS, redirects and cookies |
+| web.js | All interfaces that pages see, written in JavaScript |
+
+Functions of C are only visible to `web.js`, never to the page. When a script
+changes the document, `content/handlers/html/rebuild.c` makes the boxes again.

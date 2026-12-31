@@ -28,6 +28,7 @@
 
 #include "utils/errors.h"
 #include "utils/talloc.h"
+#include "utils/corestrings.h"
 #include "utils/nsurl.h"
 #include "netsurf/types.h"
 #include "netsurf/mouse.h"
@@ -66,6 +67,17 @@ static int box_talloc_destructor(struct box *b)
 	lwc_string_unref(b->id);
 
 	if (b->node != NULL) {
+		struct box *current = NULL;
+		void *old;
+
+		/* The node can have a newer box */
+		if (dom_node_get_user_data(b->node,
+				corestring_dom___ns_key_box_node_data,
+				&current) == DOM_NO_ERR && current == b) {
+			(void) dom_node_set_user_data(b->node,
+				corestring_dom___ns_key_box_node_data,
+				NULL, NULL, &old);
+		}
 		dom_node_unref(b->node);
 	}
 

@@ -136,6 +136,23 @@ typedef struct html_content {
 	 * is in progress.
 	 */
 	void *box_conversion_context;
+	/** Boxes are going to be made again */
+	bool rebuild_pending;
+	/** Style sheets were changed since boxes were made */
+	bool styles_changed;
+	/** Boxes are being made again now */
+	bool rebuilding;
+	/** How many times it was done */
+	unsigned int rebuilds;
+	/** Element which has the focus of keys, for the event change */
+	dom_node *changed_node;
+	/** A script changes only a value of a control */
+	bool value_changing;
+	/** Size of the window at the last layout */
+	int last_width;
+	int last_height;
+	/** How long it took to make boxes again, in milliseconds */
+	int rebuild_time;
 	/** Box tree, or NULL. */
 	struct box *layout;
 	/** Document background colour. */
@@ -168,6 +185,8 @@ typedef struct html_content {
 	unsigned int num_objects;
 	/** List of objects. */
 	struct content_html_object *object_list;
+	/** Objects of old boxes, while new ones are made */
+	struct content_html_object *old_objects;
 	/** Forms, in reverse order to document. */
 	struct form *forms;
 	/** Hash table of imagemaps. */
@@ -227,6 +246,14 @@ extern bool html_redraw_debug;
  * \param box The box to redraw.
  */
 void html__redraw_a_box(html_content *htmlc, struct box *box);
+
+
+/**
+ * The user has changed a text in a control.
+ *
+ * Scripts get the event change when another control or NULL comes.
+ */
+void html_set_changed(html_content *htmlc, dom_node *node);
 
 
 /**
@@ -331,20 +358,6 @@ nserror html_css_fetcher_add_item(dom_string *data, struct nsurl *base_url,
 		uint32_t *key);
 
 
-/* Events */
-/**
- * Construct an event and fire it at the DOM
- *
- */
-bool fire_generic_dom_event(dom_string *type, dom_node *target,
-		    bool bubbles, bool cancelable);
-
-/**
- * Construct a keyboard event and fire it at the DOM
- */
-bool fire_dom_keyboard_event(dom_string *type, dom_node *target,
-		bool bubbles, bool cancelable, uint32_t key);
-
 /* Useful dom_string pointers */
 struct dom_string;
 
@@ -367,5 +380,28 @@ extern struct dom_string *html_dom_string_polygon;
 extern struct dom_string *html_dom_string_text_javascript;
 extern struct dom_string *html_dom_string_type;
 extern struct dom_string *html_dom_string_src;
+
+/**
+ * Complete a form which was made from the document.
+ *
+ * \param htmlc  Page with the form
+ * \param f      Form whose address and encoding are set
+ * \return NSERROR_OK or an error code
+ */
+nserror html_resolve_form(html_content *htmlc, struct form *f);
+
+/**
+ * Tell the frontend about fonts of the style sheets.
+ *
+ * \param htmlc  Page with a selection context
+ */
+void html_announce_fonts(html_content *htmlc);
+
+/**
+ * Free a list of inline frames.
+ *
+ * \param iframe  First of them or NULL
+ */
+void html_destroy_iframe(struct content_html_iframe *iframe);
 
 #endif

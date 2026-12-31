@@ -38,6 +38,7 @@
 #include "html/box_textarea.h"
 #include "html/font.h"
 #include "html/form_internal.h"
+#include "javascript/js.h"
 
 
 nserror box_textarea_keypress(html_content *html, struct box *box, uint32_t key)
@@ -62,7 +63,11 @@ nserror box_textarea_keypress(html_content *html, struct box *box, uint32_t key)
 	switch (key) {
 	case NS_KEY_NL:
 	case NS_KEY_CR:
-		if (form) {
+		html_set_changed(html, NULL);
+		if (html->jsthread != NULL) {
+			js_post_notify(html->jsthread, gadget->node,
+					"submitForm");
+		} else if (form) {
 			res = form_submit(content_get_url(c),
 					  html->bw,
 					  form,
@@ -248,6 +253,14 @@ static void box_textarea_callback(void *data, struct textarea_msg *msg)
 		form_gadget_update_value(gadget,
 					 strndup(msg->data.modified.text,
 						 msg->data.modified.len));
+		/* Not when a script has changed it or boxes are made */
+		if (html->focus_type == HTML_FOCUS_TEXTAREA &&
+		    html->focus_owner.textarea == box &&
+		    !html->value_changing && !html->rebuilding) {
+			js_post_event(html->jsthread, gadget->node, "input",
+					NULL);
+			html_set_changed(html, gadget->node);
+		}
 		break;
 	}
 }

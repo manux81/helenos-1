@@ -1,9 +1,10 @@
 SUPPORT OF WEB STANDARDS
 ========================
 
-Engine: NetSurf 3.13, scripts: Duktape. This list was made from the sources of
-the engine. Items marked [tried] were also seen working in HelenOS. Nobody has
-run test262 or web-platform-tests yet, so there is no number for compatibility.
+Engine: NetSurf 3.13, scripts: QuickJS-ng 0.19.0. This list was made from
+the sources of the engine. Items marked [tried] were also seen working in
+HelenOS. Nobody has run test262 or web-platform-tests yet, so there is no
+number for compatibility.
 
 
 WORKS
@@ -22,29 +23,39 @@ WORKS
   cache in memory [tried], basic authentication
   Pages from files, downloads, search in a page, zoom, export to PDF
 
+  JavaScript: ECMAScript 2023, with classes, promises, async and modules
+  [tried]. import maps and import()
+  Boxes are made again after scripts change the document or its styles [tried]
+  Events of mouse [tried], keyboard [tried], focus [tried], forms [tried] and
+  loading [tried]
+  fetch [tried], XMLHttpRequest, also to other servers if they allow it with
+  CORS, AbortController, FormData, Blob, URL, TextEncoder, streams of an answer
+  setTimeout [tried], requestAnimationFrame, queueMicrotask
+  MutationObserver, history.pushState [tried], custom elements
+
 PARTLY
-  JavaScript: ECMAScript 5.1 and some of ES 2015. No classes, arrow functions,
-  promises, async, modules and let in the usual sense
-  DOM from scripts: reading and simple changes [tried], 1539 methods and
-  properties of the interface definitions have no implementation
+  Lists of nodes: childNodes, children and the like are read once, they do not
+  follow later changes
+  IntersectionObserver and ResizeObserver look at the page from time to time
+  localStorage and sessionStorage are in memory, they are lost with the session
+  Intl: only English and the time zone of the system
+  alert, confirm and prompt write to the console, confirm answers false
+  getComputedStyle: the most usual properties
   transform: other scales, rotate() and skew() are read but not drawn
-  Canvas 2D: only pixels of ImageData
   Flexbox: no order and align-content
-  Styles and boxes are made once. What scripts change after that is not always
-  visible, and media queries do not follow the size of the window
   calc() for numbers, z-index below 0 is drawn in the order of the document
   TLS: version 1.3 is not offered
 
 MISSING
   CSS Grid, transitions, animations, rounded corners, shadows,
-  gradients
-  Web fonts WOFF 2 and those with outlines in the format CFF
-  fetch, XMLHttpRequest, WebSocket, Promise, MutationObserver,
-  IntersectionObserver, ResizeObserver, localStorage, sessionStorage,
-  IndexedDB, Web Workers, AbortController, FormData, Blob, TextEncoder,
-  requestAnimationFrame
+  gradients, object-fit
+  Web fonts WOFF 2 and those with outlines in the format CFF. Icons made with
+  such fonts are shown as their names
+  Shadow DOM, synchronous XMLHttpRequest, Atomics, WebSocket, EventSource,
+  WebAssembly, Canvas, Web Workers, service workers, IndexedDB, WebCrypto
+  except random numbers
   SVG, WebP, AVIF, video, sound
-  CORS and Content Security Policy, scripts cannot make requests at all
+  Content Security Policy
 
 
 TOOLS FOR DEVELOPERS
@@ -56,7 +67,10 @@ TOOLS FOR DEVELOPERS
 
 LIMITS
   Timers of pages run at least 40 ms after each other and rest longer after
-  slow work, so that a page cannot take the whole processor
+  slow work, so that a page cannot take the whole processor. They are faster
+  while the page starts
+  A script is stopped when it runs for too long
+  A page with a script error and nothing to show has a notice [tried]
   Pictures are decoded when they are drawn, 24 MB of them are kept
   Addresses in trackers.txt are not loaded unless this is turned off
   At most 32 web fonts are loaded, up to 8 MB each

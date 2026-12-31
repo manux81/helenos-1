@@ -590,6 +590,34 @@ static void add_box(const struct box *box, strbuf_t *out)
 	}
 }
 
+/** Is there anything to see in boxes? */
+static bool is_shown(const struct box *box)
+{
+	for (; box != NULL; box = box->next) {
+		if (box->object != NULL || box->gadget != NULL ||
+		    box->background != NULL || box->iframe != NULL)
+			return true;
+		if (box->text != NULL) {
+			for (size_t i = 0; i < box->length; i++) {
+				if (!isspace((unsigned char) box->text[i]))
+					return true;
+			}
+		}
+		if (is_shown(box->children))
+			return true;
+	}
+	return false;
+}
+
+/** Has a page nothing which can be seen? */
+bool inspect_empty(struct gui_window *view)
+{
+	html_content *html = get_html(view);
+
+	return html != NULL && html->layout != NULL &&
+	    html->frameset == NULL && !is_shown(html->layout);
+}
+
 /** Get text of the page as it is displayed. */
 errno_t inspect_text(struct gui_window *view, strbuf_t *out)
 {

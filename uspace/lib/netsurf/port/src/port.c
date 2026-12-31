@@ -104,19 +104,6 @@ double strtod(const char *text, char **end)
 	return negative ? -value : value;
 }
 
-/** Compute cube root for scripts. */
-double cbrt(double x)
-{
-	double r;
-
-	if (x == 0 || isnan(x) || isinf(x))
-		return x;
-	r = pow(fabs(x), 1.0 / 3);
-	/* Results for integers should be integers */
-	r -= (r * r * r - fabs(x)) / (3 * r * r);
-	return x < 0 ? -r : r;
-}
-
 int access(const char *path, int mode)
 {
 	vfs_stat_t stat;
@@ -188,6 +175,11 @@ void (*port_trace_end)(void) = trace_nothing_end;
 
 nserror (*port_file_fetcher)(void);
 nserror (*port_script_timer)(int, void (*)(void *), void *);
+void *(*port_request_start)(struct nsurl *, const char *, const char *,
+    const uint8_t *, size_t, bool, void (*)(void *, const port_answer_t *),
+    void *);
+void (*port_request_cancel)(void *);
+bool (*port_random)(uint8_t *, size_t);
 
 /** Schedule a timer of a page, it can be less important than others. */
 int port_opacity = 256;

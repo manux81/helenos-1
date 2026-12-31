@@ -217,13 +217,8 @@ static inline void textarea_reset_selection(struct textarea *ta)
 }
 
 
-/**
- * Get the caret's position
- *
- * \param ta Text area
- * \return 0-based byte offset of caret location, or -1 on error
- */
-static int textarea_get_caret(struct textarea *ta)
+/* exported interface, documented in textarea.h */
+int textarea_get_caret(struct textarea *ta)
 {
 	/* Ensure caret isn't hidden */
 	if (ta->caret_pos.byte_off < 0)

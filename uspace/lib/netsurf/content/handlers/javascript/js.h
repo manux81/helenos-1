@@ -25,7 +25,6 @@
 
 #include "utils/errors.h"
 
-struct dom_event;
 struct dom_document;
 struct dom_node;
 struct dom_element;
@@ -129,36 +128,89 @@ void js_destroythread(jsthread *thread);
 bool js_exec(jsthread *thread, const uint8_t *txt, size_t txtlen, const char *name);
 
 /**
- * fire an event at a dom node
+ * Run a module after the document was read.
+ *
+ * \param thread  Thread of the page
+ * \param txt     Source, or NULL if it has to be loaded
+ * \param txtlen  Size of the source
+ * \param url     Address of the module, or NULL if it is in the page
+ * \param node    Element which has asked for it
  */
-bool js_fire_event(jsthread *thread, const char *type, struct dom_document *doc, struct dom_node *target);
+void js_exec_module(jsthread *thread, const uint8_t *txt, size_t txtlen, const char *url, struct dom_node *node);
 
-bool
-js_dom_event_add_listener(jsthread *thread,
-			  struct dom_document *document,
-			  struct dom_node *node,
-			  struct dom_string *event_type_dom,
-			  void *js_funcval);
+/** Properties of an event from the user */
+typedef struct js_event {
+	/** Position in the window */
+	int x;
+	int y;
+	/** Number of the button, and a mask with all which are pressed */
+	int button;
+	int buttons;
+	/** Number of clicks */
+	int count;
+	bool ctrl;
+	bool shift;
+	bool alt;
+	/** Name of the key as in web standards */
+	const char *key;
+} js_event;
 
-/*** New Events ***/
+/**
+ * Send an event to scripts now.
+ *
+ * Boxes of the page can be other ones after this.
+ *
+ * \param thread  Thread of the page, nothing is done if it is NULL
+ * \param node    Where the event happens
+ * \param type    Name of the event
+ * \param event   Properties or NULL
+ * \return false if what the browser does has to be prevented
+ */
+bool js_send_event(jsthread *thread, struct dom_node *node, const char *type, const js_event *event);
+
+/**
+ * Send an event to scripts later, it can not prevent anything.
+ *
+ * More events of the same type which wait for one node are only one.
+ */
+void js_post_event(jsthread *thread, struct dom_node *node, const char *type, const js_event *event);
+
+/** Call a function of web.js with a node, now or later. */
+void js_notify(jsthread *thread, const char *what, struct dom_node *node);
+void js_post_notify(jsthread *thread, struct dom_node *node, const char *what);
+
+/** Ask a function of web.js with a number. */
+bool js_ask(jsthread *thread, const char *what, int number);
+
+/**
+ * Go to another place in the page.
+ *
+ * \param thread  Thread of the page or NULL
+ * \param url     Address of a link
+ * \return false if it is another page
+ */
+bool js_follow(jsthread *thread, const char *url);
+
+/**
+ * Get the element which gets keys.
+ *
+ * \return Node with a reference, or NULL
+ */
+struct dom_node *js_key_target(jsthread *thread);
 
 /**
  * Handle a new element being created.
  *
- * This is called once an element is inserted into the DOM document handled
- * by the context provided.  The JS implementation must then scan the element
- * for on* attributes and register appropriate listeners for those handlers.
+ * This is called once an element is inserted into the document. Attributes
+ * such as onclick are looked for in it.
  */
 void js_handle_new_element(jsthread *thread, struct dom_element *node);
 
 /**
- * Handle an event propagation finished callback.
+ * Is a script running now?
  *
- * This is called once an event finishes propagating, no matter how it
- * finishes.  The intent here is that the JS context can perform any cleanups
- * it may need to perform before the DOM finishes and the event may end up
- * freed.
+ * \return true if a change of a document can come from a script
  */
-void js_event_cleanup(jsthread *thread, struct dom_event *evt);
+bool js_is_running(void);
 
 #endif /* NETSURF_JAVASCRIPT_JS_H_ */

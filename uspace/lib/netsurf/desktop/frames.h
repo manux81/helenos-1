@@ -27,6 +27,7 @@
 struct scrollbar_msg_data;
 struct content_html_iframe;
 struct content_html_frames;
+struct content_html_iframe;
 
 /**
  * Create and open iframes for a browser window.
@@ -42,6 +43,22 @@ nserror browser_window_create_iframes(struct browser_window *bw);
  * \param bw The browser window to reposition iframes for
  */
 void browser_window_recalculate_iframes(struct browser_window *bw);
+
+/**
+ * Give iframes of a browser window to new boxes.
+ *
+ * \param bw      The browser window with the page
+ * \param iframe  The same frames as before with their new boxes
+ */
+void browser_window_move_iframes(struct browser_window *bw, struct content_html_iframe *iframe);
+
+/**
+ * Has a browser window any iframes?
+ *
+ * \param bw The browser window
+ * \return true if they were created
+ */
+bool browser_window_has_iframes(const struct browser_window *bw);
 
 /**
  * Invalidate an iframe causing a redraw.

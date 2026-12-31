@@ -60,6 +60,10 @@ struct html_stylesheet {
 	struct hlcache_handle *sheet;
 	bool modified;
 	bool unused;
+	/** It is in the document now, so its rules are used */
+	bool used;
+	/** For which media it is used, NULL if for all */
+	struct dom_string *media;
 };
 
 
@@ -77,6 +81,8 @@ struct html_script {
 		struct dom_string *string;
 	} data;	/**< Script data */
 	struct dom_string *mimetype;
+	/** Element, only if it has an address */
+	struct dom_node *node;
 	struct dom_string *encoding;
 	bool already_started;
 	bool parser_inserted;
@@ -86,6 +92,16 @@ struct html_script {
 	bool defer;
 };
 
+
+struct jsthread;
+
+/**
+ * Get scripts of a page.
+ *
+ * \param h  Handle of an HTML content
+ * \return Thread or NULL if there are none
+ */
+struct jsthread *html_get_scripts(struct hlcache_handle *h);
 
 /**
  * An object (img, object, etc. tag) in a CONTENT_HTML document.
@@ -99,6 +115,7 @@ struct content_html_object {
 	/** Bitmap of acceptable content types */
 	content_type permitted_types;
 	bool background;  /**< This object is a background image. */
+	struct nsurl *url;  /**< Address which it was made for */
 };
 
 

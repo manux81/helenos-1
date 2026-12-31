@@ -62,6 +62,8 @@ enum {
 	/** The mouse has to move so far to start dragging */
 	drag_distance = 4,
 	double_click_time = 500,
+	/** How often an empty page is looked at, in milliseconds */
+	check_time = 3000,
 
 	/* Flags of mouse actions */
 	flag_buttons = 3,
@@ -146,6 +148,7 @@ void view_scroll_to(struct gui_window *view, int x, int y)
 	view->scroll_x = x;
 	view->scroll_y = y;
 	engine_changed();
+	port_scrolled(view->bw);
 }
 
 static struct gui_window *table_create(struct browser_window *bw,
@@ -180,6 +183,8 @@ static struct gui_window *table_create(struct browser_window *bw,
 	return view;
 }
 
+static void check_empty(void *);
+
 static void table_destroy(struct gui_window *view)
 {
 	for (struct gui_window **link = &views; *link != NULL;
@@ -189,6 +194,7 @@ static void table_destroy(struct gui_window *view)
 			break;
 		}
 	}
+	(void) engine_schedule(-1, check_empty, view);
 	if (view->pixels != NULL)
 		as_area_destroy(view->pixels);
 	for (size_t i = 0; i < view->nconsole; i++)
@@ -268,6 +274,7 @@ static nserror table_event(struct gui_window *view,
 		if (!view->loading)
 			trace_load(&view->load);
 		view->loading = true;
+		view->empty = false;
 		engine_changed();
 		break;
 	case GW_EVENT_STOP_THROBBER:
@@ -355,6 +362,20 @@ static void table_file(struct gui_window *view, struct hlcache_handle *page,
 	engine_changed();
 }
 
+/** Look if a page with an error in a script stays empty. */
+static void check_empty(void *arg)
+{
+	struct gui_window *view = arg;
+	bool empty = !view->loading && inspect_empty(view);
+
+	if (empty != view->empty) {
+		view->empty = empty;
+		engine_changed();
+	}
+	if (empty || view->loading)
+		(void) engine_schedule(check_time, check_empty, view);
+}
+
 /** Remember a message of a page. */
 void view_log(struct gui_window *view, char level, const char *text,
     size_t size)
@@ -376,6 +397,8 @@ void view_log(struct gui_window *view, char level, const char *text,
 		.level = level,
 		.text = copy
 	};
+	if (level == 'e')
+		(void) engine_schedule(check_time, check_empty, view);
 	engine_changed();
 }
 
@@ -1000,10 +1023,11 @@ void view_state(struct gui_window *view, strbuf_t *out)
 	    (int) (browser_window_get_scale(view->bw) * 100 + 0.5f),
 	    pointer_name(view->pointer));
 	strbuf_printf(out, ",\"can_copy\":%s,\"can_paste\":%s,\"copies\":%u,"
-	    "\"console\":%u,\"find\":%d,\"choose_file\":%s",
+	    "\"console\":%u,\"find\":%d,\"choose_file\":%s,\"empty\":%s",
 	    yes((edit & BW_EDITOR_CAN_COPY) != 0),
 	    yes((edit & BW_EDITOR_CAN_PASTE) != 0), engine_copies,
-	    view->console_number, view->find_found, yes(view->file != NULL));
+	    view->console_number, view->find_found, yes(view->file != NULL),
+	    yes(view->empty));
 
 	if (view->menu != NULL) {
 		struct form_option *option = view->menu->data.select.items;

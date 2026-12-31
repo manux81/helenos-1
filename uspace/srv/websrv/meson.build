@@ -49,6 +49,7 @@ installed_data += [
 	{ 'src': '../../lib/netsurf/generated/internal.css', 'name': 'internal.css', 'dir': '/usr/share/websrv' },
 	{ 'src': '../../lib/netsurf/generated/quirks.css', 'name': 'quirks.css', 'dir': '/usr/share/websrv' },
 	{ 'src': '../../lib/netsurf/generated/adblock.css', 'name': 'adblock.css', 'dir': '/usr/share/websrv' },
+	{ 'src': '../../lib/netsurf/content/handlers/javascript/quickjs/web.js', 'name': 'web.js', 'dir': '/usr/share/websrv' },
 	{ 'src': 'trackers.txt', 'name': 'trackers.txt', 'dir': '/usr/share/websrv' },
 	{ 'src': 'support.txt', 'name': 'support.txt', 'dir': '/usr/share/websrv' },
 ]

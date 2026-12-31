@@ -184,6 +184,59 @@ find_form(struct form *forms, dom_html_form_element *form)
 	return forms;
 }
 
+/**
+ * Find the form of a control.
+ *
+ * Only the parser tells controls their form, those which scripts made have to
+ * look for it.
+ *
+ * \param forms   All forms of the document
+ * \param node    Element of the control
+ * \param parsed  Form which the parser gave to the control or NULL
+ * \return Form or NULL
+ */
+static struct form *
+find_owner(struct form *forms, dom_node *node, dom_html_form_element *parsed)
+{
+	struct form *found = NULL;
+	dom_string *id = NULL;
+	dom_node *n;
+
+	if (dom_element_get_attribute(node, corestring_dom_form, &id) ==
+			DOM_NO_ERR && id != NULL) {
+		for (struct form *f = forms; f != NULL; f = f->prev) {
+			dom_string *name = NULL;
+
+			if (dom_element_get_attribute(f->node,
+					corestring_dom_id, &name) !=
+					DOM_NO_ERR || name == NULL)
+				continue;
+			if (dom_string_isequal(id, name))
+				found = f;
+			dom_string_unref(name);
+		}
+		dom_string_unref(id);
+		return found;
+	}
+
+	n = dom_node_ref(node);
+	while (n != NULL && found == NULL) {
+		dom_node *parent = NULL;
+
+		if (dom_node_get_parent_node(n, &parent) != DOM_NO_ERR)
+			parent = NULL;
+		dom_node_unref(n);
+		n = parent;
+		if (n != NULL)
+			found = find_form(forms, (dom_html_form_element *)n);
+	}
+	if (n != NULL)
+		dom_node_unref(n);
+
+	return found != NULL || parsed == NULL ? found :
+			find_form(forms, parsed);
+}
+
 static struct form_control *
 parse_button_element(struct form *forms, dom_html_button_element *button)
 {
@@ -250,8 +303,12 @@ parse_button_element(struct form *forms, dom_html_button_element *button)
 		}
 	}
 
-	if (form != NULL && control != NULL)
-		form_add_control(find_form(forms, form), control);
+	if (control != NULL) {
+		struct form *owner = find_owner(forms, (dom_node *)button, form);
+
+		if (owner != NULL)
+			form_add_control(owner, control);
+	}
 
 out:
 	if (form != NULL)
@@ -407,8 +464,12 @@ parse_input_element(struct form *forms, dom_html_input_element *input)
 		form_gadget_sync_with_dom(control);
 	}
 
-	if (form != NULL && control != NULL)
-		form_add_control(find_form(forms, form), control);
+	if (control != NULL) {
+		struct form *owner = find_owner(forms, (dom_node *)input, form);
+
+		if (owner != NULL)
+			form_add_control(owner, control);
+	}
 
 out:
 	if (form != NULL)
@@ -456,8 +517,12 @@ parse_textarea_element(struct form *forms, dom_html_text_area_element *ta)
 		name = NULL;
 	}
 
-	if (form != NULL && control != NULL)
-		form_add_control(find_form(forms, form), control);
+	if (control != NULL) {
+		struct form *owner = find_owner(forms, (dom_node *)ta, form);
+
+		if (owner != NULL)
+			form_add_control(owner, control);
+	}
 
 out:
 	if (form != NULL)
@@ -505,8 +570,12 @@ parse_select_element(struct form *forms, dom_html_select_element *select)
 	dom_html_select_element_get_multiple(select,
 			&(control->data.select.multiple));
 
-	if (form != NULL && control != NULL)
-		form_add_control(find_form(forms, form), control);
+	if (control != NULL) {
+		struct form *owner = find_owner(forms, (dom_node *)select, form);
+
+		if (owner != NULL)
+			form_add_control(owner, control);
+	}
 
 out:
 	if (form != NULL)

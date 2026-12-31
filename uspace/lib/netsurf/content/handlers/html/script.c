@@ -98,6 +98,8 @@ nserror html_script_exec(html_content *c, bool allow_defer)
 						s->data.handle, &size );
 				script_handler(c->jsthread, data, size,
 					       nsurl_access(hlcache_handle_get_url(s->data.handle)));
+				js_post_event(c->jsthread, c->scripts[i].node,
+						"load", NULL);
 				have_run_something = true;
 				/* We have to re-acquire this here since the
 				 * c->scripts array may have been reallocated
@@ -146,6 +148,7 @@ html_process_new_script(html_content *c,
 	nscript->defer = false;
 
 	nscript->type = type;
+	nscript->node = NULL;
 
 	nscript->mimetype = dom_string_ref(mimetype); /* reference mimetype */
 
@@ -192,6 +195,7 @@ convert_script_async_cb(hlcache_handle *script,
 		      nsurl_access(hlcache_handle_get_url(script)),
 		      event->data.errordata.errormsg);
 
+		js_post_event(parent->jsthread, s->node, "error", NULL);
 		hlcache_handle_release(script);
 		s->data.handle = NULL;
 		parent->base.active--;
@@ -255,6 +259,7 @@ convert_script_defer_cb(hlcache_handle *script,
 		      nsurl_access(hlcache_handle_get_url(script)),
 		      event->data.errordata.errormsg);
 
+		js_post_event(parent->jsthread, s->node, "error", NULL);
 		hlcache_handle_release(script);
 		s->data.handle = NULL;
 		parent->base.active--;
@@ -325,6 +330,8 @@ convert_script_sync_cb(hlcache_handle *script,
 			data = content_get_source_data(s->data.handle, &size );
 			script_handler(parent->jsthread, data, size,
 				       nsurl_access(hlcache_handle_get_url(s->data.handle)));
+			js_post_event(parent->jsthread,
+					parent->scripts[i].node, "load", NULL);
 		}
 
 		/* continue parse */
@@ -342,6 +349,7 @@ convert_script_sync_cb(hlcache_handle *script,
 		      nsurl_access(hlcache_handle_get_url(script)),
 		      event->data.errordata.errormsg);
 
+		js_post_event(parent->jsthread, s->node, "error", NULL);
 		hlcache_handle_release(script);
 		s->data.handle = NULL;
 		parent->base.active--;
@@ -463,6 +471,8 @@ exec_src_script(html_content *c,
 		return DOM_HUBBUB_NOMEM;
 	}
 
+	nscript->node = dom_node_ref(node);
+
 	/* set up child fetch encoding and quirks */
 	child.charset = c->encoding;
 	child.quirks = c->base.quirks;
@@ -557,6 +567,66 @@ exec_inline_script(html_content *c, dom_node *node, dom_string *mimetype)
 }
 
 
+/** Find an attribute by its name, the caller frees the value. */
+static dom_string *script_attribute(dom_node *node, const char *name)
+{
+	dom_string *key, *value = NULL;
+
+	if (dom_string_create((const uint8_t *) name, strlen(name), &key) !=
+			DOM_NO_ERR) {
+		return NULL;
+	}
+	(void) dom_element_get_attribute(node, key, &value);
+	dom_string_unref(key);
+
+	return value;
+}
+
+
+/**
+ * Handle kinds of scripts which are not a program in one file.
+ *
+ * \return true if there is nothing else to do
+ */
+static bool process_special_script(html_content *c, dom_node *node,
+		dom_string *type, dom_string *src)
+{
+	dom_string *text = NULL;
+	const char *name = dom_string_data(type);
+	nsurl *joined;
+
+	if (strcasecmp(name, "importmap") == 0) {
+		js_notify(c->jsthread, "setImportMap", node);
+		return true;
+	}
+	if (strcasecmp(name, "module") != 0) {
+		/* There is another one for those who know modules */
+		text = script_attribute(node, "nomodule");
+		if (text != NULL) {
+			dom_string_unref(text);
+			return true;
+		}
+		return false;
+	}
+	if (src != NULL) {
+		if (nsurl_join(c->base_url, dom_string_data(src), &joined) ==
+				NSERROR_OK) {
+			js_exec_module(c->jsthread, NULL, 0,
+					nsurl_access(joined), node);
+			nsurl_unref(joined);
+		}
+	} else if (dom_node_get_text_content(node, &text) == DOM_NO_ERR &&
+			text != NULL) {
+		js_exec_module(c->jsthread,
+				(const uint8_t *) dom_string_data(text),
+				dom_string_byte_length(text), NULL, node);
+		dom_string_unref(text);
+	}
+
+	return true;
+}
+
+
 /**
  * process script node parser callback
  *
@@ -590,12 +660,24 @@ html_process_script(void *ctx, dom_node *node)
 	      node);
 
 	exc = dom_element_get_attribute(node, corestring_dom_type, &mimetype);
+	if (exc == DOM_NO_ERR && mimetype != NULL &&
+			dom_string_byte_length(mimetype) == 0) {
+		dom_string_unref(mimetype);
+		mimetype = NULL;
+	}
 	if (exc != DOM_NO_ERR || mimetype == NULL) {
 		mimetype = dom_string_ref(corestring_dom_text_javascript);
 	}
 
 	exc = dom_element_get_attribute(node, corestring_dom_src, &src);
-	if (exc != DOM_NO_ERR || src == NULL) {
+	if (exc != DOM_NO_ERR) {
+		src = NULL;
+	}
+	if (process_special_script(c, node, mimetype, src)) {
+		if (src != NULL) {
+			dom_string_unref(src);
+		}
+	} else if (src == NULL) {
 		err = exec_inline_script(c, node, mimetype);
 	} else {
 		err = exec_src_script(c, node, mimetype, src);
@@ -657,6 +739,11 @@ nserror html_script_free(html_content *html)
 				hlcache_handle_release(html->scripts[i].data.handle);
 			}
 			break;
+		}
+	}
+	for (i = 0; i != html->scripts_count; i++) {
+		if (html->scripts[i].node != NULL) {
+			dom_node_unref(html->scripts[i].node);
 		}
 	}
 	free(html->scripts);

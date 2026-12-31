@@ -42,7 +42,9 @@
 
 #include "html/html.h"
 #include "html/private.h"
+#include "html/rebuild.h"
 #include "html/css.h"
+#include "javascript/js.h"
 
 static nsurl *html_default_stylesheet_url;
 static nsurl *html_adblock_stylesheet_url;
@@ -111,6 +113,7 @@ html_convert_css_callback(hlcache_handle *css,
 	switch (event->type) {
 
 	case CONTENT_MSG_DONE:
+		js_post_event(parent->jsthread, s->node, "load", NULL);
 		NSLOG(netsurf, INFO, "done stylesheet slot %d '%s'", i,
 		      nsurl_access(hlcache_handle_get_url(css)));
 		parent->base.active--;
@@ -122,6 +125,7 @@ html_convert_css_callback(hlcache_handle *css,
 		      nsurl_access(hlcache_handle_get_url(css)),
 		      event->data.errordata.errormsg);
 
+		js_post_event(parent->jsthread, s->node, "error", NULL);
 		hlcache_handle_release(css);
 		s->sheet = NULL;
 		parent->base.active--;
@@ -136,7 +140,11 @@ html_convert_css_callback(hlcache_handle *css,
 		break;
 	}
 
-	if (html_can_begin_conversion(parent)) {
+	if (parent->select_ctx != NULL) {
+		/* The page is already there */
+		html_rebuild_later(parent, true);
+		html_proceed_to_done(parent);
+	} else if (html_can_begin_conversion(parent)) {
 		html_begin_conversion(parent);
 	}
 
@@ -224,18 +232,6 @@ html_create_style_element(html_content *c, dom_node *style)
 		dom_string_unref(val);
 	}
 
-	/* media contains 'screen' or 'all' or not present */
-	exc = dom_element_get_attribute(style, corestring_dom_media, &val);
-	if (exc == DOM_NO_ERR && val != NULL) {
-		if (strcasestr(dom_string_data(val), "screen") == NULL &&
-				strcasestr(dom_string_data(val),
-						"all") == NULL) {
-			dom_string_unref(val);
-			return NULL;
-		}
-		dom_string_unref(val);
-	}
-
 	/* Extend array */
 	stylesheets = realloc(c->stylesheets,
 			      sizeof(struct html_stylesheet) *
@@ -252,6 +248,8 @@ html_create_style_element(html_content *c, dom_node *style)
 	c->stylesheets[c->stylesheet_count].sheet = NULL;
 	c->stylesheets[c->stylesheet_count].modified = false;
 	c->stylesheets[c->stylesheet_count].unused = false;
+	c->stylesheets[c->stylesheet_count].used = false;
+	c->stylesheets[c->stylesheet_count].media = NULL;
 	c->stylesheet_count++;
 
 	return c->stylesheets + (c->stylesheet_count - 1);
@@ -367,17 +365,54 @@ bool html_css_process_style(html_content *c, dom_node *node)
 		return false;
 	}
 
-	exc = dom_element_get_attribute(node, corestring_dom_media, &val);
-	if (exc == DOM_NO_ERR && val != NULL) {
-		if (strcasestr(dom_string_data(val), "screen") == NULL &&
-				strcasestr(dom_string_data(val),
-						"all") == NULL) {
-			s->unused = true;
+	return true;
+}
+
+
+/** Does an element have a function for the event load? */
+static bool html_css_waits_for_load(dom_node *node)
+{
+	dom_string *name;
+	bool has = false;
+
+	if (dom_string_create((const uint8_t *) "onload", 6, &name) !=
+			DOM_NO_ERR) {
+		return false;
+	}
+	(void) dom_element_has_attribute(node, name, &has);
+	dom_string_unref(name);
+
+	return has;
+}
+
+
+/* exported function documented in html/css.h */
+bool html_css_sheets_changed(html_content *c)
+{
+	bool changed = false;
+
+	for (unsigned int i = STYLESHEET_START; i < c->stylesheet_count; i++) {
+		struct html_stylesheet *s = &c->stylesheets[i];
+		dom_string *media = NULL;
+		bool used = false;
+
+		if (s->node != NULL) {
+			(void) dom_node_contains(c->document, s->node, &used);
+			(void) dom_element_get_attribute(s->node,
+					corestring_dom_media, &media);
 		}
-		dom_string_unref(val);
+		if (used != s->used || (media == NULL) != (s->media == NULL) ||
+		    (media != NULL && !dom_string_isequal(media, s->media))) {
+			changed = true;
+		}
+		if (s->media != NULL) {
+			dom_string_unref(s->media);
+		}
+		s->media = media;
+		s->used = used;
 	}
 
-	return true;
+	return changed;
 }
 
 
@@ -421,11 +456,13 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
 		dom_string_unref(type_attr);
 	}
 
-	/* media contains 'screen' or 'all' or not present */
+	/* Sheets only for printers are not needed, but pages load others in
+	 * this way too and change it when they are there.
+	 */
 	exc = dom_element_get_attribute(node, corestring_dom_media, &media);
 	if (exc == DOM_NO_ERR && media != NULL) {
-		if (strcasestr(dom_string_data(media), "screen") == NULL &&
-		    strcasestr(dom_string_data(media), "all") == NULL) {
+		if (strcasecmp(dom_string_data(media), "print") == 0 &&
+		    !html_css_waits_for_load(node)) {
 			dom_string_unref(media);
 			return true;
 		}
@@ -448,6 +485,25 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
 	}
 	dom_string_unref(href);
 
+	/* Is it there already? */
+	for (unsigned int i = STYLESHEET_START; i < htmlc->stylesheet_count;
+			i++) {
+		struct html_stylesheet *s = &htmlc->stylesheets[i];
+
+		if (s->node != node) {
+			continue;
+		}
+		if (s->sheet == NULL || nsurl_compare(joined,
+				hlcache_handle_get_url(s->sheet),
+				NSURL_COMPLETE)) {
+			nsurl_unref(joined);
+			return true;
+		}
+		/* The element has another address now */
+		dom_node_unref(s->node);
+		s->node = NULL;
+	}
+
 	NSLOG(netsurf, INFO, "linked stylesheet %i '%s'",
 	      htmlc->stylesheet_count, nsurl_access(joined));
 
@@ -465,6 +521,8 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
 	htmlc->stylesheets[htmlc->stylesheet_count].node = NULL;
 	htmlc->stylesheets[htmlc->stylesheet_count].modified = false;
 	htmlc->stylesheets[htmlc->stylesheet_count].unused = false;
+	htmlc->stylesheets[htmlc->stylesheet_count].used = false;
+	htmlc->stylesheets[htmlc->stylesheet_count].media = NULL;
 
 	/* start fetch */
 	child.charset = htmlc->encoding;
@@ -481,6 +539,7 @@ bool html_css_process_link(html_content *htmlc, dom_node *node)
 	if (ns_error != NSERROR_OK)
 		goto no_memory;
 
+	htmlc->stylesheets[htmlc->stylesheet_count].node = dom_node_ref(node);
 	htmlc->stylesheet_count++;
 
 	htmlc->base.active++;
@@ -540,6 +599,9 @@ nserror html_css_free_stylesheets(html_content *html)
 		}
 		if (html->stylesheets[i].node != NULL) {
 			dom_node_unref(html->stylesheets[i].node);
+		}
+		if (html->stylesheets[i].media != NULL) {
+			dom_string_unref(html->stylesheets[i].media);
 		}
 	}
 	free(html->stylesheets);
@@ -667,6 +729,8 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
 		return css_error_to_nserror(css_ret);
 	}
 
+	(void) html_css_sheets_changed(c);
+
 	/* Add sheets to it */
 	for (i = STYLESHEET_BASE; i != c->stylesheet_count; i++) {
 		const struct html_stylesheet *hsheet = &c->stylesheets[i];
@@ -677,7 +741,8 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
 		/* TODO: We should probably pass the sheet in anyway, and let
 		 *       libcss handle the filtering.
 		 */
-		if (hsheet->unused) {
+		if (hsheet->unused || (i >= STYLESHEET_START &&
+				!hsheet->used)) {
 			continue;
 		}
 
@@ -687,17 +752,20 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
 			origin = CSS_ORIGIN_USER;
 		}
 
-		if (hsheet->sheet != NULL) {
+		/* Others are used when they come */
+		if (hsheet->sheet != NULL && content_get_status(hsheet->sheet)
+				== CONTENT_STATUS_DONE) {
 			sheet = nscss_get_stylesheet(hsheet->sheet);
 		}
 
 		if (sheet != NULL) {
-			/* TODO: Pass the sheet's full media query, instead of
-			 *       "screen".
-			 */
 			css_ret = css_select_ctx_append_sheet(select_ctx,
 							      sheet,
 							      origin,
+							      hsheet->media !=
+							      NULL ?
+							      dom_string_data(
+							      hsheet->media) :
 							      "screen");
 			if (css_ret != CSS_OK) {
 				css_select_ctx_destroy(select_ctx);

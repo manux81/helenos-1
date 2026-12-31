@@ -1764,3 +1764,21 @@ css_error get_libcss_node_data(void *pw, void *node, void **libcss_node_data)
 
 	return CSS_OK;
 }
+
+/* exported interface documented in content/handlers/css/select.h */
+void nscss_forget_node(dom_node *n)
+{
+	void *data = NULL;
+	void *old;
+
+	if (dom_node_get_user_data(n, corestring_dom___ns_key_libcss_node_data,
+			&data) != DOM_NO_ERR || data == NULL) {
+		return;
+	}
+
+	(void) css_libcss_node_data_handler(&selection_handler,
+			CSS_NODE_DELETED, NULL, n, NULL, data);
+	(void) dom_node_set_user_data(n,
+			corestring_dom___ns_key_libcss_node_data,
+			NULL, NULL, &old);
+}

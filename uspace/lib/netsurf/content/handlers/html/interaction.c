@@ -34,16 +34,20 @@
 #include "utils/messages.h"
 #include "utils/utils.h"
 #include "utils/log.h"
+#include "utils/nsurl.h"
+#include "utils/utf8.h"
 #include "utils/nsoption.h"
 #include "netsurf/content.h"
 #include "netsurf/browser_window.h"
 #include "netsurf/mouse.h"
+#include "netsurf/window.h"
 #include "netsurf/misc.h"
 #include "netsurf/layout.h"
 #include "netsurf/keypress.h"
 #include "content/hlcache.h"
 #include "content/textsearch.h"
 #include "desktop/browser_history.h"
+#include "desktop/browser_private.h"
 #include "desktop/frames.h"
 #include "desktop/scrollbar.h"
 #include "desktop/selection.h"
@@ -963,6 +967,11 @@ gadget_mouse_action(html_content *html,
 
 	case GADGET_RESET:
 		mas->result.status = messages_get("FormReset");
+		if (mouse & BROWSER_MOUSE_CLICK_1) {
+			js_post_notify(html->jsthread,
+					mas->gadget.control->node,
+					"resetForm");
+		}
 		break;
 
 	case GADGET_FILE:
@@ -1318,6 +1327,96 @@ default_mouse_action(html_content *html,
 
 
 /**
+ * Make properties of an event of the mouse for scripts.
+ */
+static js_event
+make_mouse_event(struct browser_window *bw, browser_mouse_state mouse,
+		 int x, int y)
+{
+	js_event event = {
+		.x = x,
+		.y = y,
+		.count = (mouse & BROWSER_MOUSE_DOUBLE_CLICK) ? 2 : 1,
+		.shift = (mouse & BROWSER_MOUSE_MOD_1) != 0,
+		.ctrl = (mouse & BROWSER_MOUSE_MOD_2) != 0,
+		.alt = (mouse & BROWSER_MOUSE_MOD_3) != 0
+	};
+	int scroll_x = 0, scroll_y = 0;
+
+	if (bw->window != NULL) {
+		(void) guit->window->get_scroll(bw->window, &scroll_x,
+				&scroll_y);
+	} else {
+		scroll_x = scrollbar_get_offset(bw->scroll_x);
+		scroll_y = scrollbar_get_offset(bw->scroll_y);
+	}
+	event.x -= scroll_x;
+	event.y -= scroll_y;
+
+	return event;
+}
+
+
+/**
+ * Tell scripts what the mouse does.
+ *
+ * Checkboxes and radio buttons are changed before the event, and changed back
+ * if a script does not want it.
+ *
+ * \return false if nothing else should be done
+ */
+static bool
+send_mouse_events(html_content *html, struct browser_window *bw,
+		  browser_mouse_state mouse, int x, int y,
+		  struct mouse_action_state *mas)
+{
+	js_event event = make_mouse_event(bw, mouse, x, y);
+	struct form_control *control = mas->gadget.control;
+	unsigned int rebuilds = html->rebuilds;
+	dom_node *node;
+	bool box, allowed = true;
+
+	if (mas->node == NULL) {
+		return true;
+	}
+	node = dom_node_ref(mas->node);
+	if (mouse & BROWSER_MOUSE_PRESS_1) {
+		event.buttons = 1;
+		allowed = js_send_event(html->jsthread, node, "mousedown",
+				&event);
+		/* Only the focus would come from it */
+		allowed = true;
+	} else if (mouse & BROWSER_MOUSE_CLICK_1) {
+		(void) js_send_event(html->jsthread, node, "mouseup", &event);
+		box = control != NULL && html->rebuilds == rebuilds &&
+				(control->type == GADGET_CHECKBOX ||
+				control->type == GADGET_RADIO);
+		if (box) {
+			/* The script needs the new state */
+			js_notify(html->jsthread, "pressBox", control->node);
+			dom_node_unref(node);
+			return false;
+		}
+		if (html->jsthread != NULL) {
+			allowed = js_send_event(html->jsthread, node, "click",
+					&event);
+		}
+	} else if (mouse == BROWSER_MOUSE_HOVER) {
+		js_post_event(html->jsthread, node, "mousemove", &event);
+	}
+	dom_node_unref(node);
+
+	/* A script could have changed the page */
+	if (html->rebuilds != rebuilds && allowed) {
+		return html->layout != NULL && get_mouse_action_node(html, x,
+				y, mas) == NSERROR_OK;
+	}
+
+	return allowed;
+}
+
+
+/**
  * handle non dragging mouse actions
  */
 static nserror
@@ -1341,6 +1440,12 @@ mouse_action_drag_none(html_content *html,
 	res = get_mouse_action_node(html, x, y, &mas);
 	if (res != NSERROR_OK) {
 		return res;
+	}
+
+	if (html->jsthread != NULL && mas.scroll.bar == NULL &&
+	    mas.iframe == NULL &&
+	    !send_mouse_events(html, bw, mouse, x, y, &mas)) {
+		return NSERROR_OK;
 	}
 
 	if (mouse & BROWSER_MOUSE_CLICK_4) {
@@ -1399,16 +1504,16 @@ mouse_action_drag_none(html_content *html,
 		content_broadcast(c, CONTENT_MSG_POINTER, &msg_data);
 	}
 
-	/* fire dom click event */
-	if (mouse & BROWSER_MOUSE_CLICK_1) {
-		fire_generic_dom_event(corestring_dom_click, mas.node, true, true);
-	}
-
 	/* deferred actions that can cause this browser_window to be destroyed
 	 * and must therefore be done after set_status/pointer
 	 */
 	switch (mas.result.action) {
 	case ACTION_SUBMIT:
+		if (html->jsthread != NULL) {
+			js_notify(html->jsthread, "submitForm",
+					mas.gadget.control->node);
+			break;
+		}
 		res = form_submit(content_get_url(c),
 				  browser_window_find_target(bw,
 							     mas.gadget.target,
@@ -1418,6 +1523,10 @@ mouse_action_drag_none(html_content *html,
 		break;
 
 	case ACTION_NAVIGATE:
+		/* It can be only another place in the same page */
+		if (js_follow(html->jsthread, nsurl_access(mas.link.url))) {
+			break;
+		}
 		res = browser_window_navigate(
 				browser_window_find_target(bw,
 							   mas.link.target,
@@ -1521,6 +1630,78 @@ html_mouse_action(struct content *c,
 
 
 /**
+ * Tell scripts about a key.
+ *
+ * \return false if nothing else should be done with it
+ */
+static bool send_key_event(html_content *html, uint32_t key)
+{
+	static const struct {
+		uint32_t key;
+		const char *name;
+		bool ctrl;
+	} names[] = {
+		{ NS_KEY_NL, "Enter", false },
+		{ NS_KEY_CR, "Enter", false },
+		{ NS_KEY_ESCAPE, "Escape", false },
+		{ NS_KEY_TAB, "Tab", false },
+		{ NS_KEY_SHIFT_TAB, "Tab", false },
+		{ NS_KEY_DELETE_LEFT, "Backspace", false },
+		{ NS_KEY_DELETE_RIGHT, "Delete", false },
+		{ NS_KEY_LEFT, "ArrowLeft", false },
+		{ NS_KEY_RIGHT, "ArrowRight", false },
+		{ NS_KEY_UP, "ArrowUp", false },
+		{ NS_KEY_DOWN, "ArrowDown", false },
+		{ NS_KEY_LINE_START, "Home", false },
+		{ NS_KEY_LINE_END, "End", false },
+		{ NS_KEY_PAGE_UP, "PageUp", false },
+		{ NS_KEY_PAGE_DOWN, "PageDown", false },
+		{ NS_KEY_COPY_SELECTION, "c", true },
+		{ NS_KEY_CUT_SELECTION, "x", true },
+		{ NS_KEY_PASTE, "v", true },
+		{ NS_KEY_SELECT_ALL, "a", true },
+		{ NS_KEY_UNDO, "z", true },
+		{ NS_KEY_REDO, "y", true }
+	};
+	js_event event = { .shift = key == NS_KEY_SHIFT_TAB };
+	dom_node *node;
+	char text[8];
+	size_t size;
+	bool allowed;
+
+	if (html->jsthread == NULL) {
+		return true;
+	}
+	for (size_t i = 0; i < NOF_ELEMENTS(names); i++) {
+		if (names[i].key == key) {
+			event.key = names[i].name;
+			event.ctrl = names[i].ctrl;
+		}
+	}
+	if (event.key == NULL) {
+		if (key < 32) {
+			return true;
+		}
+		size = utf8_from_ucs4(key, text);
+		text[size] = '\0';
+		event.key = text;
+	}
+	if (html->focus_type == HTML_FOCUS_TEXTAREA &&
+	    html->focus_owner.textarea->node != NULL) {
+		node = dom_node_ref(html->focus_owner.textarea->node);
+	} else {
+		node = js_key_target(html->jsthread);
+	}
+	allowed = js_send_event(html->jsthread, node, "keydown", &event);
+	if (node != NULL) {
+		dom_node_unref(node);
+	}
+
+	return allowed;
+}
+
+
+/**
  * Handle keypresses.
  *
  * \param  c	content of type HTML
@@ -1563,9 +1744,8 @@ bool html_keypress(struct content *c, uint32_t key)
 	 * `event.preventDefault()` then we won't handle the event when
 	 * we're not supposed to.
 	 */
-	if (html->layout != NULL && html->layout->node != NULL) {
-		fire_dom_keyboard_event(corestring_dom_keydown,
-				html->layout->node, true, true, key);
+	if (!send_key_event(html, key)) {
+		return true;
 	}
 
 	switch (html->focus_type) {
@@ -1723,6 +1903,21 @@ void html_set_focus(html_content *html, html_focus_type focus_type,
 		break;
 	}
 
+	if (!html->rebuilding && (html->focus_type != focus_type ||
+	    (focus_type == HTML_FOCUS_TEXTAREA &&
+	    html->focus_owner.textarea != focus_owner.textarea))) {
+		html_set_changed(html, NULL);
+		if (focus_type == HTML_FOCUS_TEXTAREA &&
+		    focus_owner.textarea->node != NULL) {
+			js_post_notify(html->jsthread,
+					focus_owner.textarea->node,
+					"focused");
+		} else if (focus_type == HTML_FOCUS_SELF) {
+			js_post_notify(html->jsthread,
+					(dom_node *) html->document,
+					"unfocused");
+		}
+	}
 	html->focus_type = focus_type;
 	html->focus_owner = focus_owner;
 

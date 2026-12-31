@@ -40,6 +40,7 @@
 #include "desktop/scrollbar.h"
 #include "desktop/gui_internal.h"
 
+#include "javascript/js.h"
 #include "html/html.h"
 #include "html/private.h"
 #include "html/interaction.h"
@@ -198,6 +199,9 @@ html_object_callback(hlcache_handle *object,
 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
 
 		html_object_done(box, object, o->background);
+		if (!o->background && box->node != NULL) {
+			js_post_event(c->jsthread, box->node, "load", NULL);
+		}
 
 		if (c->base.status != CONTENT_STATUS_LOADING &&
 				box->flags & REPLACE_DIM) {
@@ -229,6 +233,9 @@ html_object_callback(hlcache_handle *object,
 		c->base.active--;
 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
 
+		if (!o->background && box->node != NULL) {
+			js_post_event(c->jsthread, box->node, "error", NULL);
+		}
 		html_object_failed(box, c, o->background);
 
 		break;
@@ -738,9 +745,106 @@ nserror html_object_free_objects(html_content *html)
 		}
 
 		html->object_list = victim->next;
+		if (victim->url != NULL) {
+			nsurl_unref(victim->url);
+		}
 		free(victim);
 	}
 	return NSERROR_OK;
+}
+
+
+/** Give an object which exists already to a box. */
+static void html_object_give(html_content *c, struct content_html_object *object,
+		struct box *box)
+{
+	object->box = box;
+	object->next = c->object_list;
+	c->object_list = object;
+
+	if (object->content == NULL) {
+		html_object_failed(box, c, object->background);
+	} else if (content_get_status(object->content) ==
+			CONTENT_STATUS_DONE ||
+			content_get_status(object->content) ==
+			CONTENT_STATUS_READY) {
+		html_object_done(box, object->content, object->background);
+	}
+}
+
+
+/**
+ * Use an object of old boxes for a new one.
+ *
+ * \return true if there was the same object
+ */
+static bool html_object_take_old(html_content *c, nsurl *url, struct box *box,
+		content_type permitted_types, bool background)
+{
+	struct content_html_object **link, *object;
+
+	for (link = &c->old_objects; *link != NULL; link = &(*link)->next) {
+		object = *link;
+
+		if (object->box != NULL && object->url != NULL &&
+		    object->background == background &&
+		    object->permitted_types == permitted_types &&
+		    nsurl_compare(object->url, url, NSURL_COMPLETE)) {
+			*link = object->next;
+			html_object_give(c, object, box);
+			return true;
+		}
+	}
+
+	return false;
+}
+
+
+/* exported interface documented in html/object.h */
+void html_object_free_old_objects(html_content *c)
+{
+	struct content_html_object *current = c->object_list;
+
+	for (struct content_html_object *object = c->old_objects;
+	     object != NULL; object = object->next) {
+		if (object->box != NULL && object->content != NULL &&
+		    content_get_status(object->content) !=
+				CONTENT_STATUS_DONE) {
+			c->base.active--;
+		}
+		c->num_objects--;
+	}
+	c->object_list = c->old_objects;
+	c->old_objects = NULL;
+	html_object_free_objects(c);
+	c->object_list = current;
+}
+
+
+/** Forget objects of a tree of boxes. */
+static void html_object_leave_boxes(struct box *box)
+{
+	for (; box != NULL; box = box->next) {
+		box->object = NULL;
+		box->background = NULL;
+		html_object_leave_boxes(box->children);
+	}
+}
+
+
+/* exported interface documented in html/object.h */
+void html_object_return_objects(html_content *c)
+{
+	struct content_html_object *object;
+
+	/* Some belong to new boxes now, so the old ones lose all of them */
+	html_object_leave_boxes(c->layout);
+	while ((object = c->object_list) != NULL) {
+		c->object_list = object->next;
+		object->next = c->old_objects;
+		c->old_objects = object;
+	}
+	html_object_free_old_objects(c);
 }
 
 
@@ -760,6 +864,11 @@ html_fetch_object(html_content *c,
 	/* If we've already been aborted, don't bother attempting the fetch */
 	if (c->aborted)
 		return true;
+
+	if (box != NULL && html_object_take_old(c, url, box, permitted_types,
+			background)) {
+		return true;
+	}
 
 	child.charset = c->encoding;
 	child.quirks = c->base.quirks;
@@ -795,6 +904,8 @@ html_fetch_object(html_content *c,
 		free(object);
 		return error != NSERROR_NOMEM;
 	}
+
+	object->url = nsurl_ref(url);
 
 	/* add to content object list */
 	object->next = c->object_list;

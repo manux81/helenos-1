@@ -168,6 +168,9 @@ struct gui_window {
 	/** Whether the last search has found something, -1 is unknown */
 	int find_found;
 
+	/** Scripts have failed and there is nothing to see */
+	bool empty;
+
 	console_t console[console_max];
 	size_t nconsole;
 	unsigned console_number;
@@ -281,6 +284,7 @@ extern void download_list(strbuf_t *);
 extern errno_t download_cancel(unsigned);
 
 /* inspect.c */
+extern bool inspect_empty(struct gui_window *);
 extern errno_t inspect_text(struct gui_window *, strbuf_t *);
 extern errno_t inspect_elements(struct gui_window *, bool, strbuf_t *);
 extern errno_t inspect_dom(struct gui_window *, strbuf_t *);

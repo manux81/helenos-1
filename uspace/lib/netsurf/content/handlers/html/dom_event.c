@@ -41,6 +41,7 @@
 #include "netsurf/bitmap.h"
 
 #include "html/private.h"
+#include "html/rebuild.h"
 #include "html/object.h"
 #include "html/css.h"
 #include "html/box.h"
@@ -68,7 +69,8 @@ static bool html_process_inserted_base(html_content *htmlc, dom_node *node)
 		nserror error;
 
 		/* get url from string */
-		error = nsurl_create(dom_string_data(atr_string), &url);
+		error = nsurl_join(content_get_url(&htmlc->base),
+				dom_string_data(atr_string), &url);
 		dom_string_unref(atr_string);
 		if (error == NSERROR_OK) {
 			if (htmlc->base_url != NULL) {
@@ -564,6 +566,42 @@ static enum dom_walk_cmd subtree_walk_cb(enum dom_walk_stage stage,
 }
 
 /**
+ * Does an element have an attribute with a script, such as onclick?
+ *
+ * Pages without any scripts do not need an engine for them.
+ */
+static bool html_has_handler(dom_node *node)
+{
+	dom_namednodemap *map = NULL;
+	dom_ulong length = 0;
+	bool found = false;
+
+	if (dom_node_get_attributes(node, &map) != DOM_NO_ERR || map == NULL) {
+		return false;
+	}
+	(void) dom_namednodemap_get_length(map, &length);
+	for (dom_ulong i = 0; i < length && !found; i++) {
+		dom_attr *attr = NULL;
+		dom_string *name = NULL;
+
+		if (dom_namednodemap_item(map, i, (void *) &attr) !=
+				DOM_NO_ERR || attr == NULL) {
+			continue;
+		}
+		if (dom_attr_get_name(attr, &name) == DOM_NO_ERR &&
+				name != NULL) {
+			found = strncmp(dom_string_data(name), "on", 2) == 0;
+			dom_string_unref(name);
+		}
+		dom_node_unref(attr);
+	}
+	dom_namednodemap_unref(map);
+
+	return found;
+}
+
+
+/**
  * callback for DOMNodeInserted end type
  */
 static void
@@ -638,7 +676,8 @@ dom_default_action_DOMNodeInserted_cb(struct dom_event *evt, void *pw)
 
 		if (htmlc->enable_scripting) {
 			/* ensure javascript context is available */
-			if (htmlc->jsthread == NULL) {
+			if (htmlc->jsthread == NULL &&
+					html_has_handler((dom_node *) node)) {
 				union content_msg_data msg_data;
 
 				msg_data.jsthread = &htmlc->jsthread;
@@ -680,6 +719,11 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
 			return;
 		}
 
+		/* Controls change the document too, but they are drawn */
+		if (js_is_running() && !htmlc->value_changing) {
+			html_rebuild_later(htmlc, false);
+		}
+
 		exc = dom_node_get_node_type(node, &type);
 		if ((exc == DOM_NO_ERR) && (type == DOM_ELEMENT_NODE)) {
 			/* an element node has been modified */
@@ -697,6 +741,13 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
 							(dom_node *)node);
 				}
 				break;
+			case DOM_HTML_ELEMENT_TYPE_LINK:
+				html_css_process_link(htmlc, (dom_node *)node);
+				break;
+			case DOM_HTML_ELEMENT_TYPE_BASE:
+				html_process_inserted_base(htmlc,
+						(dom_node *)node);
+				break;
 			case DOM_HTML_ELEMENT_TYPE_TEXTAREA:
 			case DOM_HTML_ELEMENT_TYPE_INPUT:
 				html_texty_element_update(htmlc, (dom_node *)node);
@@ -707,19 +758,6 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
 		}
 		dom_node_unref(node);
 	}
-}
-
-
-/**
- * callback for default action finished
- */
-static void
-dom_default_action_finished_cb(struct dom_event *evt, void *pw)
-{
-	html_content *htmlc = pw;
-
-	if (htmlc->jsthread != NULL)
-		js_event_cleanup(htmlc->jsthread, evt);
 }
 
 
@@ -738,8 +776,6 @@ html_dom_event_fetcher(dom_string *type,
 		} else if (dom_string_isequal(type, corestring_dom_DOMSubtreeModified)) {
 			return dom_default_action_DOMSubtreeModified_cb;
 		}
-	} else if (phase == DOM_DEFAULT_ACTION_FINISHED) {
-		return dom_default_action_finished_cb;
 	}
 	return NULL;
 }

@@ -37,6 +37,8 @@
 #define _NETSURF_PORT_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "utils/errors.h"
 
 extern nserror (*port_file_fetcher)(void);
@@ -69,6 +71,37 @@ extern void *(*port_group_start)(const struct redraw_context *,
  * The last argument is the opacity from 0 to 256.
  */
 extern void (*port_group_end)(const struct redraw_context *, void *, int);
+
+/** Answer of a server for a script */
+typedef struct {
+	/** Status of HTTP */
+	int status;
+	/** Lines with headers */
+	const char *headers;
+	const uint8_t *data;
+	size_t size;
+	/** What went wrong, or NULL */
+	const char *error;
+} port_answer_t;
+
+/** Start a request of a script, NULL if there is no network.
+ *
+ * Arguments are the address, method, lines with headers, body and its size,
+ * whether cookies are sent, and the function which gets the answer. It does
+ * not follow redirects.
+ *
+ * @return Request for port_request_cancel() or NULL
+ */
+extern void *(*port_request_start)(struct nsurl *, const char *, const char *,
+    const uint8_t *, size_t, bool, void (*)(void *, const port_answer_t *),
+    void *);
+/** The function is not called any more. */
+extern void (*port_request_cancel)(void *);
+/** Get random bytes which can not be guessed. */
+extern bool (*port_random)(uint8_t *, size_t);
+/** A window was scrolled. */
+struct browser_window;
+extern void port_scrolled(struct browser_window *);
 
 /** Work which takes time */
 typedef enum {

@@ -54,6 +54,9 @@
  * Context for box tree construction
  */
 struct box_construct_ctx {
+	/** Do all at once */
+	bool now;
+
 	html_content *content;		/**< Content we're constructing for */
 
 	dom_node *n;			/**< Current node to process */
@@ -286,6 +289,9 @@ box_get_style(html_content *c,
 	ctx.universal = c->universal;
 	ctx.root_style = root_style;
 	ctx.parent_style = parent_style;
+
+	/* What was remembered can be from a time before a change */
+	nscss_forget_node(n);
 
 	/* Select style for element */
 	styles = nscss_get_style(&ctx, n, &c->media, &c->unit_len_ctx,
@@ -1471,7 +1477,7 @@ static void convert_elements(struct box_construct_ctx *ctx)
 			free(ctx);
 			return;
 		}
-	} while (++num_processed < max_processed_before_yield);
+	} while (ctx->now || ++num_processed < max_processed_before_yield);
 
 	/* More work to do: schedule a continuation */
 	guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
@@ -1486,9 +1492,9 @@ static void convert_xml_to_box(struct box_construct_ctx *ctx)
 }
 
 
-/* exported function documented in html/box_construct.h */
-nserror
-dom_to_box(dom_node *n,
+/** Prepare the conversion of a document */
+static nserror
+make_ctx(dom_node *n,
 	   html_content *c,
 	   box_construct_complete_cb cb,
 	   void **box_conversion_context)
@@ -1510,6 +1516,7 @@ dom_to_box(dom_node *n,
 		return NSERROR_NOMEM;
 	}
 
+	ctx->now = false;
 	ctx->content = c;
 	ctx->n = dom_node_ref(n);
 	ctx->root_box = NULL;
@@ -1518,7 +1525,47 @@ dom_to_box(dom_node *n,
 
 	*box_conversion_context = ctx;
 
-	return guit->misc->schedule(0, (void *)convert_xml_to_box, ctx);
+	return NSERROR_OK;
+}
+
+
+/* exported function documented in html/box_construct.h */
+nserror
+dom_to_box(dom_node *n,
+	   html_content *c,
+	   box_construct_complete_cb cb,
+	   void **box_conversion_context)
+{
+	nserror error = make_ctx(n, c, cb, box_conversion_context);
+
+	if (error != NSERROR_OK) {
+		return error;
+	}
+
+	return guit->misc->schedule(0, (void *)convert_xml_to_box,
+			*box_conversion_context);
+}
+
+
+/* exported function documented in html/box_construct.h */
+nserror
+dom_to_box_now(dom_node *n,
+	   html_content *c,
+	   box_construct_complete_cb cb,
+	   void **box_conversion_context)
+{
+	struct box_construct_ctx *ctx;
+	nserror error = make_ctx(n, c, cb, box_conversion_context);
+
+	if (error != NSERROR_OK) {
+		return error;
+	}
+
+	ctx = *box_conversion_context;
+	ctx->now = true;
+	convert_xml_to_box(ctx);
+
+	return NSERROR_OK;
 }
 
 

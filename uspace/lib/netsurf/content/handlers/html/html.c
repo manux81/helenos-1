@@ -56,10 +56,12 @@
 #include "desktop/textarea.h"
 #include "netsurf/bitmap.h"
 #include "javascript/js.h"
+#include "desktop/browser_private.h"
 #include "desktop/gui_internal.h"
 
 #include "html/html.h"
 #include "html/private.h"
+#include "html/rebuild.h"
 #include "html/dom_event.h"
 #include "html/css.h"
 #include "html/object.h"
@@ -86,127 +88,6 @@ static const char *html_types[] = {
 	"text/html"
 };
 
-/**
- * Fire an event at the DOM
- *
- * Helper that swallows DOM errors.
- *
- * \param[in] event   the event to fire at the DOM
- * \param[in] target  the event target
- * \return true on success
- */
-static bool fire_dom_event(dom_event *event, dom_node *target)
-{
-	dom_exception exc;
-	bool result;
-
-	exc = dom_event_target_dispatch_event(target, event, &result);
-	if (exc != DOM_NO_ERR) {
-		return false;
-	}
-
-	return result;
-}
-
-/* Exported interface, see html_internal.h */
-bool fire_generic_dom_event(dom_string *type, dom_node *target,
-		bool bubbles, bool cancelable)
-{
-	dom_exception exc;
-	dom_event *evt;
-	bool result;
-
-	exc = dom_event_create(&evt);
-	if (exc != DOM_NO_ERR) return false;
-	exc = dom_event_init(evt, type, bubbles, cancelable);
-	if (exc != DOM_NO_ERR) {
-		dom_event_unref(evt);
-		return false;
-	}
-	NSLOG(netsurf, INFO, "Dispatching '%*s' against %p",
-	      (int)dom_string_length(type), dom_string_data(type), target);
-	result = fire_dom_event(evt, target);
-	dom_event_unref(evt);
-	return result;
-}
-
-/* Exported interface, see html_internal.h */
-bool fire_dom_keyboard_event(dom_string *type, dom_node *target,
-		bool bubbles, bool cancelable, uint32_t key)
-{
-	bool is_special = key <= 0x001F || (0x007F <= key && key <= 0x009F);
-	dom_string *dom_key = NULL;
-	dom_keyboard_event *evt;
-	dom_exception exc;
-	bool result;
-
-	if (is_special) {
-		switch (key) {
-		case NS_KEY_ESCAPE:
-			dom_key = dom_string_ref(corestring_dom_Escape);
-			break;
-		case NS_KEY_LEFT:
-			dom_key = dom_string_ref(corestring_dom_ArrowLeft);
-			break;
-		case NS_KEY_RIGHT:
-			dom_key = dom_string_ref(corestring_dom_ArrowRight);
-			break;
-		case NS_KEY_UP:
-			dom_key = dom_string_ref(corestring_dom_ArrowUp);
-			break;
-		case NS_KEY_DOWN:
-			dom_key = dom_string_ref(corestring_dom_ArrowDown);
-			break;
-		case NS_KEY_PAGE_UP:
-			dom_key = dom_string_ref(corestring_dom_PageUp);
-			break;
-		case NS_KEY_PAGE_DOWN:
-			dom_key = dom_string_ref(corestring_dom_PageDown);
-			break;
-		case NS_KEY_TEXT_START:
-			dom_key = dom_string_ref(corestring_dom_Home);
-			break;
-		case NS_KEY_TEXT_END:
-			dom_key = dom_string_ref(corestring_dom_End);
-			break;
-		default:
-			dom_key = NULL;
-			break;
-		}
-	} else {
-		char utf8[6];
-		size_t length = utf8_from_ucs4(key, utf8);
-		utf8[length] = '\0';
-
-		exc = dom_string_create((const uint8_t *)utf8, strlen(utf8),
-				&dom_key);
-		if (exc != DOM_NO_ERR) {
-			return exc;
-		}
-	}
-
-	exc = dom_keyboard_event_create(&evt);
-	if (exc != DOM_NO_ERR) {
-		dom_string_unref(dom_key);
-		return false;
-	}
-
-	exc = dom_keyboard_event_init(evt, type, bubbles, cancelable, NULL,
-			dom_key, NULL, DOM_KEY_LOCATION_STANDARD, false,
-			false, false, false, false, false);
-	dom_string_unref(dom_key);
-	if (exc != DOM_NO_ERR) {
-		dom_event_unref(evt);
-		return false;
-	}
-
-	NSLOG(netsurf, INFO, "Dispatching '%*s' against %p",
-			(int)dom_string_length(type), dom_string_data(type), target);
-
-	result = fire_dom_event((dom_event *) evt, target);
-	dom_event_unref(evt);
-	return result;
-}
 
 /**
  * Perform post-box-creation conversion of a document
@@ -342,7 +223,7 @@ void (*port_web_font)(struct content *, const char *, int, bool,
     struct nsurl *);
 
 /** Tell about fonts of the page, they are loaded when they are needed */
-static void html_announce_fonts(html_content *htmlc)
+void html_announce_fonts(html_content *htmlc)
 {
 	css_select_font_faces_results *results = NULL;
 
@@ -475,14 +356,10 @@ void html_finish_conversion(html_content *htmlc)
 	 * adds a new stylesheet, and the stylesheet gets added after
 	 * the HTML content is initially finished.
 	 *
-	 * If we didn't do this, the HTML content would try to rebuild the
-	 * box tree for the html content when this new stylesheet is ready.
-	 * NetSurf has no concept of dynamically changing documents, so this
-	 * would break badly.
+	 * Boxes which exist already are made again by another way.
 	 */
 	if (htmlc->select_ctx != NULL) {
-		NSLOG(netsurf, INFO,
-				"Ignoring style change: NS layout is static.");
+		html_rebuild_later(htmlc, true);
 		return;
 	}
 
@@ -499,9 +376,8 @@ void html_finish_conversion(html_content *htmlc)
 	 * object, but with its target set to the Document object (and
 	 * the currentTarget set to the Window object)
 	 */
-	if (htmlc->jsthread != NULL) {
-		js_fire_event(htmlc->jsthread, "load", htmlc->document, NULL);
-	}
+	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
+			"load", NULL);
 
 	/* convert dom tree to box tree */
 	NSLOG(netsurf, INFO, "DOM to box (%p)", htmlc);
@@ -949,6 +825,43 @@ bool html_can_begin_conversion(html_content *htmlc)
 	return true;
 }
 
+/* exported function documented in html/private.h */
+nserror html_resolve_form(html_content *htmlc, struct form *f)
+{
+	nsurl *action;
+	nserror error;
+
+	/* Make all actions absolute */
+	if (f->action == NULL || f->action[0] == '\0') {
+		/* HTML5 4.10.22.3 step 9 */
+		nsurl *doc_addr = content_get_url(&htmlc->base);
+		error = nsurl_join(htmlc->base_url, nsurl_access(doc_addr),
+				&action);
+	} else {
+		error = nsurl_join(htmlc->base_url, f->action, &action);
+	}
+	if (error != NSERROR_OK) {
+		return error;
+	}
+
+	free(f->action);
+	f->action = strdup(nsurl_access(action));
+	nsurl_unref(action);
+	if (f->action == NULL) {
+		return NSERROR_NOMEM;
+	}
+
+	/* Ensure each form has a document encoding */
+	if (f->document_charset == NULL) {
+		f->document_charset = strdup(htmlc->encoding);
+		if (f->document_charset == NULL) {
+			return NSERROR_NOMEM;
+		}
+	}
+
+	return NSERROR_OK;
+}
+
 bool
 html_begin_conversion(html_content *htmlc)
 {
@@ -1019,6 +932,8 @@ html_begin_conversion(html_content *htmlc)
 	/* fire a simple event that bubbles named DOMContentLoaded at
 	 * the Document.
 	 */
+	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
+			"DOMContentLoaded", NULL);
 
 	/* get encoding */
 	if (htmlc->encoding == NULL) {
@@ -1066,50 +981,12 @@ html_begin_conversion(html_content *htmlc)
 	htmlc->forms = html_forms_get_forms(htmlc->encoding,
 			(dom_html_document *) htmlc->document);
 	for (f = htmlc->forms; f != NULL; f = f->prev) {
-		nsurl *action;
-
-		/* Make all actions absolute */
-		if (f->action == NULL || f->action[0] == '\0') {
-			/* HTML5 4.10.22.3 step 9 */
-			nsurl *doc_addr = content_get_url(&htmlc->base);
-			ns_error = nsurl_join(htmlc->base_url,
-					      nsurl_access(doc_addr),
-					      &action);
-		} else {
-			ns_error = nsurl_join(htmlc->base_url,
-					      f->action,
-					      &action);
-		}
-
+		ns_error = html_resolve_form(htmlc, f);
 		if (ns_error != NSERROR_OK) {
 			content_broadcast_error(&htmlc->base, ns_error, NULL);
 
 			dom_node_unref(html);
 			return false;
-		}
-
-		free(f->action);
-		f->action = strdup(nsurl_access(action));
-		nsurl_unref(action);
-		if (f->action == NULL) {
-			content_broadcast_error(&htmlc->base,
-						NSERROR_NOMEM,
-						NULL);
-
-			dom_node_unref(html);
-			return false;
-		}
-
-		/* Ensure each form has a document encoding */
-		if (f->document_charset == NULL) {
-			f->document_charset = strdup(htmlc->encoding);
-			if (f->document_charset == NULL) {
-				content_broadcast_error(&htmlc->base,
-							NSERROR_NOMEM,
-							NULL);
-				dom_node_unref(html);
-				return false;
-			}
 		}
 	}
 
@@ -1179,8 +1056,13 @@ static void html_reformat(struct content *c, int width, int height)
 	uint64_t ms_before;
 	uint64_t ms_after;
 	uint64_t ms_interval;
+	bool resized = htmlc->had_initial_layout &&
+			(c->available_width != htmlc->last_width ||
+			height != htmlc->last_height);
 
 	nsu_getmonotonic_ms(&ms_before);
+	htmlc->last_width = c->available_width;
+	htmlc->last_height = height;
 
 	htmlc->reflowing = true;
 
@@ -1222,6 +1104,54 @@ static void html_reformat(struct content *c, int width, int height)
 		ms_interval = nsoption_uint(min_reflow_period) * 10;
 	}
 	c->reformat_time = ms_after + ms_interval;
+
+	if (resized) {
+		/* Styles can depend on the size */
+		html_get_dimensions(htmlc);
+		html_rebuild_later(htmlc, false);
+		js_post_event(htmlc->jsthread, (dom_node *) htmlc->document,
+				"resize", NULL);
+	}
+}
+
+
+/* exported function documented in html/html.h */
+struct jsthread *html_get_scripts(struct hlcache_handle *h)
+{
+	html_content *html = (html_content *) hlcache_handle_get_content(h);
+
+	return html->jsthread;
+}
+
+
+/* exported function documented in html/private.h */
+void html_set_changed(html_content *htmlc, dom_node *node)
+{
+	if (htmlc->changed_node == node) {
+		return;
+	}
+	if (htmlc->changed_node != NULL) {
+		js_post_event(htmlc->jsthread, htmlc->changed_node, "change",
+				NULL);
+		dom_node_unref(htmlc->changed_node);
+	}
+	htmlc->changed_node = node != NULL ? dom_node_ref(node) : NULL;
+}
+
+
+/* exported function documented in netsurf_port.h */
+void port_scrolled(struct browser_window *bw)
+{
+	html_content *htmlc;
+
+	if (bw == NULL || bw->current_content == NULL ||
+			content_get_type(bw->current_content) != CONTENT_HTML) {
+		return;
+	}
+	htmlc = (html_content *) hlcache_handle_get_content(
+			bw->current_content);
+	js_post_event(htmlc->jsthread, (dom_node *) htmlc->document, "scroll",
+			NULL);
 }
 
 
@@ -1292,7 +1222,7 @@ static void html_destroy_frameset(struct content_html_frames *frameset)
 	}
 }
 
-static void html_destroy_iframe(struct content_html_iframe *iframe)
+void html_destroy_iframe(struct content_html_iframe *iframe)
 {
 	struct content_html_iframe *next;
 	next = iframe;
@@ -1329,6 +1259,8 @@ static void html_destroy(struct content *c)
 	struct form *f, *g;
 
 	NSLOG(netsurf, INFO, "content %p", c);
+
+	html_rebuild_cancel(html);
 
 	/* If we're still converting a layout, cancel it */
 	if (html->box_conversion_context != NULL) {
@@ -1479,6 +1411,8 @@ static nserror html_close(struct content *c)
 	html_content *htmlc = (html_content *) c;
 	nserror ret = NSERROR_OK;
 
+	html_rebuild_cancel(htmlc);
+	html_set_changed(htmlc, NULL);
 	selection_clear(htmlc->sel, false);
 
 	/* clear the html content reference to the browser window */

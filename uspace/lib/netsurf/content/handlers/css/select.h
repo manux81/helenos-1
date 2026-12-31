@@ -59,4 +59,11 @@ css_error named_ancestor_node(void *pw, void *node,
 
 css_error node_is_visited(void *pw, void *node, bool *match);
 
+/**
+ * Forget what was remembered about a node when its style was selected.
+ *
+ * \param n  Element whose style is going to be selected again
+ */
+void nscss_forget_node(dom_node *n);
+
 #endif

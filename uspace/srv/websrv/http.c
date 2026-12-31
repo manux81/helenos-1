@@ -97,6 +97,12 @@ typedef struct request {
 	char *target;
 	strbuf_t headers;
 	bool post;
+	/** Method of a script or @c NULL */
+	char *method;
+	/** Function of a script, its request does not belong to NetSurf */
+	void (*answered)(void *, const port_answer_t *);
+	void *answered_arg;
+	bool script;
 	char *body;
 	size_t body_size;
 	bool only_2xx;
@@ -167,6 +173,7 @@ static void request_free(request_t *r)
 		nsurl_unref(r->url);
 	free(r->host);
 	free(r->target);
+	free(r->method);
 	strbuf_free(&r->headers);
 	free(r->body);
 	strbuf_free(&r->answer);
@@ -318,7 +325,8 @@ static void set_error(request_t *r, const char *text)
 static https_t *exchange(request_t *r)
 {
 	char error[256] = "";
-	const char *method = r->post ? "POST" : "GET";
+	const char *method = r->method != NULL ? r->method :
+	    r->post ? "POST" : "GET";
 
 	for (int attempt = 0; attempt < 2; attempt++) {
 		https_t *https = attempt == 0 ? take_idle(r) : NULL;
@@ -392,7 +400,12 @@ static errno_t receive(request_t *r, https_t *https)
 		trace_request(r->trace)->size += n;
 		add_block(r, buffer, n);
 		engine_wake();
-		while (r->waiting > max_waiting && !r->cancel)
+		/* Scripts get everything at once */
+		if (r->script && r->waiting > max_expanded) {
+			rc = ELIMIT;
+			break;
+		}
+		while (!r->script && r->waiting > max_waiting && !r->cancel)
 			fibril_usleep(10000);
 	}
 	free(buffer);
@@ -418,6 +431,47 @@ static errno_t receive(request_t *r, https_t *https)
 	return rc;
 }
 
+/** Give the answer to a script. */
+static void script_answered(void *arg)
+{
+	request_t *r = arg;
+	port_answer_t answer = {
+		.status = r->status,
+		.error = r->error
+	};
+	strbuf_t headers = { 0 };
+	uint8_t *data = NULL;
+	size_t size = 0;
+
+	if (r->answered == NULL) {
+		request_free(r);
+		return;
+	}
+	if (r->error == NULL) {
+		data = malloc(r->waiting + 1);
+		if (data == NULL)
+			answer.error = "There is not enough memory";
+	}
+	for (block_t *b = r->first; data != NULL && b != NULL; b = b->next) {
+		memcpy(data + size, b->data, b->size);
+		size += b->size;
+	}
+	for (size_t i = 0; i < r->answer.len;
+	    i += str_size(r->answer.str + i) + 1)
+		strbuf_printf(&headers, "%s\r\n", r->answer.str + i);
+	/* on_header() does not keep it with others */
+	if (r->location != NULL && strstr(strbuf_get(&headers),
+	    "Location:") == NULL)
+		strbuf_printf(&headers, "Location: %s\r\n", r->location);
+	answer.headers = strbuf_get(&headers);
+	answer.data = data;
+	answer.size = size;
+	r->answered(r->answered_arg, &answer);
+	free(data);
+	strbuf_free(&headers);
+	request_free(r);
+}
+
 static errno_t request_fibril(void *arg)
 {
 	request_t *r = arg;
@@ -431,7 +485,7 @@ static errno_t request_fibril(void *arg)
 		/* NetSurf stops requests that go elsewhere, so wait for their
 		 * short end to keep the connection
 		 */
-		if (r->status / 100 == 3) {
+		if (r->status / 100 == 3 && !r->script) {
 			rc = receive(r, https);
 			free_blocks(r);
 			r->have_headers = true;
@@ -440,8 +494,9 @@ static errno_t request_fibril(void *arg)
 			engine_wake();
 			rc = receive(r, https);
 		}
-		if (rc != EOK && !r->cancel && r->first == NULL &&
-		    r->waiting == 0 && !r->told_headers)
+		if (rc != EOK && !r->cancel && (r->script ||
+		    (r->first == NULL && r->waiting == 0 &&
+		    !r->told_headers)))
 			set_error(r, https_error(https));
 		if (r->cancel)
 			https_close(https);
@@ -451,6 +506,10 @@ static errno_t request_fibril(void *arg)
 	trace_request_end(r->trace, r->cancel ? "Stopped" : r->error);
 	r->running = false;
 	r->done = true;
+	if (r->script) {
+		(void) engine_schedule(0, script_answered, r);
+		return EOK;
+	}
 	if (r->orphan)
 		request_free(r);
 	engine_wake();
@@ -550,14 +609,44 @@ static bool split_url(request_t *r)
 	return r->host != NULL && r->target != NULL && r->target[0] == '/';
 }
 
+/** Start the header of a request. */
+static void add_common_headers(request_t *r, const char *accept)
+{
+	bool v6 = str_chr(r->host, ':') != NULL;
+
+	strbuf_printf(&r->headers, "Host: %s%s%s", v6 ? "[" : "", r->host,
+	    v6 ? "]" : "");
+	if (r->port != (r->plain ? 80 : 443))
+		strbuf_printf(&r->headers, ":%u", r->port);
+	strbuf_printf(&r->headers, "\r\nUser-Agent: %s\r\n%s"
+	    "Accept-Language: en, it;q=0.8, *;q=0.5\r\n",
+	    user_agent_string(), accept);
+}
+
+/** Add cookies and the name of the user. */
+static void add_credentials(request_t *r)
+{
+	char *cookie = urldb_get_cookie(r->url, true);
+	const char *auth = urldb_get_auth_details(r->url, NULL);
+	uint8_t *text = NULL;
+	size_t size = 0;
+
+	if (cookie != NULL && cookie[0] != '\0')
+		strbuf_printf(&r->headers, "Cookie: %s\r\n", cookie);
+	free(cookie);
+	if (auth != NULL && nsu_base64_encode_alloc((const uint8_t *) auth,
+	    str_size(auth), &text, &size) == NSUERROR_OK) {
+		strbuf_printf(&r->headers, "Authorization: Basic %.*s\r\n",
+		    (int) size, (char *) text);
+		free(text);
+	}
+}
+
 static void *http_setup(struct fetch *fetch, nsurl *url, bool only_2xx,
     bool downgrade, const char *post,
     const struct fetch_multipart_data *form, const char **headers)
 {
 	request_t *r = calloc(1, sizeof(request_t));
-	const char *auth;
-	char *cookie;
-	bool v6;
 
 	(void) downgrade;
 	if (r == NULL)
@@ -569,35 +658,12 @@ static void *http_setup(struct fetch *fetch, nsurl *url, bool only_2xx,
 		request_free(r);
 		return NULL;
 	}
-	v6 = str_chr(r->host, ':') != NULL;
-	strbuf_printf(&r->headers, "Host: %s%s%s", v6 ? "[" : "", r->host,
-	    v6 ? "]" : "");
-	if (r->port != (r->plain ? 80 : 443))
-		strbuf_printf(&r->headers, ":%u", r->port);
-	strbuf_printf(&r->headers, "\r\nUser-Agent: %s\r\n"
-	    "Accept: text/html,text/css,image/png,image/jpeg,image/gif,"
-	    "*/*;q=0.8\r\nAccept-Language: en, it;q=0.8, *;q=0.5\r\n",
-	    user_agent_string());
+	add_common_headers(r, "Accept: text/html,text/css,image/png,"
+	    "image/jpeg,image/gif,*/*;q=0.8\r\n");
 	for (; *headers != NULL; headers++)
 		strbuf_printf(&r->headers, "%s\r\n", *headers);
 
-	cookie = urldb_get_cookie(url, true);
-	if (cookie != NULL && cookie[0] != '\0')
-		strbuf_printf(&r->headers, "Cookie: %s\r\n", cookie);
-	free(cookie);
-	auth = urldb_get_auth_details(url, NULL);
-	if (auth != NULL) {
-		uint8_t *text = NULL;
-		size_t size = 0;
-
-		if (nsu_base64_encode_alloc((const uint8_t *) auth,
-		    str_size(auth), &text, &size) == NSUERROR_OK) {
-			strbuf_printf(&r->headers, "Authorization: Basic "
-			    "%.*s\r\n", (int) size, (char *) text);
-			free(text);
-		}
-	}
-
+	add_credentials(r);
 	if (post != NULL) {
 		r->post = true;
 		r->body = str_dup(post);
@@ -861,6 +927,69 @@ static void http_finalise(lwc_string *scheme)
 	(void) scheme;
 }
 
+/** Start a request of a script. */
+static void *start_script_request(nsurl *url, const char *method,
+    const char *headers, const uint8_t *data, size_t size, bool credentials,
+    void (*answered)(void *, const port_answer_t *), void *arg)
+{
+	request_t *r;
+	fid_t fibril;
+
+	if (!http_acceptable(url))
+		return NULL;
+	r = calloc(1, sizeof(request_t));
+	if (r == NULL)
+		return NULL;
+	r->script = true;
+	r->answered = answered;
+	r->answered_arg = arg;
+	r->url = nsurl_ref(url);
+	r->method = str_dup(method);
+	if (r->method == NULL || !split_url(r)) {
+		request_free(r);
+		return NULL;
+	}
+	add_common_headers(r, strcasestr(headers, "Accept:") == NULL ?
+	    "Accept: */*\r\n" : "");
+	strbuf_add(&r->headers, headers);
+	if (credentials)
+		add_credentials(r);
+	if (data != NULL) {
+		r->body = malloc(size + 1);
+		if (r->body != NULL) {
+			memcpy(r->body, data, size);
+			r->body_size = size;
+		}
+	}
+	fibril = fibril_create(request_fibril, r);
+	if (r->headers.failed || (data != NULL && r->body == NULL) ||
+	    fibril == 0) {
+		if (fibril != 0)
+			fibril_destroy(fibril);
+		request_free(r);
+		return NULL;
+	}
+	r->trace = trace_request_add(nsurl_access(url), str_cmp(method,
+	    "GET") != 0);
+	r->running = true;
+	fibril_add_ready(fibril);
+	return r;
+}
+
+/** The answer is not needed, but the fibril has to end first. */
+static void cancel_script_request(void *arg)
+{
+	request_t *r = arg;
+
+	r->answered = NULL;
+	r->cancel = true;
+}
+
+static bool get_random(uint8_t *data, size_t size)
+{
+	return https_random(data, size) == EOK;
+}
+
 nserror http_register(void)
 {
 	static const struct fetcher_operation_table ops = {
@@ -875,8 +1004,11 @@ nserror http_register(void)
 	};
 	nserror ret;
 
+	port_random = get_random;
 	if ((setup.flags & WEBVIEW_NETWORK) == 0)
 		return NSERROR_OK;
+	port_request_start = start_script_request;
+	port_request_cancel = cancel_script_request;
 	ret = fetcher_add(lwc_string_ref(corestring_lwc_http), &ops);
 	if (ret == NSERROR_OK)
 		ret = fetcher_add(lwc_string_ref(corestring_lwc_https), &ops);

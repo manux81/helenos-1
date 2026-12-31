@@ -87,6 +87,14 @@ bool html_css_saw_insecure_stylesheets(struct html_content *htmlc);
 bool html_css_process_link(struct html_content *htmlc, dom_node *node);
 
 /**
+ * See which style sheets are in the document now.
+ *
+ * \param c The HTML content.
+ * \return true if they are not the same as the last time.
+ */
+bool html_css_sheets_changed(struct html_content *c);
+
+/**
  * process a css style dom node 
  *
  * \param htmlc The HTML content.

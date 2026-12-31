@@ -36,6 +36,8 @@
 #include "netsurf/browser_window.h"
 #include "content/hlcache.h"
 #include "content/urldb.h"
+#include "html/html.h"
+#include "javascript/js.h"
 #include "netsurf/bitmap.h"
 #include "utils/corestrings.h"
 
@@ -510,6 +512,31 @@ void browser_window_history_destroy(struct browser_window *bw)
 
 
 
+/** Get the scripts of the page in a window. */
+static struct jsthread *get_scripts(struct browser_window *bw)
+{
+	if (bw == NULL || bw->current_content == NULL ||
+	    content_get_type(bw->current_content) != CONTENT_HTML) {
+		return NULL;
+	}
+
+	return html_get_scripts(bw->current_content);
+}
+
+
+/** Pages can add states to the history without loading anything. */
+static bool can_move_in_page(struct browser_window *bw, int count)
+{
+	return js_ask(get_scripts(bw), "canMove", count);
+}
+
+
+static bool move_in_page(struct browser_window *bw, int count)
+{
+	return js_ask(get_scripts(bw), "moveState", count);
+}
+
+
 /* exported interface documented in desktop/browser_history.h */
 nserror browser_window_history_back(struct browser_window *bw, bool new_window)
 {
@@ -531,6 +558,9 @@ nserror browser_window_history_back(struct browser_window *bw, bool new_window)
 		}
 	}
 
+	if (!new_window && move_in_page(bw, -1)) {
+		return NSERROR_OK;
+	}
 	if (!bw || !bw->history || !bw->history->current ||
 	    !bw->history->current->back) {
 		return NSERROR_BAD_PARAMETER;
@@ -545,6 +575,9 @@ nserror browser_window_history_back(struct browser_window *bw, bool new_window)
 nserror browser_window_history_forward(struct browser_window *bw,
 				       bool new_window)
 {
+	if (!new_window && move_in_page(bw, 1)) {
+		return NSERROR_OK;
+	}
 	if (!bw || !bw->history || !bw->history->current ||
 	    !bw->history->current->forward_pref) {
 		return NSERROR_BAD_PARAMETER;
@@ -557,15 +590,16 @@ nserror browser_window_history_forward(struct browser_window *bw,
 /* exported interface documented in desktop/browser_history.h */
 bool browser_window_history_back_available(struct browser_window *bw)
 {
-	return (bw && bw->history && bw->history->current &&
-			bw->history->current->back);
+	return can_move_in_page(bw, -1) || (bw && bw->history &&
+			bw->history->current && bw->history->current->back);
 }
 
 
 /* exported interface documented in desktop/browser_history.h */
 bool browser_window_history_forward_available(struct browser_window *bw)
 {
-	return (bw && bw->history && bw->history->current &&
+	return can_move_in_page(bw, 1) || (bw && bw->history &&
+			bw->history->current &&
 			bw->history->current->forward_pref);
 }
 

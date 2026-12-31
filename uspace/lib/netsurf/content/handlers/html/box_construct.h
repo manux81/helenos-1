@@ -85,6 +85,15 @@ nserror dom_to_box(struct dom_node *n, struct html_content *c, box_construct_com
 
 
 /**
+ * Construct a box tree from a dom at once.
+ *
+ * The arguments are the same as of dom_to_box(), the callback is called before
+ * it returns.
+ */
+nserror dom_to_box_now(struct dom_node *n, struct html_content *c, box_construct_complete_cb cb, void **box_conversion_context);
+
+
+/**
  * aborts any ongoing box construction
  */
 nserror cancel_dom_to_box(void *box_conversion_context);

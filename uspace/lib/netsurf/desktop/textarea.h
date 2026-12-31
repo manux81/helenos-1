@@ -232,6 +232,14 @@ const char * textarea_data(struct textarea *ta, unsigned int *len);
  */
 bool textarea_set_caret(struct textarea *ta, int caret);
 
+/**
+ * Get the caret's position
+ *
+ * \param ta Text area
+ * \return 0-based byte offset of caret location, or -1 on error
+ */
+int textarea_get_caret(struct textarea *ta);
+
 
 /**
  * Handle redraw requests for text areas

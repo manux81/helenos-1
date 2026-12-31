@@ -52,6 +52,7 @@
 #include "desktop/scrollbar.h"
 #include "desktop/textarea.h"
 
+#include "javascript/js.h"
 #include "html/html.h"
 #include "html/private.h"
 #include "html/layout.h"
@@ -1385,6 +1386,9 @@ form__select_process_selection(html_content *html,
 	inline_box->width = control->box->width;
 
 	html__redraw_a_box(html, control->box);
+
+	js_post_event(html->jsthread, control->node, "input", NULL);
+	js_post_event(html->jsthread, control->node, "change", NULL);
 
 	return ret;
 }

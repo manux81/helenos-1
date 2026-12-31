@@ -113,4 +113,20 @@ int html_object_width(const struct css_unit_ctx *unit_len_ctx,
 int html_object_height(const struct css_unit_ctx *unit_len_ctx,
 		struct hlcache_handle *object);
 
+/**
+ * Free objects which no new box has used.
+ *
+ * \param html  Page whose boxes were made again
+ */
+void html_object_free_old_objects(struct html_content *html);
+
+/**
+ * Free all objects after boxes could not be made again.
+ *
+ * Old boxes stay, but their pictures were used by the new ones.
+ *
+ * \param html  Page whose boxes were not made again
+ */
+void html_object_return_objects(struct html_content *html);
+
 #endif
