@@ -179,6 +179,11 @@ void *(*port_request_start)(struct nsurl *, const char *, const char *,
     const uint8_t *, size_t, bool, void (*)(void *, const port_answer_t *),
     void *);
 void (*port_request_cancel)(void *);
+void *(*port_socket_start)(struct nsurl *, const char *, const char *,
+    port_socket_cb_t, void *);
+bool (*port_socket_send)(void *, bool, const uint8_t *, size_t);
+void (*port_socket_close)(void *, int, const char *);
+void (*port_socket_drop)(void *);
 bool (*port_random)(uint8_t *, size_t);
 
 /** Schedule a timer of a page, it can be less important than others. */

@@ -280,8 +280,6 @@ void html_announce_fonts(html_content *htmlc)
 				continue;
 			if (format == CSS_FONT_FACE_FORMAT_UNSPECIFIED &&
 					(strstr(lwc_string_data(location),
-					".woff2") != NULL ||
-					strstr(lwc_string_data(location),
 					".eot") != NULL ||
 					strstr(lwc_string_data(location),
 					".svg") != NULL))

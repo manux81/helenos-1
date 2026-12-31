@@ -14,6 +14,73 @@
 #include "parse/properties/utils.h"
 
 /**
+ * Find a color instead of a gradient, because gradients are not drawn.
+ *
+ * It is the average of all colors which are not transparent. Without it text
+ * which needs a dark background could not be read.
+ *
+ * \param ctx  Position of the first token, moved after the last one
+ * \return false if there is no gradient, or a picture is under it
+ */
+static bool gradient_color(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, uint32_t *result)
+{
+	int32_t pos = *ctx;
+	uint32_t sum[3] = { 0, 0, 0 };
+	unsigned int count = 0;
+	bool gradient = false;
+	const css_token *token;
+
+	while ((token = parserutils_vector_peek(vector, pos)) != NULL &&
+			!tokenIsChar(token, '!') && !tokenIsChar(token, ';')) {
+		int32_t after = pos;
+		uint16_t value;
+		uint32_t color;
+
+		if (token->type == CSS_TOKEN_URI) {
+			return false;
+		}
+		if (token->type == CSS_TOKEN_FUNCTION) {
+			size_t size = lwc_string_length(token->idata);
+
+			if (size >= 8 && strncasecmp(lwc_string_data(
+					token->idata) + size - 8, "gradient",
+					8) == 0) {
+				gradient = true;
+				parserutils_vector_iterate(vector, &pos);
+				continue;
+			}
+		}
+		if (gradient && token->type != CSS_TOKEN_S &&
+				css__parse_colour_specifier(c, vector, &after,
+				&value, &color) == CSS_OK && after > pos) {
+			if (value != COLOR_CURRENT_COLOR &&
+					value != COLOR_TRANSPARENT &&
+					color >> 24 >= 0xe0) {
+				for (int i = 0; i < 3; i++) {
+					sum[i] += color >> (8 * i) & 0xff;
+				}
+				count++;
+			}
+			pos = after;
+			continue;
+		}
+		parserutils_vector_iterate(vector, &pos);
+	}
+	if (!gradient || count == 0) {
+		return false;
+	}
+	*result = 0xff000000;
+	for (int i = 0; i < 3; i++) {
+		*result |= sum[i] / count << (8 * i);
+	}
+	*ctx = pos;
+
+	return true;
+}
+
+
+/**
  * Parse background
  *
  * \param c	  Parsing context
@@ -48,6 +115,7 @@ css_error css__parse_background(css_language *c,
 	css_style * repeat_style;
 	css_style * size_style;
 	enum flag_value flag_value;
+	uint32_t average;
 
 	/* Firstly, handle inherit */
 	token = parserutils_vector_peek(vector, *ctx);
@@ -135,6 +203,19 @@ css_error css__parse_background(css_language *c,
 		return error;
 	}
 
+	if (gradient_color(c, vector, ctx, &average)) {
+		error = css__stylesheet_style_appendOPV(color_style,
+				CSS_PROP_BACKGROUND_COLOR, 0,
+				BACKGROUND_COLOR_SET);
+		if (error == CSS_OK) {
+			error = css__stylesheet_style_append(color_style,
+					average);
+		}
+		if (error != CSS_OK) {
+			goto css__parse_background_cleanup;
+		}
+		color = false;
+	} else
 	/* Attempt to parse the various longhand properties */
 	do {
 		prev_ctx = *ctx;

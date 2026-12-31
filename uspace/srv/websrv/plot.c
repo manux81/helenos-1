@@ -53,6 +53,7 @@
 #include <vgfx/path.h>
 #include <vgfx/stroke.h>
 #include "server.h"
+#include "webfont.h"
 
 #include "netsurf/browser.h"
 #include "netsurf_port.h"
@@ -91,6 +92,8 @@ typedef struct {
 	vgfx_font_t *font;
 	vgfx_fix_t size;
 	unsigned style;
+	/** Glyphs for more letters or @c NULL */
+	const ligatures_t *ligatures;
 } face_t;
 
 static glyph_t *glyphs[glyph_buckets];
@@ -120,7 +123,9 @@ static bool get_face(const plot_font_style_t *style, face_t *face)
 	bool italic = slant;
 
 	face->style = 0;
-	face->font = webfont_find(style->families, &weight, &italic);
+	face->ligatures = NULL;
+	face->font = webfont_find(style->families, &weight, &italic,
+	    &face->ligatures);
 	if (face->font != NULL) {
 		if (slant && !italic)
 			face->style |= style_slant;
@@ -156,8 +161,12 @@ static bool next_glyph(const face_t *face, const char *text, size_t size,
 	if (c == 0xad || c == 0x200b || c == 0x200c || c == 0x200d ||
 	    c == 0xfeff)
 		return false;
-	if (vgfx_font_map(face->font, c, glyph) == EOK)
+	if (vgfx_font_map(face->font, c, glyph) == EOK) {
+		if (face->ligatures != NULL)
+			ligatures_apply(face->ligatures, face->font, text,
+			    size, pos, glyph);
 		return true;
+	}
 	/* Pictures from a font that is not here */
 	if (c >= 0xe000 && c <= 0xf8ff)
 		return false;
@@ -867,6 +876,9 @@ static nserror plot_text(const struct redraw_context *ctx,
 
 	if (!get_face(style, &face))
 		return NSERROR_INVALID;
+	if (face.ligatures != NULL)
+		y += (int64_t) face.size * ligatures_shift(face.ligatures) /
+		    1000 >> vgfx_fix_shift;
 	/* The line is not visible */
 	if (t->pixels != NULL && (y + (face.size >> vgfx_fix_shift) <
 	    t->clip.y0 || y - 2 * (face.size >> vgfx_fix_shift) >

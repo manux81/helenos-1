@@ -189,6 +189,8 @@ define(CustomEvent.prototype, {
 	} });
 const MessageEvent = eventClass('MessageEvent', Event, { data: null,
 	origin: '', lastEventId: '', source: null, ports: [] });
+const CloseEvent = eventClass('CloseEvent', Event, { wasClean: false,
+	code: 0, reason: '' });
 const ErrorEvent = eventClass('ErrorEvent', Event, { message: '',
 	filename: '', lineno: 0, colno: 0, error: null });
 const PromiseRejectionEvent = eventClass('PromiseRejectionEvent', Event,
@@ -3272,6 +3274,106 @@ const fetch = (input, init) => new Promise((resolve, reject) => {
 	signal.addEventListener('abort', abort);
 });
 
+/** Connection for messages in both directions */
+class WebSocket extends EventTarget {
+	#id = 0; #state = 0; #url; #protocol = ''; #asked = false; #type = 'blob';
+	constructor(url, protocols = []) {
+		super();
+		const u = tryURL(String(url), ns.url(true));
+		const list = typeof protocols === 'string' ? [protocols] :
+			[...protocols].map(String);
+		if (!u) throw new DOMException('Invalid URL', 'SyntaxError');
+		const http = u.href.replace(/^ws/, 'http');
+		if (!/^https?:/.test(http) || u.href.includes('#')) {
+			throw new DOMException('The address is not for a WebSocket',
+				'SyntaxError');
+		}
+		if (list.some((p, i) => !/^[!#-'*+.0-9A-Z^_`a-z|~-]+$/.test(p) ||
+				list.indexOf(p) !== i)) {
+			throw new DOMException('Invalid protocol', 'SyntaxError');
+		}
+		if (ns.url(false).startsWith('https:') &&
+				!http.startsWith('https:')) {
+			throw new DOMException('A page with https needs wss',
+				'SecurityError');
+		}
+		this.#url = http.replace(/^http/, 'ws');
+		this.#id = ns.socket(http, list.join(', '), (type, code, data) =>
+			this.#event(type, code, data));
+		if (!this.#id) {
+			window.setTimeout(() => this.#event(3, 1006,
+				'It is not possible'), 0);
+		}
+	}
+	#event(type, code, data) {
+		if (type === 0) {
+			this.#state = 1;
+			this.#protocol = data;
+			fire(this, 'open', Event, { bubbles: false });
+		} else if (type === 3) {
+			const failed = this.#state === 0 || (code === 1006 &&
+				!this.#asked);
+			if (this.#state === 0 && data) {
+				console.error('WebSocket ' + this.#url + ': ' + data);
+				data = '';
+			}
+			this.#state = 3;
+			this.#id = 0;
+			if (failed) fire(this, 'error', Event, { bubbles: false });
+			fire(this, 'close', CloseEvent, { bubbles: false, code,
+				reason: data, wasClean: code !== 1006 });
+		} else if (this.#state === 1) {
+			fire(this, 'message', MessageEvent, { bubbles: false,
+				origin: new URL(this.#url).origin,
+				data: type === 1 || this.#type === 'arraybuffer' ? data :
+					new Blob([data]) });
+		}
+	}
+	get url() { return this.#url; }
+	get readyState() { return this.#state; }
+	get protocol() { return this.#protocol; }
+	get extensions() { return ''; }
+	get bufferedAmount() { return 0; }
+	get binaryType() { return this.#type; }
+	set binaryType(v) {
+		if (v === 'blob' || v === 'arraybuffer') this.#type = v;
+	}
+	send(data) {
+		if (this.#state === 0) {
+			throw new DOMException('It is not connected yet',
+				'InvalidStateError');
+		}
+		if (this.#state !== 1) return;
+		if (data instanceof Blob) {
+			data.arrayBuffer().then((b) => this.send(b));
+		} else if (ArrayBuffer.isView(data)) {
+			ns.socketSend(this.#id, data.buffer.slice(data.byteOffset,
+				data.byteOffset + data.byteLength));
+		} else {
+			ns.socketSend(this.#id, data instanceof ArrayBuffer ? data :
+				String(data));
+		}
+	}
+	close(code, reason = '') {
+		if (code !== undefined && code !== 1000 &&
+				!(code >= 3000 && code < 5000)) {
+			throw new DOMException('Invalid code', 'InvalidAccessError');
+		}
+		if (this.#state >= 2) return;
+		this.#state = 2;
+		this.#asked = true;
+		ns.socketClose(this.#id, code === undefined ? 1005 : code,
+			String(reason));
+	}
+}
+for (const [i, name] of ['CONNECTING', 'OPEN', 'CLOSING',
+		'CLOSED'].entries()) {
+	for (const to of [WebSocket, WebSocket.prototype]) {
+		Object.defineProperty(to, name, { value: i, enumerable: true });
+	}
+}
+handlers(WebSocket.prototype, ['open', 'message', 'error', 'close']);
+
 class XMLHttpRequestEventTarget extends EventTarget {}
 handlers(XMLHttpRequestEventTarget.prototype, ['loadstart', 'progress',
 	'abort', 'error', 'load', 'timeout', 'loadend']);
@@ -4240,7 +4342,7 @@ const WebAssembly = {
 	instantiate: async () => { throw noModule(); } };
 expose({ WebAssembly, EventTarget, Event, UIEvent, MouseEvent, PointerEvent, WheelEvent,
 	DragEvent, KeyboardEvent, FocusEvent, InputEvent, CompositionEvent,
-	CustomEvent, MessageEvent, ErrorEvent, PromiseRejectionEvent,
+	CustomEvent, MessageEvent, CloseEvent, WebSocket, ErrorEvent, PromiseRejectionEvent,
 	PopStateEvent, HashChangeEvent, ProgressEvent, SubmitEvent,
 	StorageEvent, TransitionEvent, AnimationEvent, PageTransitionEvent,
 	MediaQueryListEvent, DOMException, AbortController, AbortSignal, Node,
@@ -4256,6 +4358,11 @@ expose({ WebAssembly, EventTarget, Event, UIEvent, MouseEvent, PointerEvent, Whe
 	Storage, Document, HTMLDocument, DOMParser, XMLSerializer, TreeWalker,
 	NodeIterator, NodeFilter, Range, Selection, Window, Performance,
 	Navigator, Crypto, MediaQueryList, console, atob, btoa,
+	Audio: function Audio(src) {
+		const n = document.createElement('audio');
+		if (src !== undefined) n.src = src;
+		return n;
+	},
 	Image: function Image(width, height) {
 		const n = document.createElement('img');
 		if (width !== undefined) n.width = width;

@@ -49,6 +49,19 @@ void *js_request_start(struct nsurl *page, const char *method,
 		size_t size, int credentials, qjs_answer_cb_t cb, void *arg);
 
 /**
+ * Open a socket if the page can do it.
+ *
+ * \param page       Address of the page
+ * \param url        Address with http or https
+ * \param protocols  Protocols divided by commas
+ * \param cb         Function which gets events
+ * \param arg        Argument for it
+ * \return Socket or NULL if it was refused
+ */
+void *js_socket_start(struct nsurl *page, const char *url,
+		const char *protocols, qjs_socket_cb_t cb, void *arg);
+
+/**
  * Stop a request, its function is not called any more.
  */
 void js_request_cancel(void *request);

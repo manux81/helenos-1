@@ -927,6 +927,37 @@ static void http_finalise(lwc_string *scheme)
 	(void) scheme;
 }
 
+/** Get everything needed for a connection to an address. */
+bool http_prepare(nsurl *url, http_target_t *target)
+{
+	request_t r = { .url = url };
+	bool result = http_acceptable(url) && split_url(&r);
+
+	if (result) {
+		add_common_headers(&r, "");
+		add_credentials(&r);
+		target->host = r.host;
+		target->port = r.port;
+		target->plain = r.plain;
+		target->target = r.target;
+		target->headers = r.headers.str;
+		result = !r.headers.failed && target->headers != NULL;
+	}
+	if (!result) {
+		free(r.host);
+		free(r.target);
+		strbuf_free(&r.headers);
+	}
+	return result;
+}
+
+void http_target_fini(http_target_t *target)
+{
+	free(target->host);
+	free(target->target);
+	free(target->headers);
+}
+
 /** Start a request of a script. */
 static void *start_script_request(nsurl *url, const char *method,
     const char *headers, const uint8_t *data, size_t size, bool credentials,
@@ -1009,6 +1040,7 @@ nserror http_register(void)
 		return NSERROR_OK;
 	port_request_start = start_script_request;
 	port_request_cancel = cancel_script_request;
+	socket_register();
 	ret = fetcher_add(lwc_string_ref(corestring_lwc_http), &ops);
 	if (ret == NSERROR_OK)
 		ret = fetcher_add(lwc_string_ref(corestring_lwc_https), &ops);

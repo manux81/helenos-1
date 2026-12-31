@@ -188,6 +188,16 @@ typedef struct {
 	char *downloads;
 } setup_t;
 
+/** Where a request goes */
+typedef struct {
+	char *host;
+	uint16_t port;
+	bool plain;
+	char *target;
+	/** Lines with usual headers and cookies */
+	char *headers;
+} http_target_t;
+
 extern setup_t setup;
 
 /* engine.c */
@@ -264,6 +274,11 @@ extern nserror picture_init(void);
 
 /* http.c */
 extern nserror http_register(void);
+extern bool http_prepare(struct nsurl *, http_target_t *);
+extern void http_target_fini(http_target_t *);
+
+/* socket.c */
+extern void socket_register(void);
 extern nserror file_register(void);
 
 /* trace.c */
@@ -295,7 +310,9 @@ extern errno_t inspect_fill(struct gui_window *, unsigned, const char *);
 
 /* export.c */
 extern void webfont_init(void);
-extern vgfx_font_t *webfont_find(lwc_string *const *, int *, bool *);
+struct ligatures;
+extern vgfx_font_t *webfont_find(lwc_string *const *, int *, bool *,
+    const struct ligatures **);
 
 extern errno_t export_pdf(struct gui_window *, const char *);
 

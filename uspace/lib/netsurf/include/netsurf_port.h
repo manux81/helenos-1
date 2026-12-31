@@ -97,6 +97,33 @@ extern void *(*port_request_start)(struct nsurl *, const char *, const char *,
     void *);
 /** The function is not called any more. */
 extern void (*port_request_cancel)(void *);
+
+/** What happens to a connection of a WebSocket */
+typedef enum {
+	/** Connected, data are the chosen protocol */
+	port_socket_open,
+	port_socket_text,
+	port_socket_binary,
+	/** The end, the number is the code and data are the reason */
+	port_socket_closed
+} port_socket_event_t;
+
+typedef void (*port_socket_cb_t)(void *, port_socket_event_t, int,
+    const uint8_t *, size_t);
+
+/** Connect to an address with http or https instead of ws and wss.
+ *
+ * Next arguments are protocols divided by commas and the origin of the page.
+ * Nothing is valid after the function got port_socket_closed.
+ */
+extern void *(*port_socket_start)(struct nsurl *, const char *, const char *,
+    port_socket_cb_t, void *);
+/** Send a message, it is a text if the argument is true. */
+extern bool (*port_socket_send)(void *, bool, const uint8_t *, size_t);
+/** Close the connection, its function is still called. */
+extern void (*port_socket_close)(void *, int, const char *);
+/** Close it at once, the function is not called any more. */
+extern void (*port_socket_drop)(void *);
 /** Get random bytes which can not be guessed. */
 extern bool (*port_random)(uint8_t *, size_t);
 /** A window was scrolled. */

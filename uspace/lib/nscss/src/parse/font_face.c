@@ -84,6 +84,10 @@ static css_error font_face_src_parse_format(css_language *c,
 				c->strings[WOFF], &match) == lwc_error_ok &&
 				match) {
 		    	*format |= CSS_FONT_FACE_FORMAT_WOFF;
+		} else if (lwc_string_length(token->idata) == 5 &&
+				strncasecmp(lwc_string_data(token->idata),
+				"woff2", 5) == 0) {
+			*format |= CSS_FONT_FACE_FORMAT_WOFF;
 		} else if ((lwc_string_isequal(token->idata,
 				c->strings[TRUETYPE], &match) == lwc_error_ok &&
 				match) ||

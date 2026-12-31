@@ -626,3 +626,31 @@ void js_request_cancel(void *request)
 	}
 	free_request(r);
 }
+
+
+/* exported function documented in request.h */
+void *js_socket_start(struct nsurl *page, const char *url,
+		const char *protocols, qjs_socket_cb_t cb, void *arg)
+{
+	request_t r = { .page = page };
+	nsurl *to = NULL;
+	char *origin;
+	void *socket = NULL;
+
+	/* A safe page can not use a line which others read */
+	if (port_socket_start == NULL ||
+			(strncmp(nsurl_access(page), "https:", 6) == 0 &&
+			strncmp(url, "https:", 6) != 0) ||
+			nsurl_create(url, &to) != NSERROR_OK) {
+		return NULL;
+	}
+	origin = get_origin(&r);
+	if (is_http(to) && origin != NULL) {
+		socket = port_socket_start(to, protocols, origin,
+				(port_socket_cb_t) cb, arg);
+	}
+	free(origin);
+	nsurl_unref(to);
+
+	return socket;
+}

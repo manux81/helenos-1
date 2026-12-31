@@ -21,6 +21,7 @@
  * Scripts of a page: running them, timers, requests and modules.
  */
 
+#include <netsurf_port.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -386,15 +387,20 @@ static JSValue ns_clear_timer(JSContext *ctx, JSValueConst this, int argc,
 }
 
 
-/** Take a request from the list. */
-static void remove_request(struct qjs_request *r)
+/** Take a request or a socket from its list. */
+static void remove_from(struct qjs_request **link, struct qjs_request *r)
 {
-	struct qjs_request **link = &r->t->requests;
 
 	while (*link != r) {
 		link = &(*link)->next;
 	}
 	*link = r->next;
+}
+
+
+static void remove_request(struct qjs_request *r)
+{
+	remove_from(&r->t->requests, r);
 }
 
 
@@ -489,6 +495,132 @@ static JSValue ns_abort(JSContext *ctx, JSValueConst this, int argc,
 			break;
 		}
 	}
+
+	return JS_UNDEFINED;
+}
+
+
+/** Something has happened to a socket. */
+static void got_event(void *arg, int type, int code, const uint8_t *data,
+		size_t size)
+{
+	struct qjs_request *r = arg;
+	struct jsthread *t = r->t;
+	JSContext *ctx = t->ctx;
+	JSValue function = JS_DupValue(ctx, r->function);
+	JSValue args[3];
+
+	if (data == NULL) {
+		data = (const uint8_t *) "";
+	}
+	if (type == port_socket_closed) {
+		remove_from(&t->sockets, r);
+		JS_FreeValue(ctx, r->function);
+		free(r);
+	}
+	qjs_enter(t);
+	args[0] = JS_NewInt32(ctx, type);
+	args[1] = JS_NewInt32(ctx, code);
+	args[2] = type == port_socket_binary ? JS_NewArrayBufferCopy(ctx,
+			data, size) : JS_NewStringLen(ctx, (const char *) data,
+			size);
+	(void) finish(t, JS_Call(ctx, function, JS_UNDEFINED, 3,
+			(JSValueConst *) args));
+	for (int i = 0; i < 3; i++) {
+		JS_FreeValue(ctx, args[i]);
+	}
+	JS_FreeValue(ctx, function);
+	qjs_leave(t);
+}
+
+
+/** Arguments: address, protocols, function */
+static JSValue ns_socket(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	struct jsthread *t = thread_of(ctx);
+	struct qjs_request *r = calloc(1, sizeof(*r));
+	const char *url = JS_ToCString(ctx, argv[0]);
+	const char *protocols = JS_ToCString(ctx, argv[1]);
+	JSValue v = JS_NewInt32(ctx, 0);
+
+	if (r != NULL && url != NULL && protocols != NULL && !t->closed &&
+			t->host->socket != NULL) {
+		r->t = t;
+		r->id = ++t->next_id;
+		r->handle = t->host->socket(t->page, url, protocols, got_event,
+				r);
+		if (r->handle != NULL) {
+			r->function = JS_DupValue(ctx, argv[2]);
+			r->next = t->sockets;
+			t->sockets = r;
+			v = JS_NewInt32(ctx, r->id);
+			r = NULL;
+		}
+	}
+	free(r);
+	JS_FreeCString(ctx, url);
+	JS_FreeCString(ctx, protocols);
+
+	return v;
+}
+
+
+static struct qjs_request *find_socket(JSContext *ctx, JSValueConst id)
+{
+	struct qjs_request *r = thread_of(ctx)->sockets;
+	int32_t n = 0;
+
+	(void) JS_ToInt32(ctx, &n, id);
+	while (r != NULL && r->id != (unsigned) n) {
+		r = r->next;
+	}
+
+	return r;
+}
+
+
+/** Arguments: number of the socket, a text or a buffer */
+static JSValue ns_socket_send(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	struct qjs_request *r = find_socket(ctx, argv[0]);
+	const jsthread *t = thread_of(ctx);
+	bool result = false;
+	size_t size = 0;
+
+	if (r != NULL && JS_IsString(argv[1])) {
+		const char *text = JS_ToCStringLen(ctx, &size, argv[1]);
+
+		result = text != NULL && t->host->socket_send(r->handle, true,
+				(const uint8_t *) text, size);
+		JS_FreeCString(ctx, text);
+	} else if (r != NULL) {
+		uint8_t *data = JS_GetArrayBuffer(ctx, &size, argv[1]);
+
+		if (data == NULL && size != 0) {
+			return JS_EXCEPTION;
+		}
+		result = t->host->socket_send(r->handle, false, data, size);
+	}
+
+	return JS_NewBool(ctx, result);
+}
+
+
+/** Arguments: number of the socket, code, reason */
+static JSValue ns_socket_close(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	struct qjs_request *r = find_socket(ctx, argv[0]);
+	const char *reason = JS_ToCString(ctx, argv[2]);
+	int32_t code = 0;
+
+	(void) JS_ToInt32(ctx, &code, argv[1]);
+	if (r != NULL && reason != NULL) {
+		thread_of(ctx)->host->socket_close(r->handle, code, reason);
+	}
+	JS_FreeCString(ctx, reason);
 
 	return JS_UNDEFINED;
 }
@@ -1203,6 +1335,9 @@ static const JSCFunctionListEntry functions[] = {
 	JS_CFUNC_DEF("clearTimer", 1, ns_clear_timer),
 	JS_CFUNC_DEF("request", 6, ns_request),
 	JS_CFUNC_DEF("abort", 1, ns_abort),
+	JS_CFUNC_DEF("socket", 3, ns_socket),
+	JS_CFUNC_DEF("socketSend", 2, ns_socket_send),
+	JS_CFUNC_DEF("socketClose", 3, ns_socket_close),
 	JS_CFUNC_DEF("rect", 1, ns_rect),
 	JS_CFUNC_DEF("style", 2, ns_style),
 	JS_CFUNC_DEF("view", 0, ns_view),
@@ -1301,6 +1436,14 @@ void qjs_stop(struct jsthread *t)
 
 		t->requests = r->next;
 		t->host->cancel(r->handle);
+		JS_FreeValue(t->ctx, r->function);
+		free(r);
+	}
+	while (t->sockets != NULL) {
+		struct qjs_request *r = t->sockets;
+
+		t->sockets = r->next;
+		t->host->socket_drop(r->handle);
 		JS_FreeValue(t->ctx, r->function);
 		free(r);
 	}

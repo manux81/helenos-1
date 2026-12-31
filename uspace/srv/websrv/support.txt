@@ -17,7 +17,8 @@ WORKS
   transform: moves [tried] and scales to 0 [tried]
   pointer-events: none
   background-size [tried], ::before and ::after with text [tried]
-  Web fonts: TrueType and WOFF 1 [tried]
+  Web fonts: TrueType, WOFF 1 [tried] and WOFF 2 [tried], ligatures [tried],
+  which fonts with icons need
   PNG [tried], JPEG, BMP, TIFF, the first picture of GIF
   HTTP 1.1 [tried], HTTPS with TLS 1.2, redirects, gzip [tried], cookies,
   cache in memory [tried], basic authentication
@@ -30,6 +31,7 @@ WORKS
   loading [tried]
   fetch [tried], XMLHttpRequest, also to other servers if they allow it with
   CORS, AbortController, FormData, Blob, URL, TextEncoder, streams of an answer
+  WebSocket: ws [tried], wss
   setTimeout [tried], requestAnimationFrame, queueMicrotask
   MutationObserver, history.pushState [tried], custom elements
 
@@ -39,6 +41,8 @@ PARTLY
   IntersectionObserver and ResizeObserver look at the page from time to time
   localStorage and sessionStorage are in memory, they are lost with the session
   Intl: only English and the time zone of the system
+  Gradients: one color, the average of theirs, is drawn instead [tried]
+  Copy, cut and paste work [tried], but scripts do not get their events
   alert, confirm and prompt write to the console, confirm answers false
   getComputedStyle: the most usual properties
   transform: other scales, rotate() and skew() are read but not drawn
@@ -48,11 +52,11 @@ PARTLY
 
 MISSING
   CSS Grid, transitions, animations, rounded corners, shadows,
-  gradients, object-fit
-  Web fonts WOFF 2 and those with outlines in the format CFF. Icons made with
-  such fonts are shown as their names
-  Shadow DOM, synchronous XMLHttpRequest, Atomics, WebSocket, EventSource,
-  WebAssembly, Canvas, Web Workers, service workers, IndexedDB, WebCrypto
+  object-fit
+  Web fonts with outlines in the format CFF. Icons made with such fonts are
+  shown as their names
+  Shadow DOM, synchronous XMLHttpRequest, Atomics, EventSource, WebAssembly,
+  Canvas, Web Workers, service workers, IndexedDB, WebCrypto
   except random numbers
   SVG, WebP, AVIF, video, sound
   Content Security Policy

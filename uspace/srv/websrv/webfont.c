@@ -47,6 +47,7 @@
 #include <toaru/font.h>
 #include <vgfx/font.h>
 #include "server.h"
+#include "webfont.h"
 
 #include "content/hlcache.h"
 #include "content/llcache.h"
@@ -57,7 +58,7 @@ enum {
 	/** Fonts are not forgotten, so there have to be limits */
 	fonts_known = 512,
 	fonts_loaded = 32,
-	font_size_max = 8 * 1024 * 1024,
+	font_size_max = WEBFONT_SIZE_MAX,
 	/** Pages wait so long for other fonts before they are changed, ms */
 	fonts_delay = 150
 };
@@ -80,33 +81,12 @@ typedef struct web_font {
 	font_state_t state;
 	llcache_handle *handle;
 	vgfx_font_t *font;
+	ligatures_t *ligatures;
 } web_font_t;
 
 static web_font_t *fonts;
 static unsigned font_count;
 static unsigned loaded_count;
-
-static uint32_t get16(const uint8_t *p)
-{
-	return p[0] << 8 | p[1];
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-	return get16(p) << 16 | get16(p + 2);
-}
-
-static void put16(uint8_t *p, uint32_t value)
-{
-	p[0] = value >> 8;
-	p[1] = value;
-}
-
-static void put32(uint8_t *p, uint32_t value)
-{
-	put16(p, value >> 16);
-	put16(p + 2, value);
-}
 
 /** Expand a font in the format WOFF 1.
  *
@@ -184,11 +164,15 @@ static void open_font(web_font_t *f, const uint8_t *data, size_t size)
 	trace_begin(port_work_font, nsurl_access(f->url));
 	if (memcmp(data, "wOFF", 4) == 0) {
 		copy = expand_woff(data, size, &size);
+	} else if (memcmp(data, "wOF2", 4) == 0) {
+		copy = woff2_expand(data, size, &size);
 	} else if (get32(data) == 0x00010000 || memcmp(data, "true", 4) == 0) {
 		copy = malloc(size);
 		if (copy != NULL)
 			memcpy(copy, data, size);
 	}
+	if (copy != NULL)
+		f->ligatures = ligatures_read(copy, size);
 	if (copy != NULL && tt_vgfx_font_open_data(copy, size,
 	    nsurl_access(f->url), &f->font) == EOK) {
 		f->state = font_loaded;
@@ -302,10 +286,11 @@ static int difference(const web_font_t *f, int weight, bool italic)
  * @param families Names of families from the best one, NULL at the end
  * @param weight   Weight from 100 to 900, changed to that of the font
  * @param italic   Is it wanted, changed to what the font is
+ * @param ligatures Place to store ligatures of the font or @c NULL
  * @return Font or NULL if one of the system has to be used
  */
 vgfx_font_t *webfont_find(lwc_string *const *families, int *weight,
-    bool *italic)
+    bool *italic, const struct ligatures **ligatures)
 {
 	for (; families != NULL && *families != NULL; families++) {
 		web_font_t *best = NULL;
@@ -332,6 +317,7 @@ vgfx_font_t *webfont_find(lwc_string *const *families, int *weight,
 		if (best->state == font_loaded) {
 			*weight = best->weight;
 			*italic = best->italic;
+			*ligatures = best->ligatures;
 			return best->font;
 		}
 	}

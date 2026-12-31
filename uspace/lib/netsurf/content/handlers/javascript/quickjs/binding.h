@@ -51,6 +51,9 @@ typedef struct {
 
 typedef void (*qjs_answer_cb_t)(void *, const qjs_answer_t *);
 
+/** What happens to a socket: see port_socket_event_t */
+typedef void (*qjs_socket_cb_t)(void *, int, int, const uint8_t *, size_t);
+
 /** Rectangle in the page */
 typedef struct {
 	int x;
@@ -116,6 +119,13 @@ typedef struct {
 	void (*state_changed)(void *, struct dom_node *);
 	/** The page can be freed now, it had to wait for a script. */
 	void (*destroyed)(struct jsthread *);
+	/** Open a socket: address with http or https, protocols. */
+	void *(*socket)(void *, const char *, const char *, qjs_socket_cb_t,
+			void *);
+	bool (*socket_send)(void *, bool, const uint8_t *, size_t);
+	void (*socket_close)(void *, int, const char *);
+	/** Close it at once and do not call the function any more. */
+	void (*socket_drop)(void *);
 } qjs_host_t;
 
 /** Entry of the table of nodes which have an object */
@@ -150,6 +160,7 @@ struct jsthread {
 
 	struct qjs_timer *timers;
 	struct qjs_request *requests;
+	struct qjs_request *sockets;
 	struct qjs_module *modules;
 	unsigned next_id;
 

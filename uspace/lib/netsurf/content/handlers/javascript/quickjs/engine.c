@@ -200,6 +200,35 @@ static void *host_request(void *arg, const char *method, const char *url,
 }
 
 
+static void *host_socket(void *arg, const char *url, const char *protocols,
+		qjs_socket_cb_t cb, void *cb_arg)
+{
+	page_t *page = arg;
+
+	return js_socket_start(content_get_url(&page->html->base), url,
+			protocols, cb, cb_arg);
+}
+
+
+static bool host_socket_send(void *socket, bool text, const uint8_t *data,
+		size_t size)
+{
+	return port_socket_send(socket, text, data, size);
+}
+
+
+static void host_socket_close(void *socket, int code, const char *reason)
+{
+	port_socket_close(socket, code, reason);
+}
+
+
+static void host_socket_drop(void *socket)
+{
+	port_socket_drop(socket);
+}
+
+
 /** Add the area of a box to a rectangle. */
 static void add_box(struct box *box, struct rect *r, bool *any)
 {
@@ -782,7 +811,11 @@ static const qjs_host_t host = {
 	.timezone = host_timezone,
 	.value_changing = host_value_changing,
 	.state_changed = host_state_changed,
-	.destroyed = destroy_thread
+	.destroyed = destroy_thread,
+	.socket = host_socket,
+	.socket_send = host_socket_send,
+	.socket_close = host_socket_close,
+	.socket_drop = host_socket_drop
 };
 
 
