@@ -308,6 +308,18 @@ static bool fetch_about_logo_handler(struct fetch_about_context *ctx)
 
 
 /**
+ * Handler to generate about scheme page with a list of what is supported.
+ *
+ * \param ctx The fetcher context.
+ * \return true if handled false if aborted.
+ */
+static bool fetch_about_support_handler(struct fetch_about_context *ctx)
+{
+	return fetch_about_redirect(ctx, "resource:support.txt");
+}
+
+
+/**
  * Handler to generate about scheme welcome page
  *
  * \param ctx The fetcher context.
@@ -346,6 +358,13 @@ struct about_handlers about_handler_list[] = {
 		NULL,
 		fetch_about_licence_handler,
 		true
+	},
+	{
+		"support",
+		SLEN("support"),
+		NULL,
+		fetch_about_support_handler,
+		false
 	},
 	{
 		"welcome",

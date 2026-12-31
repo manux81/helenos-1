@@ -1311,6 +1311,13 @@ function WebView:draw(g, w, h)
 	else
 		g:rect(0, 0, w, h, colors.face)
 	end
+	if self.state.empty then
+		g:rect(0, 0, w, h, colors.face)
+		g:text(24, 24, "This page is empty", colors.text, 20)
+		g:text(24, 56, "Its scripts have stopped with an error. They may " ..
+			"need something which the browser does not have.", colors.dim)
+		g:text(24, 78, "The error is in Develop, Console.", colors.dim)
+	end
 	-- The page is longer than the view
 	local s = self.state
 	if s.page_height and s.page_height > h + 8 then

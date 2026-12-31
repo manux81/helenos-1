@@ -56,6 +56,7 @@ static const char *fetch_resource_paths[] = {
 	"credits.html",
 	"licence.html",
 	"welcome.html",
+	"support.txt",
 	"favicon.ico",
 	"default.ico",
 	"netsurf.png",

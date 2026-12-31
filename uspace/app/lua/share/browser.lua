@@ -857,7 +857,13 @@ local function menus()
 				on_click = function() show_tools("network") end },
 			{ text = "Performance", icon = "chart",
 				shortcut = "Ctrl-Shift-P",
-				on_click = function() show_tools("performance") end } }
+				on_click = function() show_tools("performance") end } },
+		{ title = "Help",
+			{ text = "Supported Standards", icon = "list",
+				on_click = function() add_tab("about:support") end },
+			false,
+			{ text = "About Browser", icon = "info",
+				on_click = function() add_tab("about:welcome") end } }
 	}
 end
 
@@ -874,7 +880,10 @@ more.on_click = function()
 			show_tools("network") end },
 		false,
 		{ text = "Save as PDF...", icon = "save", on_click = save_pdf },
-		{ text = "Print...", icon = "print", on_click = print_page }
+		{ text = "Print...", icon = "print", on_click = print_page },
+		false,
+		{ text = "About Browser", icon = "info", on_click = function()
+			add_tab("about:welcome") end }
 	}, win:size() - 220, TABS + BAR)
 end
 

@@ -39,12 +39,17 @@
 #define WT_ROOT "HelenOS"
 #define WT_HOSTNAME "HelenOS"
 #define WT_COMPILEDATE ""
-#define WT_BRANCHPATH "release/3.13"
-#define WT_BRANCHISTAG 1
-#define WT_TAGIS "release/3.13"
+#define WT_BRANCHPATH "release 3.13 with changes for HelenOS"
 #define WT_REVID "release/3.13"
-#define WT_MODIFIED 0
-#define WT_MODIFICATIONS { { NULL, NULL } }
+/* They are described in lib/netsurf/patches and in its README */
+#define WT_MODIFIED 5
+#define WT_MODIFICATIONS { \
+	{ "configuration and time for HelenOS", "M" }, \
+	{ "variables, calc() and other newer parts of CSS", "M" }, \
+	{ "layout of flex boxes and order of drawing", "M" }, \
+	{ "boxes are made again after changes of scripts", "M" }, \
+	{ "scripts are run by QuickJS instead of Duktape", "M" } \
+}
 #define WT_SBOM { NULL }
 
 #endif
