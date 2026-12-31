@@ -72,6 +72,28 @@
 /** Space for a scrollbar, it is drawn over the content */
 #define SCROLLBAR_SPACE 0
 
+/**
+ * Get the width of a space after a box which is not a text.
+ *
+ * It is a space of the text around the box.
+ */
+static int layout_space_behind(struct box *b, const html_content *content,
+		const struct gui_layout_table *font_func)
+{
+	plot_font_style_t fstyle;
+
+	if (b->space == UNKNOWN_WIDTH) {
+		font_plot_style_from_css(&content->unit_len_ctx,
+				b->parent->parent->style, &fstyle);
+		if (font_func->width(&fstyle, " ", 1, &b->space) !=
+				NSERROR_OK) {
+			b->space = 0;
+		}
+	}
+
+	return b->space;
+}
+
 /** Is a box in a line only to know where it would be? */
 static bool is_positioned_inline(const struct box *b)
 {
@@ -554,6 +576,9 @@ layout_minmax_line(struct box *first,
 			if (min < b->min_width)
 				min = b->min_width;
 			max += b->max_width;
+			if (b->next != NULL)
+				max += layout_space_behind(b, content,
+						font_func);
 
 			if (b->flags & HAS_HEIGHT)
 				*line_has_height = true;
@@ -802,6 +827,8 @@ layout_minmax_line(struct box *first,
 			min = width;
 		if (width > 0)
 			max += width;
+		if (b->next != NULL)
+			max += layout_space_behind(b, content, font_func);
 
 		*line_has_height = true;
 	}
@@ -2913,7 +2940,8 @@ layout_line(struct box *first,
 					b->padding[RIGHT] +
 					b->border[RIGHT].width +
 					b->margin[RIGHT];
-			space_after = 0;
+			space_after = layout_space_behind(b, content,
+					font_func);
 			continue;
 		}
 
@@ -3019,7 +3047,7 @@ layout_line(struct box *first,
 			continue;
 		}
 
-		space_after = 0;
+		space_after = layout_space_behind(b, content, font_func);
 
 		/* inline replaced, 10.3.2 and 10.6.2 */
 		assert(b->style);
@@ -3138,7 +3166,8 @@ layout_line(struct box *first,
 			space_before = space_after;
 			if (b->object || b->flags & REPLACE_DIM ||
 					b->flags & IFRAME)
-				space_after = 0;
+				space_after = layout_space_behind(b, content,
+						font_func);
 			else if (b->text || b->type == BOX_INLINE_END) {
 				if (b->space == UNKNOWN_WIDTH) {
 					font_plot_style_from_css(
@@ -3150,7 +3179,8 @@ layout_line(struct box *first,
 				}
 				space_after = b->space;
 			} else {
-				space_after = 0;
+				space_after = layout_space_behind(b, content,
+						font_func);
 			}
 			split_box = b;
 			move_y = true;
