@@ -287,6 +287,9 @@ css_error css__parse_list_style_position(css_language *c,
 css_error css__parse_list_style_type(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
+css_error css__parse_inset(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
 css_error css__parse_margin(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);

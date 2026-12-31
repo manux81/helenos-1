@@ -921,6 +921,131 @@ static bool parse_hwb(
 	return true;
 }
 
+/** Compare the name of a function, letters can be small or capital */
+static bool is_function(lwc_string *name, const char *text)
+{
+	return lwc_string_length(name) == strlen(text) &&
+			strncasecmp(lwc_string_data(name), text,
+			strlen(text)) == 0;
+}
+
+/** Skip a character after white space */
+static bool parse_char(const parserutils_vector *vector, int32_t *ctx,
+		char c)
+{
+	const css_token *token;
+
+	consumeWhitespace(vector, ctx);
+	token = parserutils_vector_iterate(vector, ctx);
+
+	return token != NULL && tokenIsChar(token, c);
+}
+
+/**
+ * Parse light-dark(<color>, <color>)
+ *
+ * The first color is always used. The page can not say that it is made for
+ * dark colors, because color-scheme is not supported.
+ */
+static bool parse_light_dark(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, uint16_t *value, uint32_t *result)
+{
+	uint16_t dark_value;
+	uint32_t dark;
+
+	return css__parse_colour_specifier(c, vector, ctx, value, result) ==
+			CSS_OK && parse_char(vector, ctx, ',') &&
+			css__parse_colour_specifier(c, vector, ctx,
+			&dark_value, &dark) == CSS_OK &&
+			parse_char(vector, ctx, ')');
+}
+
+/** Parse a percentage if there is one, the result is from 0 to 100 */
+static bool parse_share(const parserutils_vector *vector, int32_t *ctx,
+		css_fixed *share)
+{
+	const css_token *token;
+	size_t consumed;
+
+	consumeWhitespace(vector, ctx);
+	token = parserutils_vector_peek(vector, *ctx);
+	if (token == NULL || token->type != CSS_TOKEN_PERCENTAGE)
+		return false;
+
+	parserutils_vector_iterate(vector, ctx);
+	*share = css__number_from_lwc_string(token->idata, false, &consumed);
+	if (*share < 0)
+		*share = 0;
+	else if (*share > F_100)
+		*share = F_100;
+
+	return true;
+}
+
+/**
+ * Parse color-mix(in <space>, <color> <percentage>?, <color> <percentage>?)
+ *
+ * Colors are always mixed in the space srgb.
+ */
+static bool parse_color_mix(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, uint32_t *result)
+{
+	const css_token *token;
+	uint32_t color[2];
+	css_fixed share[2];
+	bool known[2];
+	float p, alpha[2], all;
+
+	/* Words such as "in srgb" */
+	do {
+		consumeWhitespace(vector, ctx);
+		token = parserutils_vector_iterate(vector, ctx);
+		if (token == NULL)
+			return false;
+	} while (token->type == CSS_TOKEN_IDENT);
+	if (!tokenIsChar(token, ','))
+		return false;
+
+	for (int i = 0; i < 2; i++) {
+		uint16_t value;
+
+		known[i] = parse_share(vector, ctx, &share[i]);
+		if (css__parse_colour_specifier(c, vector, ctx, &value,
+				&color[i]) != CSS_OK ||
+				value == COLOR_CURRENT_COLOR)
+			return false;
+		if (!known[i])
+			known[i] = parse_share(vector, ctx, &share[i]);
+		if (!parse_char(vector, ctx, i == 0 ? ',' : ')'))
+			return false;
+	}
+
+	if (!known[0])
+		share[0] = known[1] ? F_100 - share[1] : F_100 / 2;
+	if (!known[1])
+		share[1] = F_100 - share[0];
+	if (share[0] + share[1] <= 0)
+		return false;
+
+	p = (float) share[0] / (share[0] + share[1]);
+	alpha[0] = (color[0] >> 24) * p;
+	alpha[1] = (color[1] >> 24) * (1 - p);
+	all = alpha[0] + alpha[1];
+	*result = 0;
+	for (int shift = 0; all > 0 && shift < 24; shift += 8) {
+		float part = (color[0] >> shift & 0xff) * alpha[0] +
+				(color[1] >> shift & 0xff) * alpha[1];
+
+		*result |= (uint32_t) (part / all + 0.5f) << shift;
+	}
+	/* Less than all of both leaves some of it transparent */
+	if (share[0] + share[1] < F_100)
+		all = all * (share[0] + share[1]) / F_100;
+	*result |= (uint32_t) (all + 0.5f) << 24;
+
+	return true;
+}
+
 /**
  * Parse a colour specifier
  *
@@ -1038,6 +1163,15 @@ css_error css__parse_colour_specifier(css_language *c,
 				token->idata, c->strings[HWB],
 				&match) == lwc_error_ok && match)) {
 			if (!parse_hwb(vector, ctx, result)) {
+				goto invalid;
+			}
+		} else if (is_function(token->idata, "light-dark")) {
+			if (!parse_light_dark(c, vector, ctx, value, result)) {
+				goto invalid;
+			}
+			return CSS_OK;
+		} else if (is_function(token->idata, "color-mix")) {
+			if (!parse_color_mix(c, vector, ctx, result)) {
 				goto invalid;
 			}
 		} else {

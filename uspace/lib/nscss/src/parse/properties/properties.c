@@ -92,6 +92,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
 	css__parse_font_weight,
 	css__parse_gap,
 	css__parse_height,
+	css__parse_inset,
 	css__parse_justify_content,
 	css__parse_left,
 	css__parse_letter_spacing,

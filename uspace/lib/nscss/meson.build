@@ -160,6 +160,7 @@ src = files(
 	'src/parse/properties/gap.c',
 	'src/parse/properties/list_style.c',
 	'src/parse/properties/list_style_type.c',
+	'src/parse/properties/inset.c',
 	'src/parse/properties/margin.c',
 	'src/parse/properties/opacity.c',
 	'src/parse/properties/outline.c',
