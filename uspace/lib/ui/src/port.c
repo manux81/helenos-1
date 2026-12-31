@@ -466,6 +466,104 @@ static errno_t cmd_select(void *arg, const port_request_t *request,
 	return cmd_state(arg, request, answer);
 }
 
+/** Get rectangle of a control in its window. */
+static bool control_rect(const thing_t *thing, gfx_rect_t *rect)
+{
+	void *ext = thing->control->ext;
+
+	switch (thing->kind) {
+	case k_button:
+		*rect = ((ui_pbutton_t *) ext)->rect;
+		return true;
+	case k_check:
+		*rect = ((ui_checkbox_t *) ext)->rect;
+		return true;
+	case k_entry:
+		*rect = ((ui_entry_t *) ext)->rect;
+		return true;
+	case k_radio:
+		*rect = ((ui_rbutton_t *) ext)->rect;
+		return true;
+	case k_label:
+		*rect = ((struct ui_label *) ext)->rect;
+		return true;
+	case k_item:
+		/* The whole list */
+		*rect = ((ui_list_entry_t *) thing->part)->list->rect;
+		return thing->number == 1;
+	default:
+		return false;
+	}
+}
+
+/** Add a line about a part of a window, see command parts.
+ *
+ * @param text Text for the answer or @c NULL, it can move
+ * @param rect Rectangle in the window
+ * @param name Name for people
+ * @param value Value which it shows or an empty string
+ * @return New text or @c NULL if there is no memory
+ */
+char *ui_port_add_part(char *text, const gfx_rect_t *rect, const char *name,
+    const char *value)
+{
+	char *bigger;
+
+	if (asprintf(&bigger, "%s%d\t%d\t%d\t%d\t%s\t%s\n", text != NULL ?
+	    text : "", (int) rect->p0.x, (int) rect->p0.y,
+	    (int) (rect->p1.x - rect->p0.x), (int) (rect->p1.y - rect->p0.y),
+	    name, value) < 0)
+		bigger = NULL;
+	free(text);
+	return bigger;
+}
+
+/** Add a line about a window, its parts follow. */
+char *ui_port_add_window(char *text, ui_window_t *window)
+{
+	char *bigger;
+
+	if (asprintf(&bigger, "%sWindow\t%s\n", text != NULL ? text : "",
+	    window->wdecor->caption) < 0)
+		bigger = NULL;
+	free(text);
+	return bigger;
+}
+
+/** Description of parts which is being made */
+typedef struct {
+	char *text;
+	ui_window_t *window;
+} parts_t;
+
+static bool add_part(void *arg, const thing_t *thing)
+{
+	parts_t *parts = arg;
+	gfx_rect_t rect;
+
+	if (!control_rect(thing, &rect))
+		return false;
+	if (thing->window != parts->window) {
+		parts->window = thing->window;
+		parts->text = ui_port_add_window(parts->text, thing->window);
+	}
+	parts->text = ui_port_add_part(parts->text, &rect, thing->kind ==
+	    k_item ? "List" : thing->name, thing->value != NULL ?
+	    thing->value : thing->kind == k_label ? thing->name :
+	    thing->kind == k_check ? thing->on ? "on" : "off" : "");
+	return false;
+}
+
+static errno_t cmd_parts(void *arg, const port_request_t *request,
+    char **answer)
+{
+	parts_t parts = { NULL };
+
+	walk_windows(arg, add_part, &parts);
+	*answer = parts.text;
+	return EOK;
+}
+
 /** Commands of all applications */
 static const ui_command_t common[] = {
 	{
@@ -475,6 +573,14 @@ static const ui_command_t common[] = {
 		    "values of controls",
 		.read = true,
 		.run = cmd_state
+	},
+	{
+		.name = "parts",
+		.args = "",
+		.text = "Get x, y, width, height, name and value of parts of "
+		    "windows",
+		.read = true,
+		.run = cmd_parts
 	},
 	{
 		.name = "press",

@@ -37,10 +37,12 @@
 #define _UI_COMMAND_H
 
 #include <errno.h>
+#include <gfx/coord.h>
 #include <port.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <types/ui/ui.h>
+#include <types/ui/window.h>
 
 /** Command which the application offers to agents and other programs */
 typedef struct ui_command {
@@ -56,6 +58,9 @@ typedef struct ui_command {
 } ui_command_t;
 
 extern void ui_set_commands(ui_t *, const ui_command_t *, size_t, void *);
+extern char *ui_port_add_window(char *, ui_window_t *);
+extern char *ui_port_add_part(char *, const gfx_rect_t *, const char *,
+    const char *);
 
 #endif
 
