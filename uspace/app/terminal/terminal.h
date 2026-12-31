@@ -115,6 +115,20 @@ typedef struct {
 	termui_color_t selection_bgcolor;
 	termui_color_t selection_fgcolor;
 
+	/** Characters which are shown, to be copied */
+	char32_t *shown_text;
+	int shown_cols;
+	int shown_rows;
+	/** The button is held, but the mouse may be in the same cell */
+	bool pressed;
+	/** There is a selection made with the mouse */
+	bool selected;
+	/** Cells where it starts and ends, in the order of the mouse */
+	int sel_col[2];
+	int sel_row[2];
+	/** The press which the program got */
+	cons_event_t press;
+
 	sysarg_t ucols;
 	sysarg_t urows;
 	charfield_t *ubuf;

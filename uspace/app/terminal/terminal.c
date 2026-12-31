@@ -37,6 +37,7 @@
 #include <adt/list.h>
 #include <adt/list.h>
 #include <as.h>
+#include <clipboard.h>
 #include <errno.h>
 #include <fbfont/font-8x16.h>
 #include <toaru/frame.h>
@@ -400,6 +401,105 @@ static bool term_draw_smooth(pixelmap_t *pixelmap, int bx, int by, char32_t ch,
 	return true;
 }
 
+/** Get cells of the selection from the first one. */
+static void term_get_selection(const terminal_t *term, int *c0, int *r0,
+    int *c1, int *r1)
+{
+	int first = term->sel_row[1] < term->sel_row[0] ||
+	    (term->sel_row[1] == term->sel_row[0] &&
+	    term->sel_col[1] < term->sel_col[0]) ? 1 : 0;
+
+	*c0 = term->sel_col[first];
+	*r0 = term->sel_row[first];
+	*c1 = term->sel_col[1 - first];
+	*r1 = term->sel_row[1 - first];
+}
+
+static bool term_is_selected(const terminal_t *term, int col, int row)
+{
+	int c0, r0, c1, r1;
+
+	if (!term->selected)
+		return false;
+	term_get_selection(term, &c0, &r0, &c1, &r1);
+	return (row > r0 || (row == r0 && col >= c0)) &&
+	    (row < r1 || (row == r1 && col <= c1));
+}
+
+/** Draw rows of the selection again. */
+static void term_mark_selection(terminal_t *term)
+{
+	int r0 = min(term->sel_row[0], term->sel_row[1]);
+	int r1 = max(term->sel_row[0], term->sel_row[1]);
+
+	for (int row = max(r0, 0); row <= r1 && row < term->dirty_rows; row++)
+		term->dirty[row] = true;
+}
+
+/** Nothing is selected any more. */
+static void term_unselect(terminal_t *term)
+{
+	if (term->selected)
+		term_mark_selection(term);
+	term->selected = false;
+}
+
+/** Remember what is shown in a cell. */
+static void term_note_char(terminal_t *term, int col, int row, char32_t ch)
+{
+	int cols = termui_get_cols(term->termui);
+	int rows = termui_get_rows(term->termui);
+
+	if (term->shown_cols != cols || term->shown_rows != rows) {
+		free(term->shown_text);
+		term->shown_text = calloc(cols * rows, sizeof(char32_t));
+		term->shown_cols = cols;
+		term->shown_rows = rows;
+	}
+	if (term->shown_text != NULL && col < cols && row < rows)
+		term->shown_text[row * cols + col] = ch;
+}
+
+/** Put the selected text to the clipboard. */
+static errno_t term_copy_selection(terminal_t *term)
+{
+	int c0, r0, c1, r1;
+	char *text;
+	size_t size, pos = 0;
+	errno_t rc;
+
+	if (!term->selected || term->shown_text == NULL)
+		return ENOENT;
+	term_get_selection(term, &c0, &r0, &c1, &r1);
+	r0 = max(r0, 0);
+	r1 = min(r1, term->shown_rows - 1);
+	size = (r1 - r0 + 1) * (STR_BOUNDS(term->shown_cols) + 1) + 1;
+	text = malloc(size);
+	if (text == NULL)
+		return ENOMEM;
+
+	for (int row = r0; row <= r1; row++) {
+		const char32_t *line = term->shown_text +
+		    row * term->shown_cols;
+		int from = row == r0 ? c0 : 0;
+		int to = row == r1 ? min(c1, term->shown_cols - 1) :
+		    term->shown_cols - 1;
+
+		/* Nobody wants spaces up to the edge of the window */
+		while (to >= from && (line[to] == 0 || line[to] == ' '))
+			to--;
+		for (int col = from; col <= to; col++)
+			(void) chr_encode(line[col] != 0 ? line[col] : ' ',
+			    text, &pos, size - 1);
+		if (row < r1)
+			text[pos++] = '\n';
+	}
+	text[pos] = '\0';
+	rc = clipboard_put_str(text);
+	free(text);
+	return rc;
+}
+
 static void term_draw_cell(terminal_t *term, pixelmap_t *pixelmap, int col, int row, const termui_cell_t *cell)
 {
 	termui_color_t bg = cell->bgcolor;
@@ -425,6 +525,12 @@ static void term_draw_cell(terminal_t *term, pixelmap_t *pixelmap, int col, int 
 	}
 
 	char32_t ch = cell->glyph_idx != 0 ? cell->glyph_idx : U' ';
+
+	term_note_char(term, col, row, ch);
+	if (term_is_selected(term, col, row)) {
+		bgcolor = termui_color_to_pixel(term->selection_bgcolor);
+		fgcolor = termui_color_to_pixel(term->selection_fgcolor);
+	}
 
 	if (term_draw_smooth(pixelmap, bx, by, ch, fgcolor, bgcolor)) {
 		term_update_region(term, bx, by, FONT_WIDTH, FONT_SCANLINES);
@@ -564,6 +670,7 @@ static void termui_refresh_cb(void *userdata)
 {
 	terminal_t *term = userdata;
 
+	term_unselect(term);
 	term->dirty_all = true;
 }
 
@@ -571,6 +678,13 @@ static void termui_scroll_cb(void *userdata, int delta)
 {
 	terminal_t *term = userdata;
 
+	/* The selection moves with its text */
+	if (term->selected) {
+		term->sel_row[0] -= delta;
+		term->sel_row[1] -= delta;
+		if (min(term->sel_row[0], term->sel_row[1]) < 0)
+			term_unselect(term);
+	}
 	if (delta <= 0 || delta >= term->dirty_rows) {
 		term->dirty_all = true;
 		return;
@@ -1121,6 +1235,7 @@ void terminal_destroy(terminal_t *term)
 	(void) fibril_timer_clear(term->show_timer);
 	fibril_timer_destroy(term->show_timer);
 	free(term->dirty);
+	free(term->shown_text);
 	termui_destroy(term->termui);
 
 	if (term->ubuf)
@@ -1257,6 +1372,13 @@ static void terminal_unmaximize_event(ui_window_t *window, void *arg)
 	ui_window_def_unmaximize(window);
 }
 
+static bool is_modifier(keycode_t key)
+{
+	return key == KC_LSHIFT || key == KC_RSHIFT || key == KC_LCTRL ||
+	    key == KC_RCTRL || key == KC_LALT || key == KC_RALT ||
+	    key == KC_LGUI || key == KC_RGUI;
+}
+
 /** Handle window keyboard event */
 static void terminal_kbd_event(ui_window_t *window, void *arg,
     kbd_event_t *kbd_event)
@@ -1279,11 +1401,78 @@ static void terminal_kbd_event(ui_window_t *window, void *arg,
 
 		term_render(term);
 		gfx_update(term->gc);
+	} else if (term->selected && kbd_event->type == KEY_PRESS &&
+	    kbd_event->key == KC_C && (kbd_event->mods & KM_CTRL) != 0) {
+		(void) term_copy_selection(term);
+		term_unselect(term);
+		term_show_now(term);
 	} else {
+		if (term->selected && kbd_event->type == KEY_PRESS &&
+		    !is_modifier(kbd_event->key)) {
+			term_unselect(term);
+			term_show_now(term);
+		}
 		terminal_queue_cons_event(term, &event);
 	}
 
 	fibril_mutex_unlock(&term->mtx);
+}
+
+/** Select text with the mouse.
+ *
+ * Programs which draw the whole window use the mouse themselves.
+ *
+ * @return @c true if the program should not get the event
+ */
+static bool terminal_select(terminal_t *term, const pos_event_t *event)
+{
+	int col = (gfx_coord_t) event->hpos < term->off.x ? 0 :
+	    (event->hpos - term->off.x) / FONT_WIDTH;
+	int row = (gfx_coord_t) event->vpos < term->off.y ? 0 :
+	    (event->vpos - term->off.y) / FONT_SCANLINES;
+
+	col = min(col, termui_get_cols(term->termui) - 1);
+	row = min(row, termui_get_rows(term->termui) - 1);
+
+	switch (event->type) {
+	case POS_PRESS:
+		if (term->selected) {
+			term_unselect(term);
+			term_show_now(term);
+		}
+		term->pressed = event->btn_num == 1 && term->ubuf == NULL;
+		term->sel_col[0] = term->sel_col[1] = col;
+		term->sel_row[0] = term->sel_row[1] = row;
+		return false;
+	case POS_UPDATE:
+		if (!term->pressed || (col == term->sel_col[1] &&
+		    row == term->sel_row[1]))
+			return true;
+		if (term->selected)
+			term_mark_selection(term);
+		term->sel_col[1] = col;
+		term->sel_row[1] = row;
+		term->selected = true;
+		term_mark_selection(term);
+		term_show_now(term);
+		return true;
+	case POS_RELEASE:
+		if (!term->pressed)
+			return false;
+		term->pressed = false;
+		if (term->selected) {
+			/* The program should not select anything too */
+			cons_event_t release = term->press;
+
+			release.ev.pos.type = POS_RELEASE;
+			if (term->press.type == CEV_POS)
+				terminal_queue_cons_event(term, &release);
+			return true;
+		}
+		return false;
+	default:
+		return false;
+	}
 }
 
 /** Handle window position event */
@@ -1292,14 +1481,15 @@ static void terminal_pos_event(ui_window_t *window, void *arg, pos_event_t *even
 	cons_event_t cevent;
 	terminal_t *term = (terminal_t *) arg;
 
-	switch (event->type) {
-	case POS_UPDATE:
-		return;
+	bool done;
 
-	case POS_PRESS:
-	case POS_RELEASE:
-	case POS_DCLICK:
-	}
+	fibril_mutex_lock(&term->mtx);
+	if (event->type == POS_PRESS)
+		term->press.type = CEV_KEY;
+	done = terminal_select(term, event);
+	fibril_mutex_unlock(&term->mtx);
+	if (done || event->type == POS_UPDATE)
+		return;
 
 	/* Ignore mouse events when we're in scrollback mode. */
 	if (termui_scrollback_is_active(term->termui))
@@ -1323,8 +1513,11 @@ static void terminal_pos_event(ui_window_t *window, void *arg, pos_event_t *even
 	int cols = termui_get_cols(term->termui);
 	int rows = termui_get_rows(term->termui);
 
-	if (cevent.ev.pos.hpos < (sysarg_t) cols && cevent.ev.pos.vpos < (sysarg_t) rows)
+	if (cevent.ev.pos.hpos < (sysarg_t) cols && cevent.ev.pos.vpos < (sysarg_t) rows) {
+		if (event->type == POS_PRESS)
+			term->press = cevent;
 		terminal_queue_cons_event(term, &cevent);
+	}
 }
 
 /** Handle window unfocus event. */
@@ -1375,7 +1568,8 @@ static void terminal_press_ctrl(terminal_t *term, keycode_t key)
 {
 	cons_event_t event = {
 		.type = CEV_KEY,
-		.ev.key = { .type = KEY_PRESS, .key = key, .mods = KM_LCTRL }
+		.ev.key = { .type = KEY_PRESS, .key = key,
+		    .mods = KM_LCTRL | KM_LGUI }
 	};
 
 	fibril_mutex_lock(&term->mtx);
@@ -1387,7 +1581,16 @@ static void terminal_press_ctrl(terminal_t *term, keycode_t key)
 
 static void terminal_copy(ui_menu_entry_t *entry, void *arg)
 {
-	terminal_press_ctrl((terminal_t *) arg, KC_C);
+	terminal_t *term = (terminal_t *) arg;
+	bool selected;
+
+	fibril_mutex_lock(&term->mtx);
+	selected = term->selected;
+	if (selected)
+		(void) term_copy_selection(term);
+	fibril_mutex_unlock(&term->mtx);
+	if (!selected)
+		terminal_press_ctrl(term, KC_C);
 }
 
 static void terminal_paste(ui_menu_entry_t *entry, void *arg)
@@ -1629,6 +1832,7 @@ error:
 	if (term->termui != NULL)
 		termui_destroy(term->termui);
 	free(term->dirty);
+	free(term->shown_text);
 	free(term);
 	return rc;
 }
