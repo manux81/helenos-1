@@ -229,6 +229,18 @@ css_error css_computed_style_destroy(css_computed_style *style)
 
 	lwc_string_unref(style->i.list_style_image);
 	lwc_string_unref(style->i.background_image);
+	lwc_string_unref(style->i.box_shadow);
+	lwc_string_unref(style->i.border_top_left_radius);
+	lwc_string_unref(style->i.border_top_right_radius);
+	lwc_string_unref(style->i.border_bottom_right_radius);
+	lwc_string_unref(style->i.border_bottom_left_radius);
+	lwc_string_unref(style->i.grid_template_columns);
+	lwc_string_unref(style->i.grid_template_rows);
+	lwc_string_unref(style->i.grid_column);
+	lwc_string_unref(style->i.grid_row);
+	lwc_string_unref(style->i.justify_items);
+	lwc_string_unref(style->i.justify_self);
+	lwc_string_unref(style->i.object_fit);
 
 	if (style->calc != NULL)
 		css_calculator_unref(style->calc);
@@ -966,39 +978,15 @@ uint8_t css_computed_font_style(const css_computed_style *style)
 uint8_t css_computed_min_height(const css_computed_style *style,
 		css_fixed *length, css_unit *unit)
 {
-	uint8_t min_height = get_min_height(style, length, unit);
-
-	if (min_height == CSS_MIN_HEIGHT_AUTO) {
-		uint8_t display = get_display(style);
-
-		if (display != CSS_DISPLAY_FLEX &&
-				display != CSS_DISPLAY_INLINE_FLEX) {
-			min_height = CSS_MIN_HEIGHT_SET;
-			*length = 0;
-			*unit = CSS_UNIT_PX;
-		}
-	}
-
-	return min_height;
+	/* What auto means depends on the box around it, not on this one */
+	return get_min_height(style, length, unit);
 }
 
 uint8_t css_computed_min_width(const css_computed_style *style,
 		css_fixed *length, css_unit *unit)
 {
-	uint8_t min_width = get_min_width(style, length, unit);
-
-	if (min_width == CSS_MIN_WIDTH_AUTO) {
-		uint8_t display = get_display(style);
-
-		if (display != CSS_DISPLAY_FLEX &&
-				display != CSS_DISPLAY_INLINE_FLEX) {
-			min_width = CSS_MIN_WIDTH_SET;
-			*length = 0;
-			*unit = CSS_UNIT_PX;
-		}
-	}
-
-	return min_width;
+	/* What auto means depends on the box around it, not on this one */
+	return get_min_width(style, length, unit);
 }
 
 uint8_t css_computed_transform(const css_computed_style *style,
@@ -1007,6 +995,52 @@ uint8_t css_computed_transform(const css_computed_style *style,
 		css_fixed *xscale, css_fixed *yscale)
 {
 	return get_transform(style, x, xunit, y, yunit, xscale, yscale);
+}
+
+uint8_t css_computed_box_shadow(const css_computed_style *style,
+		lwc_string **text)
+{
+	return get_box_shadow(style, text);
+}
+
+uint8_t css_computed_corner(const css_computed_style *style, int corner,
+		lwc_string **text)
+{
+	switch (corner) {
+	case 0:
+		return get_border_top_left_radius(style, text);
+	case 1:
+		return get_border_top_right_radius(style, text);
+	case 2:
+		return get_border_bottom_right_radius(style, text);
+	default:
+		return get_border_bottom_left_radius(style, text);
+	}
+}
+
+uint8_t css_computed_grid(const css_computed_style *style,
+		enum css_grid_e what, lwc_string **text)
+{
+	switch (what) {
+	case CSS_GRID_TEMPLATE_COLUMNS:
+		return get_grid_template_columns(style, text);
+	case CSS_GRID_TEMPLATE_ROWS:
+		return get_grid_template_rows(style, text);
+	case CSS_GRID_COLUMN:
+		return get_grid_column(style, text);
+	case CSS_GRID_ROW:
+		return get_grid_row(style, text);
+	case CSS_GRID_JUSTIFY_ITEMS:
+		return get_justify_items(style, text);
+	default:
+		return get_justify_self(style, text);
+	}
+}
+
+uint8_t css_computed_object_fit(const css_computed_style *style,
+		lwc_string **text)
+{
+	return get_object_fit(style, text);
 }
 
 uint8_t css_computed_pointer_events(const css_computed_style *style)

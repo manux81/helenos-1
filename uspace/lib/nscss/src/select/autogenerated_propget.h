@@ -170,6 +170,102 @@ static inline uint8_t get_transform(const css_computed_style *style,
 	return bits & 0x7;
 }
 
+static inline uint8_t get_box_shadow(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.box_shadow;
+
+	return style->i.box_shadow_type;
+}
+
+static inline uint8_t get_border_top_left_radius(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.border_top_left_radius;
+
+	return style->i.border_top_left_radius_type;
+}
+
+static inline uint8_t get_border_top_right_radius(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.border_top_right_radius;
+
+	return style->i.border_top_right_radius_type;
+}
+
+static inline uint8_t get_border_bottom_right_radius(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.border_bottom_right_radius;
+
+	return style->i.border_bottom_right_radius_type;
+}
+
+static inline uint8_t get_border_bottom_left_radius(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.border_bottom_left_radius;
+
+	return style->i.border_bottom_left_radius_type;
+}
+
+static inline uint8_t get_grid_template_columns(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.grid_template_columns;
+
+	return style->i.grid_template_columns_type;
+}
+
+static inline uint8_t get_grid_template_rows(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.grid_template_rows;
+
+	return style->i.grid_template_rows_type;
+}
+
+static inline uint8_t get_grid_column(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.grid_column;
+
+	return style->i.grid_column_type;
+}
+
+static inline uint8_t get_grid_row(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.grid_row;
+
+	return style->i.grid_row_type;
+}
+
+static inline uint8_t get_justify_items(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.justify_items;
+
+	return style->i.justify_items_type;
+}
+
+static inline uint8_t get_justify_self(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.justify_self;
+
+	return style->i.justify_self_type;
+}
+
+static inline uint8_t get_object_fit(const css_computed_style *style,
+		lwc_string **string)
+{
+	*string = style->i.object_fit;
+
+	return style->i.object_fit_type;
+}
+
 static inline uint8_t get_pointer_events(const css_computed_style *style)
 {
 	return style->i.pointer_events;

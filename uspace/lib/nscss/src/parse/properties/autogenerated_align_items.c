@@ -78,16 +78,18 @@ css_error css__parse_align_items(css_language *c,
 				CSS_PROP_ALIGN_ITEMS,
 				0,ALIGN_ITEMS_STRETCH);
 
-	} else if ((lwc_string_caseless_isequal(
+	} else if (((lwc_string_caseless_isequal(
 			token->idata, c->strings[FLEX_START],
-			&match) == lwc_error_ok && match)) {
+			&match) == lwc_error_ok && match) ||
+			css__ident_is(token, "start"))) {
 		error = css__stylesheet_style_appendOPV(result,
 				CSS_PROP_ALIGN_ITEMS,
 				0,ALIGN_ITEMS_FLEX_START);
 
-	} else if ((lwc_string_caseless_isequal(
+	} else if (((lwc_string_caseless_isequal(
 			token->idata, c->strings[FLEX_END],
-			&match) == lwc_error_ok && match)) {
+			&match) == lwc_error_ok && match) ||
+			css__ident_is(token, "end"))) {
 		error = css__stylesheet_style_appendOPV(result,
 				CSS_PROP_ALIGN_ITEMS,
 				0,ALIGN_ITEMS_FLEX_END);

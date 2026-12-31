@@ -173,6 +173,150 @@ static inline css_error set_transform(css_computed_style *style,
 	return CSS_OK;
 }
 
+static inline css_error set_box_shadow(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.box_shadow;
+
+	style->i.box_shadow_type = type;
+	style->i.box_shadow = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_border_top_left_radius(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.border_top_left_radius;
+
+	style->i.border_top_left_radius_type = type;
+	style->i.border_top_left_radius = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_border_top_right_radius(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.border_top_right_radius;
+
+	style->i.border_top_right_radius_type = type;
+	style->i.border_top_right_radius = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_border_bottom_right_radius(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.border_bottom_right_radius;
+
+	style->i.border_bottom_right_radius_type = type;
+	style->i.border_bottom_right_radius = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_border_bottom_left_radius(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.border_bottom_left_radius;
+
+	style->i.border_bottom_left_radius_type = type;
+	style->i.border_bottom_left_radius = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_grid_template_columns(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.grid_template_columns;
+
+	style->i.grid_template_columns_type = type;
+	style->i.grid_template_columns = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_grid_template_rows(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.grid_template_rows;
+
+	style->i.grid_template_rows_type = type;
+	style->i.grid_template_rows = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_grid_column(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.grid_column;
+
+	style->i.grid_column_type = type;
+	style->i.grid_column = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_grid_row(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.grid_row;
+
+	style->i.grid_row_type = type;
+	style->i.grid_row = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_justify_items(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.justify_items;
+
+	style->i.justify_items_type = type;
+	style->i.justify_items = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_justify_self(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.justify_self;
+
+	style->i.justify_self_type = type;
+	style->i.justify_self = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
+static inline css_error set_object_fit(css_computed_style *style,
+		uint8_t type, lwc_string *string)
+{
+	lwc_string *old = style->i.object_fit;
+
+	style->i.object_fit_type = type;
+	style->i.object_fit = string != NULL ? lwc_string_ref(string) : NULL;
+	lwc_string_unref(old);
+
+	return CSS_OK;
+}
+
 static inline css_error set_pointer_events(css_computed_style *style,
 		uint8_t type)
 {

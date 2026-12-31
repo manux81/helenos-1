@@ -231,6 +231,32 @@ struct css_computed_style_i {
 
 	uint32_t pointer_events;
 
+	/* Types are from css_paint_e, a text can be NULL */
+	uint32_t box_shadow_type;
+	lwc_string *box_shadow;
+	uint32_t border_top_left_radius_type;
+	lwc_string *border_top_left_radius;
+	uint32_t border_top_right_radius_type;
+	lwc_string *border_top_right_radius;
+	uint32_t border_bottom_right_radius_type;
+	lwc_string *border_bottom_right_radius;
+	uint32_t border_bottom_left_radius_type;
+	lwc_string *border_bottom_left_radius;
+	uint32_t grid_template_columns_type;
+	lwc_string *grid_template_columns;
+	uint32_t grid_template_rows_type;
+	lwc_string *grid_template_rows;
+	uint32_t grid_column_type;
+	lwc_string *grid_column;
+	uint32_t grid_row_type;
+	lwc_string *grid_row;
+	uint32_t justify_items_type;
+	lwc_string *justify_items;
+	uint32_t justify_self_type;
+	lwc_string *justify_self;
+	uint32_t object_fit_type;
+	lwc_string *object_fit;
+
 	css_color background_color;
 	lwc_string *background_image;
 	css_fixed background_position_a;
