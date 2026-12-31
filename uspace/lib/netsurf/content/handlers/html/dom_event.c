@@ -113,46 +113,6 @@ static bool html_process_inserted_base(html_content *htmlc, dom_node *node)
 
 
 /**
- * Process img element being inserted into the DOM.
- *
- * \param htmlc The html content containing the DOM
- * \param node The DOM node being inserted
- * \return NSERROR_OK on success else appropriate error code
- */
-static bool html_process_inserted_img(html_content *htmlc, dom_node *node)
-{
-	dom_string *src;
-	nsurl *url;
-	nserror err;
-	dom_exception exc;
-	bool success;
-
-	/* Do nothing if foreground images are disabled */
-	if (nsoption_bool(foreground_images) == false) {
-		return true;
-	}
-
-	exc = dom_element_get_attribute(node, corestring_dom_src, &src);
-	if (exc != DOM_NO_ERR || src == NULL) {
-		return true;
-	}
-
-	err = nsurl_join(htmlc->base_url, dom_string_data(src), &url);
-	if (err != NSERROR_OK) {
-		dom_string_unref(src);
-		return false;
-	}
-	dom_string_unref(src);
-
-	/* Speculatively fetch the image */
-	success = html_fetch_object(htmlc, url, NULL, CONTENT_IMAGE, false);
-	nsurl_unref(url);
-
-	return success;
-}
-
-
-/**
  * process a LINK element being inserted into the DOM
  *
  * \note only the http-equiv attribute for refresh is currently considered
@@ -636,7 +596,9 @@ dom_default_action_DOMNodeInserted_cb(struct dom_event *evt, void *pw)
 			break;
 
 		case DOM_HTML_ELEMENT_TYPE_IMG:
-			html_process_inserted_img(htmlc, (dom_node *)node);
+			/* Styles and scripts are needed first. Pictures are
+			 * loaded when they have their place in the page.
+			 */
 			break;
 
 		case DOM_HTML_ELEMENT_TYPE_LINK:

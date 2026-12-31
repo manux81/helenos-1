@@ -1171,6 +1171,37 @@ llcache_object_rfc2616_remaining_lifetime(const llcache_cache_control *cd)
 }
 
 /**
+ * Determine if an object can be used again although the server says nothing
+ * about it.
+ *
+ * Without it a picture is loaded for each place where a page has it. Pages
+ * themselves are always loaded.
+ *
+ * \param object  Object to consider
+ * \return True if it was loaded a short time ago and it is not a page
+ */
+static bool llcache_object_is_recent(const llcache_object *object)
+{
+	const llcache_cache_control *cd = &object->cache;
+
+	if (cd->max_age != INVALID_AGE || cd->expires != 0 ||
+	    cd->last_modified != 0 || time(NULL) - cd->res_time > 60) {
+		return false;
+	}
+
+	for (size_t i = 0; i < object->num_headers; i++) {
+		if (strcasecmp(object->headers[i].name, "Content-Type") == 0) {
+			const char *type = object->headers[i].value;
+
+			return strncasecmp(type, "image/", 6) == 0 ||
+				strncasecmp(type, "text/css", 8) == 0;
+		}
+	}
+
+	return false;
+}
+
+/**
  * Determine if an object is still fresh
  *
  * \param object  Object to consider
@@ -1195,6 +1226,7 @@ static bool llcache_object_is_fresh(const llcache_object *object)
 	 */
 	return ((cd->no_cache == LLCACHE_VALIDATE_FRESH) &&
 		((remaining_lifetime > 0) ||
+		 llcache_object_is_recent(object) ||
 		 (object->fetch.state != LLCACHE_FETCH_COMPLETE)));
 }
 
