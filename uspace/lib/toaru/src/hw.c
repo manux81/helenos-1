@@ -762,6 +762,30 @@ void toaru_wm_arrange(void)
 		(void) wndmgt_arrange_windows(wndmgt);
 }
 
+/** Copy title of a window.
+ *
+ * Name of the program follows the name of its document. It is needed to know
+ * what the window is, so the document is shortened if there is no space.
+ */
+static void copy_title(char *title, size_t size, const char *caption)
+{
+	const char *name = NULL;
+	const char *next = caption;
+	size_t length;
+
+	while ((next = str_str(next, " - ")) != NULL)
+		name = next++;
+
+	if (str_size(caption) < size || name == NULL ||
+	    str_size(name) >= size - 4) {
+		str_cpy(title, size, caption);
+		return;
+	}
+	length = str_size(name);
+	str_cpy(title, size - length, caption);
+	str_append(title, size, name);
+}
+
 int toaru_wm_list(struct toaru_wm_window *list, int max)
 {
 	wndmgt_window_list_t *wl;
@@ -780,7 +804,7 @@ int toaru_wm_list(struct toaru_wm_window *list, int max)
 			list[n].focused = info->nfocus != 0;
 			list[n].minimized = (info->flags &
 			    wndf_minimized) != 0;
-			str_cpy(list[n].title, sizeof(list[n].title),
+			copy_title(list[n].title, sizeof(list[n].title),
 			    info->caption);
 			n++;
 		}

@@ -257,9 +257,12 @@ static void panel_draw(void)
 /** Name of the application follows name of the document in the title. */
 static const char *task_name(const char *title)
 {
-	const char *name = strstr(title, " - ");
+	const char *name = title;
+	const char *next;
 
-	return name != NULL ? name + 3 : title;
+	while ((next = strstr(name, " - ")) != NULL)
+		name = next + 3;
+	return name;
 }
 
 static void dock_draw_item(int i)
