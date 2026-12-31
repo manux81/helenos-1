@@ -81,6 +81,7 @@ typedef enum {
 	act_accounts,
 	act_open,
 	act_send,
+	act_copy,
 	act_stop,
 	act_allow,
 	act_always,
@@ -459,7 +460,14 @@ static int draw_item(area_t *a, item_t *item, int y, bool draw)
 			    item->role == role_note ? COLOR(TEXT_DIM) :
 			    COLOR(TEXT), false);
 		}
-		return lines->count * 20 + 12;
+		/* Answers can be copied */
+		if (item->role != role_agent)
+			return lines->count * 20 + 12;
+		if (draw) {
+			icon_button(&panel, "copy", x, y + lines->count * 20 +
+			    8, COLOR(TEXT_DIM), act_copy, item);
+		}
+		return lines->count * 20 + 40;
 	}
 }
 
@@ -734,6 +742,7 @@ static void draw_key(area_t *a)
 	toaru_vec_outline(panel.ctx, x + 0.5f, y + 66.5f, w - 1, 37, 8, 1,
 	    panel.window->focused ? COLOR(ACCENT) : COLOR(BUTTON_BORDER));
 	if (!visible) {
+		hidden.selecting = false;
 		hidden.len = panel.field.len < 1200 ? panel.field.len : 1200;
 		hidden.cursor = panel.field.cursor < hidden.len ?
 		    panel.field.cursor : hidden.len;
@@ -1076,6 +1085,9 @@ static void do_action(surface_t *s, const hit_t *hit)
 	case act_send:
 		send_reply();
 		break;
+	case act_copy:
+		(void) search_copy(((item_t *) hit->arg)->text);
+		break;
 	case act_stop:
 		chat_stop(shown);
 		break;
@@ -1226,6 +1238,11 @@ static bool on_key(surface_t *s, key_event_t *ke)
 		    shown->state == chat_asking))
 			return false;
 	}
+	/* What is hidden stays hidden */
+	if (view == view_key && !key_visible && !key_server &&
+	    (ke->modifiers & (KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL)) != 0 &&
+	    (ke->keycode == 'c' || ke->keycode == 'x'))
+		return false;
 	return field_key(&s->field, ke->keycode, ke->key, ke->modifiers);
 }
 

@@ -33,6 +33,7 @@
  * @file Running programs on the server, RFC 4254
  */
 
+#include <clipboard.h>
 #include <fibril.h>
 #include <io/keycode.h>
 #include <mem.h>
@@ -197,6 +198,24 @@ static errno_t keyboard_fibril(void *arg)
 		}
 		if (event.type != CEV_KEY || key->type != KEY_PRESS)
 			continue;
+
+		/* Letters with the key Command are for this system */
+		if ((key->mods & KM_GUI) != 0) {
+			char *text = NULL;
+
+			if (key->key == KC_V && clipboard_get_str(&text) ==
+			    EOK && text != NULL) {
+				/* Enter is another character than new line */
+				for (char *c = text; *c != '\0'; c++) {
+					if (*c == '\n')
+						*c = '\r';
+				}
+				(void) send_data(session, (const uint8_t *)
+				    text, str_size(text));
+			}
+			free(text);
+			continue;
+		}
 
 		buf_init(&bytes);
 		term_key(session->term, key, &bytes);

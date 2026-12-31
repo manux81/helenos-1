@@ -26,5 +26,5 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'console', 'inet', 'mbedtls', 'ssh' ]
+deps = [ 'clipboard', 'console', 'inet', 'mbedtls', 'ssh' ]
 src = files('auth.c', 'hostkey.c', 'main.c', 'session.c', 'term.c')

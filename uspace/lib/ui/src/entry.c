@@ -757,6 +757,10 @@ ui_evclaim_t ui_entry_key_press_ctrl(ui_entry_t *entry, kbd_event_t *event)
 	assert(event->type == KEY_PRESS);
 
 	switch (event->key) {
+	case KC_A:
+		ui_entry_seek_start(entry, false);
+		ui_entry_seek_end(entry, true);
+		break;
 	case KC_C:
 		ui_entry_copy(entry);
 		break;

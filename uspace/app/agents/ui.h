@@ -55,6 +55,9 @@ typedef struct {
 	int len;
 	/** Position in bytes */
 	int cursor;
+	/** Text from here to the cursor is selected */
+	int anchor;
+	bool selecting;
 } field_t;
 
 /** Part of a line which fits to a width */

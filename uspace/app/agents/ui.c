@@ -37,6 +37,7 @@
 #include <string.h>
 #include <toaru/kbd.h>
 #include "agent.h"
+#include "search.h"
 #include "ui.h"
 
 /** Divide a text to lines, preferably between words.
@@ -119,6 +120,13 @@ void field_draw(gfx_context_t *ctx, const field_t *f, int x, int y, int width,
 	gfx_context_t *sub;
 
 	sub = init_graphics_subregion(ctx, x, y - 16, width, 24);
+	if (f->selecting && f->anchor != f->cursor && focused) {
+		int other = toaru_text_width(toaru_font_sans, size, f->text,
+		    f->anchor);
+
+		draw_rectangle(sub, (other < cursor ? other : cursor) - shift,
+		    2, abs(other - cursor), 20, COLOR(SELECT));
+	}
 	if (f->len == 0) {
 		toaru_text_draw_fit(sub, toaru_font_sans, size, focused ? 5 : 0, 16,
 		    width - 5, hint, COLOR(TEXT_DIM));
@@ -157,17 +165,55 @@ static void erase(field_t *f, int from, int to)
 	f->cursor = from;
 }
 
-/** Insert a text, line ends and other control characters are left out. */
+/** Remove the selected text.
+ *
+ * @return @c false if nothing is selected
+ */
+static bool erase_selection(field_t *f)
+{
+	int from = f->anchor < f->cursor ? f->anchor : f->cursor;
+	int to = f->anchor < f->cursor ? f->cursor : f->anchor;
+	bool selected = f->selecting && from != to;
+
+	f->selecting = false;
+	if (selected)
+		erase(f, from, to);
+	return selected;
+}
+
+/** Put the selected text to the clipboard.
+ *
+ * @return @c false if nothing is selected
+ */
+static bool copy_selection(const field_t *f)
+{
+	int from = f->anchor < f->cursor ? f->anchor : f->cursor;
+	int to = f->anchor < f->cursor ? f->cursor : f->anchor;
+	char *text;
+
+	if (!f->selecting || from == to)
+		return false;
+	text = strndup(f->text + from, to - from);
+	if (text != NULL)
+		(void) search_copy(text);
+	free(text);
+	return true;
+}
+
+/** Insert a text, line ends become spaces. */
 void field_insert(field_t *f, const char *text)
 {
+	(void) erase_selection(f);
 	for (; *text != '\0'; text++) {
-		if ((unsigned char) *text < 0x20 || *text == 0x7f)
+		char c = *text == '\n' || *text == '\t' ? ' ' : *text;
+
+		if ((unsigned char) c < 0x20 || c == 0x7f)
 			continue;
 		if (f->len + 1 >= (int) sizeof(f->text))
 			return;
 		memmove(f->text + f->cursor + 1, f->text + f->cursor,
 		    f->len - f->cursor + 1);
-		f->text[f->cursor++] = *text;
+		f->text[f->cursor++] = c;
 		f->len++;
 	}
 }
@@ -184,6 +230,37 @@ bool field_key(field_t *f, unsigned keycode, unsigned c, unsigned mods)
 	char enc[2];
 	int n;
 	int pos;
+	bool ctrl = (mods & (KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL)) != 0;
+	bool shift = (mods & (KEY_MOD_LEFT_SHIFT | KEY_MOD_RIGHT_SHIFT)) != 0;
+
+	if (ctrl && (keycode == 'a' || keycode == 'A')) {
+		f->selecting = true;
+		f->anchor = 0;
+		f->cursor = f->len;
+		return true;
+	}
+	if (ctrl && (keycode == 'c' || keycode == 'C'))
+		return copy_selection(f);
+	if (ctrl && (keycode == 'x' || keycode == 'X'))
+		return copy_selection(f) && erase_selection(f);
+
+	switch (keycode) {
+	case KEY_ARROW_LEFT:
+	case KEY_ARROW_RIGHT:
+	case KEY_HOME:
+	case KEY_END:
+		if (shift && !f->selecting)
+			f->anchor = f->cursor;
+		f->selecting = shift;
+		break;
+	case KEY_BACKSPACE:
+	case KEY_DEL:
+		if (erase_selection(f))
+			return true;
+		break;
+	default:
+		break;
+	}
 
 	switch (keycode) {
 	case KEY_BACKSPACE:
@@ -229,6 +306,7 @@ bool field_key(field_t *f, unsigned keycode, unsigned c, unsigned mods)
 	    (mods & (KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL | KEY_MOD_LEFT_ALT)))
 		return false;
 
+	(void) erase_selection(f);
 	n = c < 0x80 ? 1 : 2;
 	enc[0] = n == 1 ? c : 0xc0 | (c >> 6);
 	enc[1] = 0x80 | (c & 0x3f);
