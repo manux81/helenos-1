@@ -81,6 +81,13 @@ static void _dom_element_destroy_classes(struct dom_element *ele)
 }
 
 
+/** Find if a letter separates two classes */
+static inline bool _is_class_space(char c)
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+}
+
+
 /**
  * Create element's class cache from class attribute value
  *
@@ -101,12 +108,12 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 
 	/* Count number of classes */
 	for (pos = value; *pos != '\0'; ) {
-		if (*pos != ' ') {
-			while (*pos != ' ' && *pos != '\0')
+		if (!_is_class_space(*pos)) {
+			while (!_is_class_space(*pos) && *pos != '\0')
 				pos++;
 			n_classes++;
 		} else {
-			while (*pos == ' ')
+			while (_is_class_space(*pos))
 				pos++;
 		}
 	}
@@ -119,16 +126,16 @@ static dom_exception _dom_element_create_classes(struct dom_element *ele,
 
 		for (pos = value, n_classes = 0;
 				*pos != '\0'; ) {
-			if (*pos != ' ') {
+			if (!_is_class_space(*pos)) {
 				const char *s = pos;
-				while (*pos != ' ' && *pos != '\0')
+				while (!_is_class_space(*pos) && *pos != '\0')
 					pos++;
 				if (lwc_intern_string(s, pos - s, 
 						&classes[n_classes++]) !=
 						lwc_error_ok)
 					goto error;
 			} else {
-				while (*pos == ' ')
+				while (_is_class_space(*pos))
 					pos++;
 			}
 		}
@@ -1675,6 +1682,15 @@ dom_exception _dom_element_set_attr(struct dom_element *element,
 		err = dom_attr_set_value(match->attr, value);
 		if (err != DOM_NO_ERR)
 			return err;
+
+		/* The classes were separated from the old value */
+		if (namespace == NULL &&
+				dom_string_isequal(name, doc->class_string)) {
+			err = _dom_element_create_classes(element,
+					dom_string_data(value));
+			if (err != DOM_NO_ERR)
+				return err;
+		}
 
 		success = true;
 		err = _dom_dispatch_subtree_modified_event(doc,
