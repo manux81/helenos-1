@@ -88,6 +88,7 @@ apps = [
 	'pcapctl',
 	'pci',
 	'pdfdemo',
+	'pieces',
 	'ping',
 	'pkg',
 	'preview',
