@@ -45,6 +45,7 @@
 #include <memgfx/memgc.h>
 #include <types/display/cursor.h>
 #include <types/display/snap.h>
+#include "lift.h"
 #include "cursor.h"
 #include "clonegc.h"
 #include "seat.h"
@@ -147,6 +148,8 @@ typedef struct ds_display {
 	gfx_rect_t snap_rect;
 	/** Picture which shows it or @c NULL */
 	gfx_bitmap_t *snap_bitmap;
+	/** Live pieces of windows */
+	ds_lift_t lift;
 	/** Key of a shortcut which is still pressed or zero */
 	unsigned snap_pressed;
 } ds_display_t;

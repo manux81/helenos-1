@@ -227,6 +227,20 @@ errno_t ds_wmclient_post_wnd_changed_event(ds_wmclient_t *wmclient,
  */
 errno_t ds_wmclient_post_prompt_event(ds_wmclient_t *wmclient)
 {
+	return ds_wmclient_post_event(wmclient, wmev_prompt, 0);
+}
+
+/** Post any event to the WM client's message queue.
+ *
+ * @param wmclient WM client
+ * @param etype Type of the event
+ * @param id Window or piece
+ *
+ * @return EOK on success or an error code
+ */
+errno_t ds_wmclient_post_event(ds_wmclient_t *wmclient,
+    wndmgt_ev_type_t etype, sysarg_t id)
+{
 	ds_wmclient_ev_t *wevent;
 
 	wevent = calloc(1, sizeof(ds_wmclient_ev_t));
@@ -234,7 +248,8 @@ errno_t ds_wmclient_post_prompt_event(ds_wmclient_t *wmclient)
 		return ENOMEM;
 
 	wevent->wmclient = wmclient;
-	wevent->event.etype = wmev_prompt;
+	wevent->event.etype = etype;
+	wevent->event.wnd_id = id;
 	list_append(&wevent->levents, &wmclient->events);
 
 	/* Notify the client */

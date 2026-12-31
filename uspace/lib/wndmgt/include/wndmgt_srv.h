@@ -62,6 +62,9 @@ struct wndmgt_ops {
 	errno_t (*select_menu)(void *, sysarg_t, unsigned);
 	errno_t (*arrange_windows)(void *);
 	errno_t (*allow_capture)(void *, task_id_t, bool);
+	errno_t (*set_parts)(void *, sysarg_t, const gfx_rect_t *, size_t);
+	errno_t (*get_piece)(void *, sysarg_t, wndmgt_piece_t *);
+	errno_t (*piece_action)(void *, sysarg_t, wndmgt_piece_action_t);
 };
 
 extern void wndmgt_conn(ipc_call_t *, wndmgt_srv_t *);

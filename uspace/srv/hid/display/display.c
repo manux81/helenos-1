@@ -48,6 +48,7 @@
 #include "cursor.h"
 #include "display.h"
 #include "idevcfg.h"
+#include "lift.h"
 #include "seat.h"
 #include "snap.h"
 #include "window.h"
@@ -88,6 +89,12 @@ errno_t ds_display_create(gfx_context_t *gc, ds_display_flags_t flags,
 	}
 
 	ds_snap_init(disp);
+	rc = ds_lift_init(disp);
+	if (rc != EOK) {
+		gfx_color_delete(disp->bg_color);
+		free(disp);
+		return rc;
+	}
 	list_initialize(&disp->cursors);
 
 	for (i = 0; i < dcurs_limit; i++) {
@@ -144,6 +151,7 @@ void ds_display_destroy(ds_display_t *disp)
 	}
 
 	ds_snap_fini(disp);
+	ds_lift_fini(disp);
 	gfx_color_delete(disp->bg_color);
 	free(disp);
 }
@@ -1385,6 +1393,7 @@ static errno_t ds_display_paint_windows(ds_display_t *disp, gfx_rect_t *rect)
 {
 	errno_t rc;
 	ds_window_t *wnd;
+	bool pieces = false;
 
 	/* Paint background */
 	rc = ds_display_paint_bg(disp, rect);
@@ -1394,11 +1403,24 @@ static errno_t ds_display_paint_windows(ds_display_t *disp, gfx_rect_t *rect)
 	/* Paint windows bottom to top */
 	wnd = ds_display_last_window(disp);
 	while (wnd != NULL) {
+		if (!pieces && (wnd->flags & (wndf_popup | wndf_topmost)) !=
+		    0) {
+			pieces = true;
+			rc = ds_lift_paint_pieces(disp, rect);
+			if (rc != EOK)
+				return rc;
+		}
 		rc = ds_window_paint(wnd, rect);
 		if (rc != EOK)
 			return rc;
 
 		wnd = ds_display_prev_window(wnd);
+	}
+
+	if (!pieces) {
+		rc = ds_lift_paint_pieces(disp, rect);
+		if (rc != EOK)
+			return rc;
 	}
 
 	/* Paint window previews for windows being resized or moved */
@@ -1411,7 +1433,10 @@ static errno_t ds_display_paint_windows(ds_display_t *disp, gfx_rect_t *rect)
 		wnd = ds_display_prev_window(wnd);
 	}
 
-	return ds_snap_paint(disp, rect);
+	rc = ds_snap_paint(disp, rect);
+	if (rc != EOK)
+		return rc;
+	return ds_lift_paint_shade(disp, rect);
 }
 
 /** Paint display.

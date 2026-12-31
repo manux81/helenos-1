@@ -58,6 +58,10 @@ typedef struct {
 	void (*window_changed)(void *, sysarg_t);
 	/** The user has pressed the key for the prompt of the desktop */
 	void (*prompt)(void *);
+	/** The user is going to take parts of windows, see wndmgt_set_parts() */
+	void (*lift)(void *);
+	/** The user has put a piece somewhere or has clicked it */
+	void (*piece)(void *, sysarg_t);
 } wndmgt_cb_t;
 
 /** Window management event type */
@@ -69,7 +73,11 @@ typedef enum {
 	/** Window changed */
 	wmev_window_changed,
 	/** Key for the prompt of the desktop */
-	wmev_prompt
+	wmev_prompt,
+	/** Parts of windows are needed */
+	wmev_lift,
+	/** A piece was put somewhere or clicked */
+	wmev_piece
 } wndmgt_ev_type_t;
 
 /** Window management event */
@@ -101,6 +109,31 @@ typedef struct {
 	/** Position of the window on the display */
 	gfx_coord2_t pos;
 } wndmgt_window_info_t;
+
+/** Live copy of a part of a window which lies on the desktop */
+typedef struct {
+	/** Window or zero if it does not exist any more */
+	sysarg_t wnd_id;
+	/** Task that has created the window */
+	task_id_t task_id;
+	/** Which part of the window it is */
+	gfx_rect_t rect;
+	/** Where it is on the display */
+	gfx_rect_t place;
+} wndmgt_piece_t;
+
+/** What to do with a piece */
+typedef enum {
+	/** Make it look usual */
+	wndmgt_piece_calm,
+	/** Make it visible that something has happened */
+	wndmgt_piece_alert,
+	/** Remove it */
+	wndmgt_piece_remove
+} wndmgt_piece_action_t;
+
+/** Most parts of a window */
+#define WNDMGT_MAX_PARTS 128
 
 #endif
 

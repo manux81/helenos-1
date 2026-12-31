@@ -56,6 +56,11 @@ extern errno_t wndmgt_get_window_menu(wndmgt_t *, sysarg_t, char **);
 extern errno_t wndmgt_select_menu(wndmgt_t *, sysarg_t, unsigned);
 extern errno_t wndmgt_arrange_windows(wndmgt_t *);
 extern errno_t wndmgt_allow_capture(wndmgt_t *, task_id_t, bool);
+extern errno_t wndmgt_set_parts(wndmgt_t *, sysarg_t, const gfx_rect_t *,
+    size_t);
+extern errno_t wndmgt_get_piece(wndmgt_t *, sysarg_t, wndmgt_piece_t *);
+extern errno_t wndmgt_piece_action(wndmgt_t *, sysarg_t,
+    wndmgt_piece_action_t);
 
 #endif
 
