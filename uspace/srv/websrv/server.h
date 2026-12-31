@@ -102,6 +102,8 @@ typedef struct {
 	int status;
 	/** Used a connection which was open */
 	bool reused;
+	/** The answer was in the cache */
+	bool kept;
 	usec_t start;
 	usec_t connected;
 	usec_t headers;
@@ -295,6 +297,11 @@ extern nserror file_register(void);
 
 /* trace.c */
 extern void trace_init(void);
+
+extern void cache_init(void);
+extern bool cache_find(const char *, strbuf_t *, uint8_t **, size_t *);
+extern void cache_store(const char *, const strbuf_t *, const uint8_t *,
+    size_t);
 extern usec_t trace_now(void);
 extern void trace_begin(port_work_t, const char *);
 extern void trace_end(void);

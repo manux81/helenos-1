@@ -175,6 +175,16 @@ extern void (*port_socket_close)(void *, int, const char *);
 extern void (*port_socket_drop)(void *);
 /** Get random bytes which can not be guessed. */
 extern bool (*port_random)(uint8_t *, size_t);
+/** Find a script which was read by the engine before.
+ *
+ * Arguments are its name, the source and places for the code, which has to be
+ * freed.
+ */
+extern bool (*port_code_find)(const char *, const char *, size_t, uint8_t **,
+    size_t *);
+/** Remember a script after it was read: name, source and code. */
+extern void (*port_code_store)(const char *, const char *, size_t,
+    const uint8_t *, size_t);
 /** A window was scrolled. */
 struct browser_window;
 extern void port_scrolled(struct browser_window *);
@@ -183,6 +193,8 @@ extern void port_scrolled(struct browser_window *);
 typedef enum {
 	port_work_html,
 	port_work_css,
+	/** Reading of a module, before it runs */
+	port_work_compile,
 	port_work_script,
 	/** Finding of styles and making of boxes */
 	port_work_boxes,

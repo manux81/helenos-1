@@ -173,6 +173,10 @@ static void trace_nothing_end(void)
 void (*port_trace_begin)(port_work_t, const char *) = trace_nothing_begin;
 void (*port_trace_end)(void) = trace_nothing_end;
 
+bool (*port_code_find)(const char *, const char *, size_t, uint8_t **,
+    size_t *);
+void (*port_code_store)(const char *, const char *, size_t, const uint8_t *,
+    size_t);
 nserror (*port_file_fetcher)(void);
 nserror (*port_script_timer)(int, void (*)(void *), void *);
 void *(*port_request_start)(struct nsurl *, const char *, const char *,

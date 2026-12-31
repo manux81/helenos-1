@@ -328,12 +328,14 @@ static void run_timer(void *arg)
 	}
 	*link = timer->next;
 
+	port_trace_begin(port_work_script, "timer");
 	qjs_enter(t);
 	(void) finish(t, JS_Call(t->ctx, timer->function, JS_UNDEFINED, 0,
 			NULL));
 	JS_FreeValue(t->ctx, timer->function);
 	free(timer);
 	qjs_leave(t);
+	port_trace_end();
 }
 
 
@@ -412,6 +414,7 @@ static void got_answer(void *arg, const qjs_answer_t *answer)
 	JSValue args[5];
 
 	remove_request(r);
+	port_trace_begin(port_work_script, answer->url);
 	qjs_enter(t);
 	args[0] = JS_NewInt32(ctx, answer->status);
 	args[1] = JS_NewString(ctx, answer->url != NULL ? answer->url : "");
@@ -429,6 +432,7 @@ static void got_answer(void *arg, const qjs_answer_t *answer)
 	JS_FreeValue(ctx, r->function);
 	free(r);
 	qjs_leave(t);
+	port_trace_end();
 }
 
 
@@ -518,6 +522,7 @@ static void got_event(void *arg, int type, int code, const uint8_t *data,
 		JS_FreeValue(ctx, r->function);
 		free(r);
 	}
+	port_trace_begin(port_work_script, "WebSocket");
 	qjs_enter(t);
 	args[0] = JS_NewInt32(ctx, type);
 	args[1] = JS_NewInt32(ctx, code);
@@ -531,6 +536,7 @@ static void got_event(void *arg, int type, int code, const uint8_t *data,
 	}
 	JS_FreeValue(ctx, function);
 	qjs_leave(t);
+	port_trace_end();
 }
 
 
@@ -1059,16 +1065,91 @@ static struct qjs_module *find_module(struct jsthread *t, const char *url)
 }
 
 
-/** Remember the source of a module: address, text. */
+static bool is_word(char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '_' || c == '$';
+}
+
+
+/** Determine if a word which comes before the name of a module ends here. */
+static bool ends_with(const char *text, size_t end, const char *word)
+{
+	size_t length = strlen(word);
+
+	return end >= length &&
+			memcmp(text + end - length, word, length) == 0 &&
+			(end == length || !is_word(text[end - length - 1]));
+}
+
+
+/** Find names of modules which a module imports.
+ *
+ * A text which only looks like an import is found too.
+ */
+static JSValue find_imports(JSContext *ctx, const char *text, size_t size)
+{
+	JSValue names = JS_NewArray(ctx);
+	uint32_t count = 0;
+
+	for (size_t i = 0; i < size; i++) {
+		size_t before = i, end = i + 1;
+
+		if (text[i] != '"' && text[i] != '\'') {
+			continue;
+		}
+		while (before > 0 && (text[before - 1] == ' ' ||
+				text[before - 1] == '\t' ||
+				text[before - 1] == '\r' ||
+				text[before - 1] == '\n')) {
+			before--;
+		}
+		if (!ends_with(text, before, "from") &&
+				!ends_with(text, before, "import")) {
+			continue;
+		}
+		while (end < size && text[end] != text[i] &&
+				text[end] != '\n') {
+			end++;
+		}
+		if (end == size || text[end] != text[i] || end == i + 1) {
+			continue;
+		}
+		JS_SetPropertyUint32(ctx, names, count++, JS_NewStringLen(ctx,
+				text + i + 1, end - i - 1));
+		i = end;
+	}
+
+	return names;
+}
+
+
+/** Remember the source of a module: address, text or a buffer with it.
+ *
+ * Gives names of modules which it imports.
+ */
 static JSValue ns_add_module(JSContext *ctx, JSValueConst this, int argc,
 		JSValueConst *argv)
 {
 	struct jsthread *t = thread_of(ctx);
 	const char *url = JS_ToCString(ctx, argv[0]);
-	size_t size = 0;
-	const char *text = JS_ToCStringLen(ctx, &size, argv[1]);
+	const char *text = NULL, *decoded = NULL;
 	struct qjs_module *m = calloc(1, sizeof(*m));
+	JSValue names = JS_UNDEFINED;
+	size_t size = 0;
 
+	if (JS_IsString(argv[1])) {
+		text = decoded = JS_ToCStringLen(ctx, &size, argv[1]);
+	} else {
+		text = (const char *) JS_GetArrayBuffer(ctx, &size, argv[1]);
+		if (size >= 3 && memcmp(text, "\xef\xbb\xbf", 3) == 0) {
+			text += 3;
+			size -= 3;
+		}
+	}
+	if (url != NULL && text != NULL) {
+		names = find_imports(ctx, text, size);
+	}
 	if (url != NULL && text != NULL && m != NULL &&
 			find_module(t, url) == NULL) {
 		m->url = strdup(url);
@@ -1088,9 +1169,49 @@ static JSValue ns_add_module(JSContext *ctx, JSValueConst this, int argc,
 	}
 	free(m);
 	JS_FreeCString(ctx, url);
-	JS_FreeCString(ctx, text);
+	if (decoded != NULL) {
+		JS_FreeCString(ctx, decoded);
+	}
 
-	return JS_UNDEFINED;
+	return names;
+}
+
+
+/** Read a module, or take the result from the last time. */
+static JSValue compile_module(JSContext *ctx, const char *url,
+		const char *text, size_t size)
+{
+	uint8_t *code = NULL;
+	size_t code_size = 0;
+	JSValue v;
+
+	if (port_code_find != NULL && port_code_find(url, text, size, &code,
+			&code_size)) {
+		v = JS_ReadObject(ctx, code, code_size, JS_READ_OBJ_BYTECODE);
+		free(code);
+		if (!JS_IsException(v)) {
+			if (JS_ResolveModule(ctx, v) < 0) {
+				JS_FreeValue(ctx, v);
+				return JS_EXCEPTION;
+			}
+			return v;
+		}
+		JS_FreeValue(ctx, JS_GetException(ctx));
+	}
+	v = JS_Eval(ctx, text, size, url,
+			JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	if (port_code_store != NULL && !JS_IsException(v)) {
+		code = JS_WriteObject(ctx, &code_size, v,
+				JS_WRITE_OBJ_BYTECODE);
+		if (code != NULL) {
+			port_code_store(url, text, size, code, code_size);
+			js_free(ctx, code);
+		} else {
+			JS_FreeValue(ctx, JS_GetException(ctx));
+		}
+	}
+
+	return v;
 }
 
 
@@ -1106,8 +1227,9 @@ static JSModuleDef *load_module(JSContext *ctx, const char *url, void *arg)
 		JS_ThrowReferenceError(ctx, "Module %s was not loaded", url);
 		return NULL;
 	}
-	v = JS_Eval(ctx, source->text, source->size, url,
-			JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+	port_trace_begin(port_work_compile, url);
+	v = compile_module(ctx, url, source->text, source->size);
+	port_trace_end();
 	if (JS_IsException(v)) {
 		return NULL;
 	}

@@ -22,6 +22,8 @@ WORKS
   PNG [tried], JPEG, BMP, TIFF, the first picture of GIF
   HTTP 1.1 [tried], HTTPS with TLS 1.2, redirects, gzip [tried], cookies,
   cache in memory [tried], basic authentication
+  Files which the server calls immutable and scripts which were already read
+  stay in /tmp/webcache for all tabs, until the computer stops [tried]
   Pages from files, downloads, search in a page, zoom, export to PDF
 
   JavaScript: ECMAScript 2023, with classes, promises, async and modules

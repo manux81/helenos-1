@@ -30,6 +30,7 @@
 deps = [ 'brotli', 'netsurf', 'https', 'compress', 'webview', 'doc', 'gfximage', 'vgfx', 'json', 'math' ]
 c_args += [ '-D_REALLY_WANT_STRING_H', '-Wno-missing-prototypes', '-Wno-sign-compare', '-include', 'helenos_port.h', '-Dnshelenos', '-DNDEBUG' ]
 src = files(
+	'cache.c',
 	'download.c',
 	'engine.c',
 	'export.c',

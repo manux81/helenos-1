@@ -4626,14 +4626,9 @@ ns.resolve = (name, base) => {
 /** Modules by their address: promise of the text, and of its imports */
 const loads = new Map();
 /** Load everything which a module imports, before it can be compiled. */
-const loadParts = (text, base) => {
-	const names = new Set();
+const loadParts = (names, base) => {
 	/* A text which only looks like an import is loaded for nothing */
-	for (const m of text.matchAll(
-			/(?:\bfrom|\bimport)\s*(?:"([^"\n]+)"|'([^'\n]+)')/g)) {
-		names.add(m[1] || m[2]);
-	}
-	for (const name of names) {
+	for (const name of new Set(names)) {
 		try {
 			loadModule(ns.resolve(name, base));
 		} catch (e) {
@@ -4651,9 +4646,7 @@ const loadModule = (url) => {
 					`Module ${url} was not loaded`));
 				return;
 			}
-			const text = new TextDecoder().decode(a.data);
-			ns.addModule(url, text);
-			loadParts(text, url);
+			loadParts(ns.addModule(url, a.data), url);
 			resolve();
 		});
 	});
@@ -4681,8 +4674,7 @@ ns.startModule = (url, text, node) => {
 	if (inline) url = withoutHash(ns.url(false)) + '#module' + ++inlineCount;
 	if (inline) {
 		loads.set(url, Promise.resolve());
-		ns.addModule(url, text);
-		loadParts(text, url);
+		loadParts(ns.addModule(url, text), url);
 	}
 	const loaded = loadAll(url);
 	loaded.catch(nothing);
