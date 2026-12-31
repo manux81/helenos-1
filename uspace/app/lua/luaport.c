@@ -183,7 +183,9 @@ static int push_answer(lua_State *L, errno_t rc, char *answer)
 	return rc == EOK ? 1 : 2;
 }
 
-/** list(), running applications { number, name } */
+/** list(), running applications { number, name, ready }, ready ones do
+ * commands
+ */
 static int lua_port_list(lua_State *L)
 {
 	port_app_t *apps;
@@ -199,6 +201,8 @@ static int lua_port_list(lua_State *L)
 		lua_setfield(L, -2, "number");
 		lua_pushstring(L, apps[i].name);
 		lua_setfield(L, -2, "name");
+		lua_pushboolean(L, apps[i].port);
+		lua_setfield(L, -2, "ready");
 		lua_rawseti(L, -2, i + 1);
 	}
 	free(apps);

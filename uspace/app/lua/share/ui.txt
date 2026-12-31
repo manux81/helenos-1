@@ -256,6 +256,34 @@ Use other programs by the module helenos.port:
 Functions return the answer, or nil and an explanation.
 
 
+EXTENDING THE SYSTEM
+
+An application can take the place of one of the system. Its first line has
+Extends with the program, which create_app writes from its argument extends:
+
+    --[[ App: Disk Utility, Icon: drive-harddisk, Extends: /app/diskutil ]]
+
+The dock, menus, search and Settings open it instead of the original one, with
+the same arguments in arg[1] and so on. App.ai shows one application, the
+original program is its version which cannot be deleted. Give it the same name.
+
+What the original already does should be done by it, do not write it again:
+
+    local original = ui.original()   nil if nothing is extended
+    original:open()                  show it, option args = "text"
+    original:open { minimized = true, on_ready = function(o, message)
+        if not o then return ui.message("Disk Utility", message) end
+        local text, problem = o:describe()   its commands, a line for each
+        local state = o:call("state")        what is in its windows
+        o:call("press", { ... })             see COMMANDS FOR OTHERS
+    end }
+
+A minimized original ends together with your program.
+Answers of the original are texts of its windows. Look at them by control_app
+before you write the program. If something cannot be done by its commands, open
+its window by a button of yours. Never pretend that something was done.
+
+
 DATA FROM THE INTERNET
 
 ui.fetch(url, function(text, message) ... end) gets a text in the background,

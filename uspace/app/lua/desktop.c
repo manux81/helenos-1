@@ -43,6 +43,7 @@
 #include <task.h>
 #include <toaru/helenos.h>
 #include <toaru/theme.h>
+#include <wndmgt.h>
 #include "core.h"
 
 static int push_result(lua_State *L, errno_t rc)
@@ -263,7 +264,113 @@ static int desktop_ask_agent(lua_State *L)
 	    "/app/agents", "-p", text, NULL));
 }
 
+/** run(command): start an application of the system, or what the user has
+ * instead of it
+ */
+static int desktop_run(lua_State *L)
+{
+	char command[512];
+
+	deskcfg_resolve(luaL_checkstring(L, 1), command, sizeof(command));
+	lua_pushboolean(L, toaru_run(command) == 0);
+	return 1;
+}
+
+/** program(command): path of the program which a command starts */
+static int desktop_program(lua_State *L)
+{
+	char program[128];
+
+	(void) deskcfg_get_program(luaL_checkstring(L, 1), program,
+	    sizeof(program));
+	lua_pushstring(L, program);
+	return 1;
+}
+
+/** extension(program): path of the application which is used instead of it,
+ * nothing if it is the original one
+ */
+static int desktop_extension(lua_State *L)
+{
+	char path[256];
+
+	if (deskcfg_load_extension(luaL_checkstring(L, 1), path,
+	    sizeof(path)) != EOK)
+		return 0;
+	lua_pushstring(L, path);
+	return 1;
+}
+
+/** set_extension(program, path): use an application instead of a program, or
+ * the original one if there is no path
+ */
+static int desktop_set_extension(lua_State *L)
+{
+	check_system(L);
+	return push_result(L, deskcfg_save_extension(luaL_checkstring(L, 1),
+	    luaL_optstring(L, 2, NULL)));
+}
+
+static errno_t window_action(wndmgt_t *wndmgt, int action, sysarg_t id)
+{
+	return action == 0 ? wndmgt_minimize_window(wndmgt, id) :
+	    action == 1 ? wndmgt_activate_window(wndmgt, 0, id) :
+	    wndmgt_close_window(wndmgt, id);
+}
+
+/** task(): number of this task */
+static int desktop_task(lua_State *L)
+{
+	lua_pushinteger(L, task_get_id());
+	return 1;
+}
+
+/** task_windows(task, action): "minimize", "activate" or "close" windows of a
+ * task, returns how many there are
+ */
+static int desktop_task_windows(lua_State *L)
+{
+	static const char *const actions[] = {
+		"minimize", "activate", "close", NULL
+	};
+	int action = luaL_checkoption(L, 2, NULL, actions);
+	task_id_t task = luaL_checkinteger(L, 1);
+	wndmgt_window_list_t *list;
+	wndmgt_t *wndmgt;
+	int count = 0;
+
+	if (wndmgt_open(WNDMGT_DEFAULT, NULL, NULL, &wndmgt) != EOK) {
+		lua_pushinteger(L, 0);
+		return 1;
+	}
+	if (wndmgt_get_window_list(wndmgt, &list) == EOK) {
+		for (size_t i = 0; i < list->nwindows; i++) {
+			wndmgt_window_info_t *info;
+
+			if (wndmgt_get_window_info(wndmgt, list->windows[i],
+			    &info) != EOK)
+				continue;
+			if (info->task_id == task) {
+				(void) window_action(wndmgt, action,
+				    list->windows[i]);
+				count++;
+			}
+			wndmgt_free_window_info(info);
+		}
+		wndmgt_free_window_list(list);
+	}
+	wndmgt_close(wndmgt);
+	lua_pushinteger(L, count);
+	return 1;
+}
+
 static const luaL_Reg desktop_functions[] = {
+	{ "run", desktop_run },
+	{ "program", desktop_program },
+	{ "extension", desktop_extension },
+	{ "set_extension", desktop_set_extension },
+	{ "task", desktop_task },
+	{ "task_windows", desktop_task_windows },
 	{ "ask_agent", desktop_ask_agent },
 	{ "startup_list", desktop_startup_list },
 	{ "startup_set", desktop_startup_set },

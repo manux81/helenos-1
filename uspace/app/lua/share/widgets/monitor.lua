@@ -91,6 +91,6 @@ function win.on_draw(g, w, h)
 end
 
 win.menu = { { text = "Open Task Manager", icon = "system-monitor",
-	on_click = function() ui.run_program("/app/taskmgr") end } }
+	on_click = function() require("helenos.desktop").run("/app/taskmgr") end } }
 
 ui.run()

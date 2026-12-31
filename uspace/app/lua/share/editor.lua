@@ -202,7 +202,9 @@ local function install()
 	if not name or not name:find("%S") then return end
 
 	local icon = first:match("Icon: ([%w%-]+)") or "applications-generic"
-	local head = "--[[ App: " .. name .. ", Icon: " .. icon .. " ]]"
+	local extends = history.extends(first)
+	local head = "--[[ App: " .. name .. ", Icon: " .. icon ..
+		(extends and ", Extends: " .. extends or "") .. " ]]"
 	if first:find("^%-%-%[%[ App:") then
 		editor.lines[1] = first:gsub("^%-%-%[%[.-%]%]", function()
 			return head

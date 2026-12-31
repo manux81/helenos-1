@@ -1,6 +1,7 @@
 -- Settings: windows and running programs
 
 local ui = require "ui"
+local desktop = require "helenos.desktop"
 local settings = require "helenos.settings"
 local try = require("settings.view").try
 
@@ -37,5 +38,5 @@ return { name = "Multitasking", icon = "windows", live = true,
 		p:group("Programs")
 		p:link { title = "Task Manager", icon = "system-monitor",
 			text = "Processors, memory and running tasks",
-			on_click = function() ui.run_program("/app/taskmgr") end }
+			on_click = function() desktop.run("/app/taskmgr") end }
 	end }

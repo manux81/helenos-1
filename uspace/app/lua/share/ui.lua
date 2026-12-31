@@ -2371,6 +2371,84 @@ function ui.command(options)
 	commands[options.name] = options
 end
 
+-- The program of the system whose place this one takes, or nil:
+-- open{ minimized = true, on_ready = function } starts it, describe() and
+-- call(command, args) control it. If it stays minimized, it ends with this one.
+function ui.original()
+	local file = io.open(arg and arg[0] or "")
+	local head = file and file:read("l") or ""
+	if file then file:close() end
+	local program = head:match("^%-%-%[%[ App: .-, Extends: ([^,]-) %]%]")
+	if not program then return end
+
+	local original = { program = program }
+	local function running()
+		for _, app in ipairs(port.list() or {}) do
+			if app.number == original.number then return true end
+		end
+	end
+
+	function original:open(options)
+		options = options or {}
+		if self.number and running() then
+			if not options.minimized then
+				self.hidden = false
+				desktop.task_windows(self.number, "activate")
+			end
+			if options.on_ready then options.on_ready(self) end
+			return true
+		end
+		self.number = nil
+		self.hidden = options.minimized
+		local before, left = { [desktop.task()] = true }, 50
+		for _, app in ipairs(port.list() or {}) do
+			before[app.number] = true
+		end
+		if not core.run((program:find("%.lua$") and "/app/lua -g " or "") ..
+		    program .. " " .. (options.args or "")) then
+			return false
+		end
+		local timer
+		timer = ui.timer(0.2, function()
+			left = left - 1
+			for _, app in ipairs(port.list() or {}) do
+				if not before[app.number] and app.ready and
+				    (not options.minimized or desktop.task_windows(
+				    app.number, "minimize") > 0) then
+					self.number = app.number
+					timer:stop()
+					if options.on_ready then options.on_ready(self) end
+					return
+				end
+			end
+			if left <= 0 then
+				timer:stop()
+				if options.on_ready then
+					options.on_ready(nil, "It has not started.")
+				end
+			end
+		end)
+		return true
+	end
+
+	function original:describe()
+		if not self.number then return nil, "It is not open." end
+		return port.describe(self.number)
+	end
+
+	function original:call(command, args)
+		if not self.number then return nil, "It is not open." end
+		return port.call(self.number, command, args)
+	end
+	ui.end_original = function()
+		-- The user has not seen it, so it would stay there forgotten
+		if original.number and original.hidden and running() then
+			desktop.task_windows(original.number, "close")
+		end
+	end
+	return original
+end
+
 -- Other programs must not control this one, for example because the user
 -- allows something in it
 function ui.private()
@@ -2558,6 +2636,7 @@ function ui.run()
 	loop(function()
 		return stop or #windows == 0
 	end)
+	if ui.end_original then ui.end_original() end
 end
 
 function ui.quit()

@@ -176,20 +176,29 @@ end
 
 -- Start a conversation with an agent, its window shows what happens
 local function ask(text)
-	if target then
+	if target and library.is_system(target) then
+		text = "Extend the application of the system " .. target.title ..
+			", its program is " .. desktop.program(target.command) ..
+			". Make an application which takes its place. What is new: " ..
+			text
+	elseif target then
 		text = "Change the installed " .. (target.kind == "Apps" and
 			"application " or "command ") .. target.title .. ", its program is " ..
-			target.path .. "\nWhat to change: " .. text
+			target.path .. ". What to change: " .. text
 	end
 	local ok, message = desktop.ask_agent(text)
 	if not ok then return failed("The agent was not started.", message) end
 	win:close()
 end
 
+local menu_x, menu_y = 0, 0 -- where the last menu was
+
 local function set_target(item)
 	target = item
 	search.text = ""
-	search.hint = item and "What should change in " .. item.title .. "?" or
+	search.hint = item and library.is_system(item) and
+		"What should " .. item.title .. " do more?" or
+		item and "What should change in " .. item.title .. "?" or
 		"Find an application, or say what to make"
 	filter()
 end
@@ -278,9 +287,42 @@ local function show_info(item)
 		lines[#lines + 1] = library.on_desktop(item) and
 			"It is on the desktop" or "It is not on the desktop"
 	end
-	if item.removed then lines[#lines + 1] = "It was removed" end
+	if item.removed then
+		lines[#lines + 1] = "It was removed"
+	elseif item.system then
+		lines[#lines + 1] = item.original and "The original " ..
+			item.system.title .. " of the system is used now" or
+			"It takes the place of " .. item.system.title ..
+			" of the system"
+	end
 	lines[#lines + 1] = item.path or item.command
 	ui.message(item.title, table.concat(lines, "\n"))
+end
+
+local function set_extends(item, program)
+	local ok, message = library.set_extends(item, program)
+	if not ok then failed("It was not changed.", message) end
+	load_items()
+end
+
+-- Choose which program of the system it should replace
+local function choose_extends(item)
+	local menu = {}
+	for _, i in ipairs(items) do
+		if library.is_system(i) and not i.widget then
+			menu[#menu + 1] = { text = i.title, icon = i.icon,
+				on_click = function()
+					set_extends(item, desktop.program(i.command))
+				end }
+		end
+	end
+	win:popup(menu, menu_x, menu_y)
+end
+
+local function use_original(item, original)
+	local ok, message = library.use_original(item, original)
+	if not ok then failed("It was not changed.", message) end
+	load_items()
 end
 
 -- All what can be done with an application. Each one says when it is possible.
@@ -293,6 +335,22 @@ local ACTIONS = {
 	{ "Quick Preview", "image", any, function(i) preview = i end },
 	false,
 	{ "Edit with AI", "star", mine, set_target },
+	{ "Extend with AI", "star", function(i)
+		return library.is_system(i) and not i.widget
+	end, set_target },
+	{ "Use the Original", "back", function(i)
+		return mine(i) and i.system and not i.original
+	end, function(i) use_original(i, true) end },
+	{ "Use Instead of the Original", "forward", function(i)
+		return mine(i) and i.system and i.original
+	end, function(i) use_original(i, false) end },
+	{ "Take the Place of...", "windows", function(i)
+		return mine(i) and i.kind == "Apps" and not i.widget and
+			not i.extends
+	end, choose_extends },
+	{ "Do Not Take Its Place", "windows", function(i)
+		return mine(i) and i.extends ~= nil
+	end, function(i) set_extends(i) end },
 	{ "Add to Desktop", "widgets", function(i)
 		return i.widget and not i.removed and not library.on_desktop(i)
 	end, function(i) add_to_desktop(i) end },
@@ -313,6 +371,7 @@ local ACTIONS = {
 
 local function show_menu(item, x, y)
 	local menu = {}
+	menu_x, menu_y = x, y
 	for _, action in ipairs(ACTIONS) do
 		if not action then
 			if #menu > 0 and menu[#menu] then menu[#menu + 1] = false end

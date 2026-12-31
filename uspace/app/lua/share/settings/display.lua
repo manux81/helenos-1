@@ -1,6 +1,7 @@
 -- Settings: screen and seats
 
 local ui = require "ui"
+local desktop = require "helenos.desktop"
 local settings = require "helenos.settings"
 
 return { name = "Display", icon = "screen",
@@ -16,5 +17,5 @@ return { name = "Display", icon = "screen",
 			"keyboard and mouse.")
 		p:link { title = "Configure Seats", icon = "person",
 			text = "Which keyboards and mice belong together",
-			on_click = function() ui.run_program("/app/display-cfg") end }
+			on_click = function() desktop.run("/app/display-cfg") end }
 	end }

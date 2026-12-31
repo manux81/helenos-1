@@ -14,6 +14,7 @@
 -- Other programs use it as a module or by its command line, see the end.
 
 local core = require "helenos.core"
+local desktop = require "helenos.desktop"
 
 local history = {}
 local KINDS = { "Apps", "Commands" }
@@ -96,6 +97,21 @@ function history.versions(path)
 	return res
 end
 
+-- Program of the system whose place an application takes, from its first line
+function history.extends(text)
+	return text and text:match("^%-%-%[%[ App: [^\n]-, Extends: ([^\n,]-) %]%]")
+end
+
+-- Use an application instead of the program of the system which it extends, or
+-- the original one
+function history.stand_in(path, on)
+	local program = history.extends(read_file(path))
+	if not program then return true end
+	if on then return desktop.set_extension(program, path) end
+	if desktop.extension(program) ~= path then return true end
+	return desktop.set_extension(program)
+end
+
 -- Program of a version
 function history.read(version)
 	local text, message = read_file(version.file)
@@ -157,12 +173,16 @@ function history.restore(path, number, by)
 	if not ok then return nil, message end
 	ok, message = write_file(path, text)
 	if not ok then return nil, message end
+	ok, message = history.stand_in(path, true)
+	if not ok then return nil, message end
 	return history.add(path, by or "you", "Restored version " .. number)
 end
 
 -- Remove the program, its versions stay
 function history.remove(path)
 	local ok, message = history.keep(path)
+	if not ok then return nil, message end
+	ok, message = history.stand_in(path, false)
 	if not ok then return nil, message end
 	return os.remove(path)
 end
@@ -177,6 +197,7 @@ function history.delete(path)
 	end
 	os.remove(dir)
 	if read_file(path) then
+		history.stand_in(path, false)
 		local ok, message = os.remove(path)
 		if not ok then return nil, message end
 	end
@@ -194,7 +215,7 @@ function history.clean(path)
 	end
 end
 
--- All programs: { name, title, icon, kind, path, removed, widget }
+-- All programs: { name, title, icon, kind, path, removed, widget, extends }
 function history.list(disk)
 	local res = {}
 	for _, kind in ipairs(KINDS) do
@@ -226,6 +247,7 @@ function history.list(disk)
 				local first = text:match("^[^\n]*")
 				item.title = first:match("App: ([^,%]]+)") or name
 				item.icon = first:match("Icon: ([%w%-]+)") or item.icon
+				item.extends = history.extends(text)
 			end
 			item.widget = kind == "Apps" and text ~= nil and
 				text:find("mode%s*=%s*[\"']widget[\"']") ~= nil
@@ -374,8 +396,12 @@ if arg and arg[0] and arg[0]:find("history%.lua$") then
 	elseif action == "list" then
 		local items = history.list(where)
 		for _, item in ipairs(items) do
+			local extends = item.extends and not item.removed and
+				", extends " .. item.extends .. (desktop.extension(
+				item.extends) == item.path and "" or
+				", but the original is used") or ""
 			print(describe(item) .. ", versions: " ..
-				#history.versions(item.path))
+				#history.versions(item.path) .. extends)
 		end
 		if #items == 0 then print("Nothing is installed.") end
 	elseif action == "versions" then
@@ -385,6 +411,9 @@ if arg and arg[0] and arg[0]:find("history%.lua$") then
 			print(string.format("%d, %s, by %s: %s, %s", v.number, v.date,
 				v.by, v.change, v.file))
 		end
+		if item.extends then
+			print("-1, the original program " .. item.extends)
+		end
 	elseif action == "remove" then
 		local item = find()
 		check(not item.removed, "it was already removed")
@@ -393,6 +422,13 @@ if arg and arg[0] and arg[0]:find("history%.lua$") then
 	elseif action == "restore" then
 		local item = find()
 		local number = tonumber(last) or 0
+		if number == -1 then
+			check(item.extends, "it does not extend the system")
+			check(desktop.set_extension(item.extends))
+			print("The original program is used again. Restore a version " ..
+				"to use the application.")
+			return history
+		end
 		if number == 0 then
 			-- The last one of what was removed, otherwise the one before
 			local v = history.versions(item.path)[item.removed and 1 or 2]

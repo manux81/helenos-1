@@ -2,6 +2,7 @@
 
 local ui = require "ui"
 local history = require "history"
+local library = require "app-library"
 
 local C = ui.colors
 
@@ -25,7 +26,7 @@ return function(item, on_change)
 		color = C.dim }
 	local rows = win:table { x = 16, y = 44, w = -16, h = -62,
 		columns = {
-			{ field = "number", title = "Version", width = 74 },
+			{ field = "number", title = "Version", width = 104 },
 			{ field = "date", title = "Date", width = 124 },
 			{ field = "by", title = "Made by", width = 72 },
 			{ field = "change", title = "Change" }
@@ -33,19 +34,32 @@ return function(item, on_change)
 	local restore_button, compare_button, try_button, edit_button,
 		forget_button
 
+	-- The last row is the original program of the system
+	local function selected_original()
+		return item.extends and not item.removed and
+			rows.selected == #versions + 1
+	end
+
 	local function selected_version()
 		return versions[rows.selected or 0]
 	end
 
 	local function show_buttons()
 		local v = selected_version()
-		restore_button.text = item.removed and "Restore" or "Go back to it"
-		restore_button.disabled = not v or
-			not item.removed and rows.selected == 1
+		local original = selected_original()
+		restore_button.text = item.removed and "Restore" or
+			item.original and rows.selected == 1 and "Use it" or
+			"Go back to it"
+		if original then
+			restore_button.disabled = item.original
+		else
+			restore_button.disabled = not v or not item.removed and
+				not item.original and rows.selected == 1
+		end
 		compare_button.disabled = not v or #versions < 2 or
 			item.removed and rows.selected == 1
 		try_button.hidden = item.kind ~= "Apps"
-		try_button.disabled = not v
+		try_button.disabled = not v and not original
 		edit_button.hidden = item.removed
 		forget_button.disabled = not v or rows.selected == 1
 	end
@@ -55,8 +69,15 @@ return function(item, on_change)
 		rows.rows = {}
 		for i, v in ipairs(versions) do
 			rows.rows[i] = { number = v.number .. (i == 1 and
-				not item.removed and " now" or ""),
+				not item.removed and not item.original and " now" or
+				""),
 				date = short_date(v.date), by = v.by, change = v.change }
+		end
+		if item.extends and not item.removed then
+			rows.rows[#versions + 1] = { number = "Original" ..
+				(item.original and " now" or ""), date = "",
+				by = "system",
+				change = "Part of the system, it is never deleted" }
 		end
 		rows.selected = versions[1] and 1 or nil
 		rows.top = 0
@@ -118,9 +139,18 @@ return function(item, on_change)
 
 	restore_button = win:button { x = 16, y = -46, w = 120,
 		on_click = function()
+			local original = selected_original()
+			if original or item.original and rows.selected == 1 then
+				if change(library.use_original, item, original) then
+					item.original = original
+					show()
+				end
+				return
+			end
 			if change(history.restore, item.path,
 			    selected_version().number) then
 				item.removed = false
+				item.original = false
 				show()
 			end
 		end }
@@ -128,6 +158,10 @@ return function(item, on_change)
 		text = "Compare", on_click = compare }
 	try_button = win:button { x = 246, y = -46, w = 60, text = "Try",
 		on_click = function()
+			if selected_original() then
+				if item.system then library.launch(item.system) end
+				return
+			end
 			local v = selected_version()
 			local text, message = history.read(v)
 			local path = "/tmp/" .. item.name .. " " .. v.number .. ".lua"

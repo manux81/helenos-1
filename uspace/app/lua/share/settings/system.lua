@@ -1,6 +1,7 @@
 -- Settings: the computer, its disks and its power
 
 local ui = require "ui"
+local desktop = require "helenos.desktop"
 local settings = require "helenos.settings"
 
 local C = ui.colors
@@ -43,7 +44,7 @@ local storage_page = { name = "Storage", live = true, build = function(p)
 	p:group()
 	p:link { title = "Disk Utility", icon = "drive-harddisk",
 		text = "Create, format and mount partitions",
-		on_click = function() ui.run_program("/app/diskutil") end }
+		on_click = function() desktop.run("/app/diskutil") end }
 end }
 
 local function power(question, yes, option)

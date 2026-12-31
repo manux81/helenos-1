@@ -76,7 +76,8 @@ local function find_system()
 end
 
 -- What is installed and the system: { key, title, icon, kind = "Apps" |
--- "Commands" | "System", path, command, removed, widget, ai, versions, group }.
+-- "Commands" | "System", path, command, removed, widget, ai, versions, group,
+-- extends, system = what it extends, original = that is used instead of it }.
 -- The second result changes when something in the list has changed.
 function library.list()
 	local res, parts = {}, {}
@@ -101,7 +102,24 @@ function library.list()
 			tostring(item.removed), versions[1] and versions[1].number or 0 },
 			"|")
 	end
-	table.move(find_system(), 1, #find_system(), #res + 1, res)
+	-- Those which are extended are a version of the application
+	local extended = {}
+	for _, item in ipairs(res) do
+		if item.extends and not item.removed then
+			local used = desktop.extension(item.extends)
+			item.original = not used and not extended[item.extends]
+			extended[item.extends] = extended[item.extends] or item
+			parts[#parts + 1] = item.key .. "=" .. tostring(used)
+		end
+	end
+	for _, item in ipairs(find_system()) do
+		local by = extended[desktop.program(item.command)]
+		if by then
+			by.system = item
+		else
+			res[#res + 1] = item
+		end
+	end
 	return res, table.concat(parts, "\n")
 end
 
@@ -111,7 +129,38 @@ function library.is_system(item)
 end
 
 function library.launch(item)
+	if item.original and item.system then item = item.system end
 	return ui.run_program(item.command)
+end
+
+-- Use the original program of the system again, or the application instead of it
+function library.use_original(item, original)
+	return desktop.set_extension(item.extends, not original and item.path or
+		nil)
+end
+
+-- Let an application take the place of a program of the system, or of nothing
+function library.set_extends(item, program)
+	local text, message = read_file(item.path)
+	if not text then return nil, message end
+	local ok
+	ok, message = history.keep(item.path)
+	if ok then ok, message = history.stand_in(item.path, false) end
+	if not ok then return nil, message end
+
+	if not text:find("^%-%-%[%[ App: ") then
+		text = "--[[ App: " .. item.title .. ", Icon: " .. item.icon ..
+			" ]] " .. text
+	end
+	text = text:gsub("^(%-%-%[%[ App: [^\n]-) %]%]", function(head)
+		return head:gsub(", Extends: .*$", "") ..
+			(program and ", Extends: " .. program or "") .. " ]]"
+	end)
+	ok, message = write_file(item.path, text)
+	if ok then ok, message = history.stand_in(item.path, true) end
+	if not ok then return nil, message end
+	return history.add(item.path, "you", program and
+		"Takes the place of " .. program or "It is on its own again")
 end
 
 -- Remove a program, its versions stay
@@ -161,6 +210,8 @@ function library.duplicate(item)
 		head, count = head:gsub("App: [^,%]]+", function(old)
 			return "App: " .. title .. old:match("%s*$")
 		end, 1)
+		-- Only one of them can take the place of a program
+		head = head:gsub(", Extends: [^\n]- %]%]", " ]]", 1)
 		if count > 0 then text = head .. rest end
 	end
 	local ok
