@@ -41,7 +41,10 @@ PARTLY
   IntersectionObserver and ResizeObserver look at the page from time to time
   localStorage and sessionStorage are in memory, they are lost with the session
   Intl: only English and the time zone of the system
-  Gradients: one color, the average of theirs, is drawn instead [tried]
+  Gradients linear and radial, in backgrounds only [tried]
+  Round corners, shadows outside and inside, object-fit [tried]
+  Grid: templates, repeat, minmax, fr, spans, automatic places [tried]
+  Scrolling parts of a page with the wheel and keys [tried]
   Copy, cut and paste work [tried], but scripts do not get their events
   alert, confirm and prompt write to the console, confirm answers false
   getComputedStyle: the most usual properties
@@ -51,8 +54,10 @@ PARTLY
   TLS: version 1.3 is not offered
 
 MISSING
-  CSS Grid, transitions, animations, rounded corners, shadows,
-  object-fit
+  Transitions, animations, filters
+  Names of lines and areas of grids, subgrid, dense placement
+  Conic gradients, sizes and positions of gradients
+  Round corners, shadows and gradients in exported PDF
   Web fonts with outlines in the format CFF. Icons made with such fonts are
   shown as their names
   Shadow DOM, synchronous XMLHttpRequest, Atomics, EventSource, WebAssembly,

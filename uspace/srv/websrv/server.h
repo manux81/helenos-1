@@ -131,6 +131,10 @@ struct gui_window {
 	int scroll_y;
 	/** What has to be drawn, relative to the view, empty if x0 >= x1 */
 	struct rect dirty;
+	/** Position of the pointer in the view */
+	bool pointed;
+	int pointer_x;
+	int pointer_y;
 	/** Pixels in the memory are at this position of the page */
 	bool drawn;
 	int drawn_x;
@@ -246,6 +250,7 @@ typedef struct {
 } plot_target_t;
 
 extern void plot_init(void);
+extern void paint_init(void);
 extern const struct plotter_table plot_table;
 extern struct gui_layout_table font_table;
 extern errno_t plot_begin_bitmap(plot_target_t *, uint32_t *, int, int);

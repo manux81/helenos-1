@@ -59,6 +59,8 @@ enum {
 	/** Pixels for one step of the wheel and for an arrow */
 	wheel_step = 90,
 	arrow_step = 40,
+	/** More than the size of any page */
+	far = INT_MAX / 4,
 	/** The mouse has to move so far to start dragging */
 	drag_distance = 4,
 	double_click_time = 500,
@@ -758,6 +760,21 @@ void view_click(struct gui_window *view, int x, int y)
 	mouse_up(view, x, y, 0);
 }
 
+/** Move what is under the pointer, the page or what is in its middle. */
+static void scroll_by(struct gui_window *view, int dx, int dy)
+{
+	int x = view->scroll_x;
+	int y = view->scroll_y;
+
+	if (view->pointed && browser_window_scroll_at_point(view->bw,
+	    view->pointer_x + x, view->pointer_y + y, dx, dy))
+		return;
+	view_scroll_to(view, x + dx, y + dy);
+	if (x == view->scroll_x && y == view->scroll_y)
+		(void) browser_window_scroll_at_point(view->bw,
+		    x + view->width / 2, y + view->height / 2, dx, dy);
+}
+
 /** Press a key, those which the page does not need move it. */
 static errno_t press(struct gui_window *view, webview_key_t key)
 {
@@ -786,8 +803,8 @@ static errno_t press(struct gui_window *view, webview_key_t key)
 		[webview_key_undo] = NS_KEY_UNDO,
 		[webview_key_redo] = NS_KEY_REDO
 	};
-	int x = view->scroll_x;
-	int y = view->scroll_y;
+	int dx = 0;
+	int dy = 0;
 	int page = max(view->height - arrow_step, arrow_step);
 
 	if ((size_t) key >= ARRAY_SIZE(keys) || keys[key] == 0)
@@ -796,35 +813,35 @@ static errno_t press(struct gui_window *view, webview_key_t key)
 		return EOK;
 	switch (key) {
 	case webview_key_left:
-		x -= arrow_step;
+		dx = -arrow_step;
 		break;
 	case webview_key_right:
-		x += arrow_step;
+		dx = arrow_step;
 		break;
 	case webview_key_up:
-		y -= arrow_step;
+		dy = -arrow_step;
 		break;
 	case webview_key_down:
-		y += arrow_step;
+		dy = arrow_step;
 		break;
 	case webview_key_page_up:
-		y -= page;
+		dy = -page;
 		break;
 	case webview_key_page_down:
-		y += page;
+		dy = page;
 		break;
 	case webview_key_home:
 	case webview_key_top:
-		y = 0;
+		dy = -far;
 		break;
 	case webview_key_end:
 	case webview_key_bottom:
-		y = INT_MAX / 2;
+		dy = far;
 		break;
 	default:
 		return EOK;
 	}
-	view_scroll_to(view, x, y);
+	scroll_by(view, dx, dy);
 	return EOK;
 }
 
@@ -912,9 +929,13 @@ errno_t view_action(struct gui_window *view, unsigned action, int x, int y,
 		mouse_up(view, px, py, flags);
 		return EOK;
 	case webview_mouse_move:
+		view->pointed = true;
+		view->pointer_x = px - view->scroll_x;
+		view->pointer_y = py - view->scroll_y;
 		mouse_move(view, px, py, flags);
 		return EOK;
 	case webview_mouse_leave:
+		view->pointed = false;
 		if (view->button == 0)
 			browser_window_mouse_track(view->bw,
 			    BROWSER_MOUSE_LEAVE, px, py);

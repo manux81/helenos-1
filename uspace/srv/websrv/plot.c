@@ -985,6 +985,7 @@ void plot_init(void)
 {
 	port_group_start = group_start;
 	port_group_end = group_end;
+	paint_init();
 }
 
 const struct plotter_table plot_table = {

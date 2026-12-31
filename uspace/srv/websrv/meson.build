@@ -38,6 +38,7 @@ src = files(
 	'ligature.c',
 	'main.c',
 	'picture.c',
+	'paint.c',
 	'plot.c',
 	'socket.c',
 	'trace.c',
