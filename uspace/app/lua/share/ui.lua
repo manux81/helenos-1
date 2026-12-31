@@ -2271,6 +2271,48 @@ local function state()
 	return table.concat(lines, "\n")
 end
 
+-- Rectangles of what can be taken out of windows, with values
+local function parts()
+	local lines = {}
+	local function clean(text) return (tostring(text or ""):gsub("%c+", " ")) end
+	for _, w in ipairs(windows) do
+		local left, top = w.handle:inside()
+		local width, height = w:size()
+		local function add(x, y, pw, ph, name, value)
+			lines[#lines + 1] = string.format("%d\t%d\t%d\t%d\t%s\t%s",
+				left + x // 1, top + y // 1, pw // 1, ph // 1, clean(name),
+				clean(value))
+		end
+		lines[#lines + 1] = "Window\t" .. clean(w.name)
+		if w.widget then add(0, 0, width, height, w.name, "") end
+		for _, c in ipairs(w.controls) do
+			local x, y, cw, ch = c:place()
+			local kind = names[getmetatable(c)]
+			local name = kind == "canvas" and (c.name or w.name) or
+				name_of(w, c)
+			local value = c.password and "" or kind == "check" and
+				(c.checked and "on" or "off") or
+				kind == "progress" and string.format("%d%%",
+				(tonumber(c.value) or 0) * 100) or c.value or
+				(kind == "label" or kind == "field") and c.text or ""
+			if type(value) == "function" then value = value(c) end
+			if type(c.parts) == "function" then
+				for _, p in ipairs(c:parts()) do
+					add(x + p.x, y + p.y, p.w, p.h, p.name, p.value)
+				end
+			elseif (kind == "canvas" or kind == "webview" or kind == "editor") and
+			    cw * ch > width * height / 2 then
+				-- Any rectangle can be cut out of something so large
+				goto continue
+			elseif not c.hidden and kind ~= "button" then
+				add(x, y, cw, ch, name, value)
+			end
+			::continue::
+		end
+	end
+	return table.concat(lines, "\n") .. "\n"
+end
+
 local function find_control(name, kinds)
 	name = tostring(name):lower()
 	return each_control(function(c, id, text)
@@ -2286,6 +2328,9 @@ local automatic = {
 	{ name = "state", read = true, args = {},
 		text = "Get everything in windows of the application and values " ..
 			"of controls", run = state },
+	{ name = "parts", read = true, args = {},
+		text = "Get x, y, width, height, name and value of parts of windows",
+		run = parts },
 	{ name = "press", args = { "button" },
 		text = "Press a button, by its name or for example button 2",
 		run = function(a)
@@ -2631,10 +2676,12 @@ local function loop(done)
 end
 
 -- Process events until all windows are closed or ui.quit() is called
-function ui.run()
+-- Show windows until all of them are closed. With background = true it runs until
+-- ui.quit().
+function ui.run(background)
 	stop = false
 	loop(function()
-		return stop or #windows == 0
+		return stop or not background and #windows == 0
 	end)
 	if ui.end_original then ui.end_original() end
 end

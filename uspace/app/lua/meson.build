@@ -51,6 +51,7 @@ installed_data += [
 	{ 'src': 'share/settings/appearance.lua', 'name': 'appearance.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/desktop.lua', 'name': 'desktop.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/multitasking.lua', 'name': 'multitasking.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/piece.lua', 'name': 'piece.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings/snapping.lua', 'name': 'snapping.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/display.lua', 'name': 'display.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/sound.lua', 'name': 'sound.lua', 'dir': '/usr/share/lua/settings' },

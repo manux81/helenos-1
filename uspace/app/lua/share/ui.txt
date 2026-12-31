@@ -248,6 +248,17 @@ name = "Price". Passwords are never shown.
 
 ui.private() does not let others control the program.
 
+While the user holds Cmd, parts of windows can be dragged out of them as live
+pieces, and get rules like "above 80". All controls are parts. A canvas can say
+what is in it, and any control can have a value for rules:
+
+    canvas.name = "Temperature"
+    canvas.value = function() return "36.5 C" end
+    function canvas:parts()    if there is more in one canvas
+        return { { x = 0, y = 0, w = 200, h = 90, name = "Cell 1",
+            value = "3.71 V" } }
+    end
+
 Use other programs by the module helenos.port:
     local port = require "helenos.port"
     port.list()                      { { number, name }, ... }
