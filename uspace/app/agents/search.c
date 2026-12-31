@@ -38,6 +38,7 @@
 
 #include <clipboard.h>
 #include <ctype.h>
+#include <deskcfg.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fibril.h>
@@ -244,6 +245,7 @@ static void add_menu(index_t *index, const char *name, const char *text)
 		return;
 	while (fgets(line, sizeof(line), f) != NULL) {
 		char command[line_size + 24];
+		char program[96], extension[256];
 		char *icon, *title;
 
 		cut_line(line);
@@ -261,6 +263,11 @@ static void add_menu(index_t *index, const char *name, const char *text)
 		} else {
 			str_cpy(command, sizeof(command), line);
 		}
+		(void) deskcfg_get_program(command, program, sizeof(program));
+		/* It is found as the application which extends it */
+		if (deskcfg_load_extension(program, extension,
+		    sizeof(extension)) == EOK)
+			continue;
 		if (!index_has(index, command)) {
 			(void) index_add(index, found_program, title, text,
 			    icon, command, command, "");
@@ -400,7 +407,8 @@ static void add_apps(index_t *index, const char *volume)
 	if (dir == NULL)
 		return;
 	while ((entry = readdir(dir)) != NULL) {
-		char title[96] = "", icon[32] = "";
+		char title[96] = "", icon[32] = "", extends[96] = "";
+		char used[320];
 		const char *start, *end;
 		FILE *f;
 
@@ -430,6 +438,15 @@ static void add_apps(index_t *index, const char *volume)
 				end++;
 			str_ncpy(icon, sizeof(icon), start, end - start);
 		}
+		start = str_str(line, ", Extends: ");
+		end = str_str(line, " ]]");
+		if (start != NULL && end != NULL && end > start + 11)
+			str_ncpy(extends, sizeof(extends), start + 11, end -
+			    start - 11);
+		/* The original one is used and it is in the menu */
+		if (extends[0] != '\0' && deskcfg_load_extension(extends, used,
+		    sizeof(used)) != EOK)
+			continue;
 		if (title[0] == '\0') {
 			str_ncpy(title, sizeof(title), entry->d_name,
 			    str_size(entry->d_name));

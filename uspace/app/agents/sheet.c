@@ -37,6 +37,7 @@
  * the rest of the window is transparent and the mouse goes through it.
  */
 
+#include <deskcfg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -173,6 +174,7 @@ static void set_number(found_t *item, long number)
 static void run(int index)
 {
 	found_t item;
+	char command[512];
 
 	if (index < 0 || index >= nresults)
 		return;
@@ -234,7 +236,8 @@ static void run(int index)
 	}
 	search_used(&item);
 	sheet_close();
-	(void) toaru_run(item.command);
+	deskcfg_resolve(item.command, command, sizeof(command));
+	(void) toaru_run(command);
 }
 
 static const char *button_label(void)

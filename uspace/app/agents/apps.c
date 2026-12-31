@@ -37,6 +37,7 @@
  * there.
  */
 
+#include <deskcfg.h>
 #include <errno.h>
 #include <fibril.h>
 #include <lauxlib.h>
@@ -420,27 +421,80 @@ static bool try_app(const char *path, const bool *cancel, strbuf_t *out)
 	return !error;
 }
 
+/** Check if an application can take the place of a program.
+ *
+ * @param extends Path of the program or an empty text
+ * @param out Message for the agent if it is not possible
+ */
+bool app_check_extends(const char *extends, strbuf_t *out)
+{
+	vfs_stat_t stat;
+
+	if (extends[0] == '\0')
+		return true;
+	if ((str_lcmp(extends, "/app/", 5) == 0 ||
+	    str_lcmp(extends, "/usr/share/lua/", 15) == 0) &&
+	    str_chr(extends, ' ') == NULL && str_chr(extends, ']') == NULL &&
+	    str_chr(extends, ',') == NULL &&
+	    vfs_stat_path(extends, &stat) == EOK && stat.is_file)
+		return true;
+	strbuf_printf(out, "There is no program %s in the system, "
+	    "/cfg/toaru/panel.menu has those which can be extended.", extends);
+	return false;
+}
+
+/** Get what the installed version extends, an empty text if it is nothing. */
+static void read_extends(const char *path, char *extends, size_t size)
+{
+	char line[320];
+	const char *start;
+	const char *end;
+	FILE *f = fopen(path, "r");
+
+	extends[0] = '\0';
+	if (f == NULL)
+		return;
+	if (fgets(line, sizeof(line), f) != NULL &&
+	    str_lcmp(line, "--[[ App: ", 10) == 0) {
+		end = str_str(line, " ]]");
+		start = str_str(line, ", Extends: ");
+		if (start != NULL && end != NULL && start < end) {
+			start += 11;
+			str_ncpy(extends, size, start, end - start);
+		}
+	}
+	fclose(f);
+}
+
 /** Install an application and try it.
  *
  * @param name Name shown to the user
  * @param icon Name of its icon
+ * @param extends Program of the system whose place it takes or an empty text
  * @param code Program in Lua
+ * @param change What is new
  * @param cancel Set to true to stop it
  * @param out Result for the agent
  */
-bool app_create(const char *name, const char *icon, const char *code,
-    const char *change,    const bool *cancel, strbuf_t *out)
+bool app_create(const char *name, const char *icon, const char *extends,
+    const char *code, const char *change, const bool *cancel, strbuf_t *out)
 {
+	char old[96];
 	strbuf_t text = { 0 };
 	char *path;
 	bool ok = false;
 	errno_t rc;
 
-	if (!app_check(code, out))
+	if (!app_check(code, out) || !app_check_extends(extends, out))
 		return false;
 	path = app_path(name, out);
 	if (path == NULL)
 		return false;
+	/* New versions still do it */
+	if (extends[0] == '\0') {
+		read_extends(path, old, sizeof(old));
+		extends = old;
+	}
 
 	/* The agent may send back what it has read from the file */
 	if (str_lcmp(code, "--[[ App: ", 10) == 0) {
@@ -456,8 +510,9 @@ bool app_create(const char *name, const char *icon, const char *code,
 	}
 
 	/* The first line stays the first one, so numbers in errors are right */
-	strbuf_printf(&text, "--[[ App: %s, Icon: %s ]] ", name,
-	    icon[0] != '\0' ? icon : "applications-generic");
+	strbuf_printf(&text, "--[[ App: %s, Icon: %s%s%s ]] ", name,
+	    icon[0] != '\0' ? icon : "applications-generic",
+	    extends[0] != '\0' ? ", Extends: " : "", extends);
 	strbuf_add(&text, code);
 	if (!version_keep(path, out)) {
 		strbuf_free(&text);
@@ -473,6 +528,13 @@ bool app_create(const char *name, const char *icon, const char *code,
 		strbuf_printf(out, "File: %s\n", path);
 		ok = try_app(path, cancel, out);
 		version_add(path, change, ok, out);
+		/* The original one is used until there is one that works */
+		if (ok && extends[0] != '\0') {
+			rc = deskcfg_save_extension(extends, path);
+			strbuf_printf(out, "\n%s %s: %s", rc == EOK ? "The "
+			    "desktop opens it instead of" : "It cannot be used "
+			    "instead of", extends, str_error(rc));
+		}
 	}
 	free(path);
 	return ok;

@@ -37,6 +37,7 @@
  */
 
 #include <dirent.h>
+#include <deskcfg.h>
 #include <errno.h>
 #include <fibril.h>
 #include <mem.h>
@@ -153,7 +154,10 @@ static const struct {
 		    "/usr/share/lua/ui.txt before the first use, and "
 		    "/usr/share/lua/print.txt if it prints or makes PDF, "
 		    "/usr/share/lua/preview.txt if it shows or reads PDF.",
-		"\"change\":{\"type\":\"string\",\"description\":"
+		"\"extends\":{\"type\":\"string\",\"description\":"
+		    "\"Path of the program of the system whose place it "
+		    "takes, for example /app/diskutil, otherwise empty\"},"
+		    "\"change\":{\"type\":\"string\",\"description\":"
 		    "\"What is new in this version, a short sentence in "
 		    "English\"},"
 		    "\"name\":{\"type\":\"string\",\"description\":\"Short name in "
@@ -161,7 +165,7 @@ static const struct {
 		    "\"description\":\"Name of an icon from ui.txt\"},\"code\":"
 		    "{\"type\":\"string\",\"description\":\"The whole "
 		    "program\"}",
-		"\"change\",\"name\",\"icon\",\"code\""
+		"\"extends\",\"change\",\"name\",\"icon\",\"code\""
 	},
 	{
 		"create_command",
@@ -243,7 +247,8 @@ static const struct {
 		    "\"versions\",\"restore\",\"remove\"]},\"name\":"
 		    "{\"type\":\"string\",\"description\":\"Empty for "
 		    "list\"},\"version\":{\"type\":\"integer\","
-		    "\"description\":\"For restore, 0 is the previous one\"}",
+		    "\"description\":\"For restore, 0 is the previous one, "
+		    "-1 the original program of the system which it extends\"}",
 		"\"action\",\"name\",\"version\""
 	},
 	{
@@ -655,7 +660,8 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 
 		/* Do not ask the user about something that cannot be done */
 		path = app_path(app, out);
-		if (path == NULL || !app_check(json_str(args, "code"), out)) {
+		if (path == NULL || !app_check(json_str(args, "code"), out) ||
+		    !app_check_extends(json_str(args, "extends"), out)) {
 			ok = false;
 		} else {
 			plan->ask = true;
@@ -663,6 +669,12 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 			    "%s application %s", vfs_stat_path(path, &stat) ==
 			    EOK ? "Update" : "Create", app);
 			strbuf_printf(&plan->detail, "%s\n", path);
+			if (json_str(args, "extends")[0] != '\0') {
+				strbuf_printf(&plan->detail, "It will be opened "
+				    "instead of %s. The original one stays, "
+				    "App.ai can go back to it.\n",
+				    json_str(args, "extends"));
+			}
 			add_limited(&plan->detail, json_str(args, "code"), "+ ");
 		}
 	} else if (str_cmp(name, "create_command") == 0) {
@@ -711,6 +723,9 @@ bool tool_plan(const char *name, const json_t *args, tool_plan_t *plan,
 			if (version > 0) {
 				strbuf_printf(&plan->detail, "Go back to version "
 				    "%d.\n", version);
+			} else if (version < 0) {
+				strbuf_add(&plan->detail, "Go back to the "
+				    "original program of the system.\n");
 			} else {
 				strbuf_add(&plan->detail, "Go back to the "
 				    "previous version.\n");
@@ -1086,6 +1101,7 @@ static bool system_info(strbuf_t *out)
 static bool open_app(const char *name, const char *file, strbuf_t *out)
 {
 	const char *argv[6];
+	char extension[256];
 	char *path = NULL;
 	int n = 0;
 	errno_t rc;
@@ -1102,13 +1118,21 @@ static bool open_app(const char *name, const char *file, strbuf_t *out)
 			if (path == NULL)
 				return false;
 		}
-		if (apps[i].terminal) {
-			argv[n++] = "/app/terminal";
-			argv[n++] = "-c";
+		if (deskcfg_load_extension(apps[i].script != NULL ?
+		    apps[i].script : apps[i].path, extension,
+		    sizeof(extension)) == EOK) {
+			argv[n++] = "/app/lua";
+			argv[n++] = "-g";
+			argv[n++] = extension;
+		} else {
+			if (apps[i].terminal) {
+				argv[n++] = "/app/terminal";
+				argv[n++] = "-c";
+			}
+			argv[n++] = apps[i].path;
+			if (apps[i].script != NULL)
+				argv[n++] = apps[i].script;
 		}
-		argv[n++] = apps[i].path;
-		if (apps[i].script != NULL)
-			argv[n++] = apps[i].script;
 		if (path != NULL)
 			argv[n++] = path;
 		argv[n] = NULL;
@@ -1145,8 +1169,8 @@ bool tool_run(const char *name, const json_t *args, const bool *cancel,
 		    out);
 	if (str_cmp(name, "create_app") == 0)
 		return app_create(json_str(args, "name"), json_str(args, "icon"),
-		    json_str(args, "code"), json_str(args, "change"), cancel,
-		    out);
+		    json_str(args, "extends"), json_str(args, "code"),
+		    json_str(args, "change"), cancel, out);
 	if (str_cmp(name, "create_command") == 0) {
 		return create_command(json_str(args, "name"),
 		    json_str(args, "code"), json_str(args, "test_arguments"),
