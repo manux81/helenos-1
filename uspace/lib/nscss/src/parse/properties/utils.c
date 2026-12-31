@@ -14,6 +14,7 @@
 #include "bytecode/opcodes.h"
 #include "parse/properties/properties.h"
 #include "parse/properties/utils.h"
+#include "select/calc.h"
 #include "utils/parserutilserror.h"
 
 
@@ -1339,6 +1340,75 @@ css_error css__parse_hash_colour(lwc_string *data, uint32_t *result)
 	return CSS_OK;
 }
 
+static css_error css__parse_calc_function(css_language *c,
+		enum css_properties_e property,
+		const parserutils_vector *vector, int *ctx,
+		const css_token *function, parserutils_buffer *result);
+
+/** Is it calc() or another function which can be used in it? */
+bool css__is_calc(const css_token *token)
+{
+	const char *s;
+
+	if (token->type != CSS_TOKEN_FUNCTION)
+		return false;
+
+	s = lwc_string_data(token->idata);
+
+	switch (lwc_string_length(token->idata)) {
+	case 3:
+		return strncasecmp(s, "min", 3) == 0 ||
+				strncasecmp(s, "max", 3) == 0;
+	case 4:
+		return strncasecmp(s, "calc", 4) == 0;
+	case 5:
+		return strncasecmp(s, "clamp", 5) == 0;
+	default:
+		return false;
+	}
+}
+
+/**
+ * Parse an expression, which is a length or a percentage
+ *
+ * \param c       Parsing context
+ * \param vector  Vector of tokens, name of the function was just read
+ * \param ctx     Pointer to vector iteration context
+ * \param index   Filled with number of the expression
+ * \return CSS_OK on success, appropriate error otherwise
+ */
+css_error css__parse_calc_expr(css_language *c,
+		const parserutils_vector *vector, int *ctx, css_fixed *index)
+{
+	css_code_t finish = CALC_FINISH;
+	parserutils_buffer *buffer;
+	lwc_string *expr;
+	css_error error;
+
+	if (parserutils_buffer_create(&buffer) != PARSERUTILS_OK)
+		return CSS_NOMEM;
+
+	/* Any property that takes both lengths and percentages does */
+	error = css__parse_calc_function(c, CSS_PROP_WIDTH, vector, ctx,
+			parserutils_vector_peek(vector, *ctx - 1), buffer);
+	if (error == CSS_OK) {
+		error = css_error_from_parserutils_error(
+				parserutils_buffer_append(buffer,
+						(const uint8_t *) &finish,
+						sizeof(finish)));
+	}
+	if (error == CSS_OK) {
+		error = css_error_from_lwc_error(lwc_intern_string(
+				(const char *) buffer->data, buffer->length,
+				&expr));
+	}
+	if (error == CSS_OK)
+		error = css__calc_expr_add(expr, index);
+
+	parserutils_buffer_destroy(buffer);
+	return error;
+}
+
 /**
  * Parse a unit specifier
  *
@@ -1368,6 +1438,15 @@ css_error css__parse_unit_specifier(css_language *c,
 	consumeWhitespace(vector, ctx);
 
 	token = parserutils_vector_iterate(vector, ctx);
+	if (token != NULL && css__is_calc(token)) {
+		error = css__parse_calc_expr(c, vector, ctx, length);
+		if (error != CSS_OK) {
+			*ctx = orig_ctx;
+			return error;
+		}
+		*unit = UNIT_CALC_EXPR;
+		return CSS_OK;
+	}
 	if (token == NULL || (token->type != CSS_TOKEN_DIMENSION &&
 			token->type != CSS_TOKEN_NUMBER &&
 			token->type != CSS_TOKEN_PERCENTAGE)) {
@@ -1885,6 +1964,13 @@ css__parse_calc_value(css_language *c,
 		}
 		/* Consume the close-paren to complete this value */
 		parserutils_vector_iterate(vector, ctx);
+	} else if (css__is_calc(token)) {
+		parserutils_vector_iterate(vector, ctx);
+		error = css__parse_calc_function(c, property, vector, ctx,
+				token, result);
+		if (error != CSS_OK) {
+			return error;
+		}
 	} else switch (token->type) {
 	case CSS_TOKEN_NUMBER:
 		error = css__parse_calc_number(vector, ctx, result);
@@ -1960,6 +2046,7 @@ css__parse_calc_product(css_language *c,
 			break;
 		} else if (
 				tokenIsChar(token, ')') ||
+				tokenIsChar(token, ',') ||
 				tokenIsChar(token, '+') ||
 				tokenIsChar(token, '-'))
 			break;
@@ -2019,7 +2106,7 @@ css__parse_calc_sum(css_language *c,
 		if (token == NULL) {
 			error = CSS_INVALID;
 			break;
-		} else if (tokenIsChar(token, ')'))
+		} else if (tokenIsChar(token, ')') || tokenIsChar(token, ','))
 			break;
 		else if (tokenIsChar(token, '+'))
 			operator = CALC_ADD;
@@ -2047,6 +2134,54 @@ css__parse_calc_sum(css_language *c,
 	return error;
 }
 
+/** Parse arguments of calc(), min(), max() or clamp() */
+css_error css__parse_calc_function(css_language *c,
+		enum css_properties_e property,
+		const parserutils_vector *vector, int *ctx,
+		const css_token *function, parserutils_buffer *result)
+{
+	size_t length = lwc_string_length(function->idata);
+	char second = lwc_string_data(function->idata)[1] | 0x20;
+	bool more = length != 4;
+	css_code_t op = length == 5 || second == 'a' ? CALC_MAX : CALC_MIN;
+	unsigned int count = 0;
+	css_error error;
+
+	while (true) {
+		const css_token *token;
+
+		consumeWhitespace(vector, ctx);
+		error = css__parse_calc_sum(c, property, vector, ctx, result);
+		if (error != CSS_OK)
+			return error;
+
+		/* clamp(a, b, c) is min(max(a, b), c), a wins over c */
+		if (count++ > 0) {
+			if (length == 5 && count == 3)
+				op = CALC_MIN;
+			error = css_error_from_parserutils_error(
+					parserutils_buffer_append(result,
+						(const uint8_t *) &op,
+						sizeof(op)));
+			if (error != CSS_OK)
+				return error;
+		}
+
+		token = parserutils_vector_iterate(vector, ctx);
+		if (token == NULL)
+			return CSS_INVALID;
+		if (tokenIsChar(token, ')'))
+			break;
+		if (!more || !tokenIsChar(token, ','))
+			return CSS_INVALID;
+	}
+
+	if (length == 5 && count != 3)
+		return CSS_INVALID;
+
+	return CSS_OK;
+}
+
 /* Documented in utils.h */
 css_error css__parse_calc(css_language *c,
 		const parserutils_vector *vector, int *ctx,
@@ -2063,6 +2198,24 @@ css_error css__parse_calc(css_language *c,
 	uint32_t expr_index = 0;
 	css_code_t finish = CALC_FINISH;
 	enum css_properties_e property = getOpcode(OPV);
+
+	if (unit == UNIT_PX && property != CSS_PROP_WIDTH) {
+		css_fixed index;
+
+		/* Lengths of other properties are numbers of expressions */
+		error = css__parse_calc_expr(c, vector, ctx, &index);
+		if (error != CSS_OK) {
+			*ctx = orig_ctx;
+			return error;
+		}
+		error = css__stylesheet_style_appendOPV(result, property,
+				getFlags(OPV), MARGIN_SET);
+		if (error != CSS_OK)
+			return error;
+		return css__stylesheet_style_vappend(result, 2,
+				(css_code_t) index,
+				(css_code_t) UNIT_CALC_EXPR);
+	}
 
 	consumeWhitespace(vector, ctx);
 

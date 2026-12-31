@@ -135,6 +135,13 @@ void css__make_style_important(css_style *style)
 					offset += 2; /* length + units */
 				break;
 
+			case CSS_PROP_BACKGROUND_SIZE:
+				if (value == BACKGROUND_SIZE_SET_WH)
+					offset += 4;
+				else if (value >= BACKGROUND_SIZE_SET_W)
+					offset += 2;
+				break;
+
 			case CSS_PROP_BORDER_SPACING:
 				if (value == BORDER_SPACING_SET)
 					offset += 4; /* two length + units */

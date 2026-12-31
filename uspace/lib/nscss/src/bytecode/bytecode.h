@@ -18,6 +18,12 @@
 
 typedef uint32_t css_code_t;
 
+/**
+ * Operations which are not properties. They have two string numbers as
+ * arguments: name of a property and its value as text with var() in it.
+ */
+#define CSS_OP_WITH_VARIABLES 0x3f0
+
 typedef enum css_properties_e opcode_t;
 
 enum flag_value {
@@ -43,6 +49,8 @@ enum calc_opcodes {
 	CALC_SUBTRACT    = '-',
 	CALC_MULTIPLY    = '*',
 	CALC_DIVIDE      = '/',
+	CALC_MIN         = 'm',
+	CALC_MAX         = 'M',
 	CALC_FINISH      = '=',
 };
 
@@ -66,6 +74,9 @@ typedef enum unit {
 	UNIT_VMIN = (1u << 8) + 15,
 	UNIT_VMAX = (1u << 8) + 16,
 	UNIT_Q    = (1u << 8) + 17,
+
+	/* The value is a number of an expression, see css__calc_expr_add() */
+	UNIT_CALC_EXPR = (1u << 8) + 31,
 
 	UNIT_PCT = (1 << 9),
 

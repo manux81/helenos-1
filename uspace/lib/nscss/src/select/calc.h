@@ -89,4 +89,32 @@ css_error css_calculator_calculate(css_calculator *calc,
 				   const css_computed_style *style,
 				   css_unit *unit_out, css_fixed *value_out);
 
+/**
+ * Keep an expression, so that computed styles can use its number
+ *
+ * Expressions are never forgotten, but equal ones are kept only once.
+ *
+ * \param expr   Bytecode of the expression, the reference is taken over
+ * \param index  Filled with number of the expression
+ * \return CSS_OK on success, CSS_NOMEM otherwise
+ */
+css_error css__calc_expr_add(lwc_string *expr, css_fixed *index);
+
+/** What an expression depends on */
+enum css_calc_flags {
+	CALC_HAS_PCT		= (1 << 0),
+	/** Size of the window, which can change later */
+	CALC_HAS_VIEWPORT	= (1 << 1)
+};
+
+/**
+ * Find what an expression depends on
+ */
+unsigned int css__calc_expr_flags(lwc_string *expr);
+
+/**
+ * Get an expression by its number
+ */
+lwc_string *css__calc_expr_get(css_fixed index);
+
 #endif /* css_select_calc_h_ */

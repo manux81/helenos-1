@@ -70,6 +70,35 @@ static css_error compute_absolute_length_pair(css_computed_style *style,
 				css_fixed len1, css_unit unit1,
 				css_fixed len2, css_unit unit2));
 
+/** Conversion context for the style whose absolute values are computed */
+static const css_unit_ctx *absolute_ctx;
+
+/**
+ * Compute value of calc() unless it needs a size which is not known now
+ *
+ * \param style  Style to process, its font size is absolute
+ * \param value  Length
+ * \param unit   Unit of the length
+ * \return true if the length has changed
+ */
+static bool resolve_calc(const css_computed_style *style, css_fixed *value,
+		css_unit *unit)
+{
+	css_fixed v = *value;
+	css_unit u = *unit;
+
+	if (u != CSS_UNIT_CALC)
+		return false;
+
+	if (css__calc_expr_flags(css__calc_expr_get(v)) != 0)
+		return false;
+
+	css_unit_resolve_calc(style, absolute_ctx, 0, &v, &u);
+
+	*value = v;
+	*unit = u;
+	return true;
+}
 
 /**
  * Create a computed style
@@ -972,6 +1001,13 @@ uint8_t css_computed_min_width(const css_computed_style *style,
 	return min_width;
 }
 
+uint8_t css_computed_background_size(const css_computed_style *style,
+		css_fixed *width, css_unit *wunit,
+		css_fixed *height, css_unit *hunit)
+{
+	return get_background_size(style, width, wunit, height, hunit);
+}
+
 uint8_t css_computed_background_repeat(const css_computed_style *style)
 {
 	return get_background_repeat(style);
@@ -1379,6 +1415,19 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
 			&size.data.length.value,
 			&size.data.length.unit);
 
+	absolute_ctx = unit_ctx;
+
+	if (size.status == CSS_FONT_SIZE_DIMENSION &&
+			size.data.length.unit == CSS_UNIT_CALC) {
+		/* Both em and percentages are from the parent */
+		css_fixed em = css_unit_len2css_px(parent, unit_ctx,
+				INTTOFIX(1), CSS_UNIT_EM);
+
+		css_unit_resolve_calc(parent, unit_ctx, FIXTOINT(em),
+				&size.data.length.value,
+				&size.data.length.unit);
+	}
+
 	error = css_unit_compute_absolute_font_size(ref_length,
 			unit_ctx->root_style,
 			unit_ctx->font_size_default,
@@ -1419,6 +1468,20 @@ css_error css__compute_absolute_values(const css_computed_style *parent,
 			set_background_position);
 	if (error != CSS_OK)
 		return error;
+
+	/* Fix up background-size */
+	{
+		css_fixed w = 0, h = 0;
+		css_unit wu = CSS_UNIT_PX, hu = CSS_UNIT_PX;
+		uint8_t type = get_background_size(style, &w, &wu, &h, &hu);
+		bool changed = resolve_calc(style, &w, &wu);
+
+		if (resolve_calc(style, &h, &hu) || changed) {
+			error = set_background_size(style, type, w, wu, h, hu);
+			if (error != CSS_OK)
+				return error;
+		}
+	}
 
 	/* Fix up background-color */
 	error = compute_absolute_color(style,
@@ -1739,6 +1802,7 @@ css_error compute_absolute_border_side_width(css_computed_style *style,
 		unit = CSS_UNIT_PX;
 		break;
 	case CSS_BORDER_WIDTH_WIDTH:
+		resolve_calc(style, &length, &unit);
 		if (unit == CSS_UNIT_EX) {
 			length = FMUL(length, ex_size->value);
 			unit = ex_size->unit;
@@ -1786,6 +1850,8 @@ css_error compute_absolute_gap(css_computed_style *style,
 		unit = CSS_UNIT_PX;
 		break;
 	case CSS_COLUMN_GAP_SET:
+		if (resolve_calc(style, &length, &unit))
+			break;
 		if (unit != CSS_UNIT_EX)
 			return CSS_OK;
 		length = FMUL(length, ex_size->value);
@@ -1867,6 +1933,7 @@ css_error compute_absolute_line_height(css_computed_style *style,
 	type = get_line_height(style, &length, &unit);
 
 	if (type == CSS_LINE_HEIGHT_DIMENSION) {
+		resolve_calc(style, &length, &unit);
 		if (unit == CSS_UNIT_EX) {
 			length = FMUL(length, ex_size->value);
 			unit = ex_size->unit;
@@ -2004,6 +2071,7 @@ css_error compute_absolute_vertical_align(css_computed_style *style,
 	type = get_vertical_align(style, &length, &unit);
 
 	if (type == CSS_VERTICAL_ALIGN_SET) {
+		resolve_calc(style, &length, &unit);
 		if (unit == CSS_UNIT_EX) {
 			length = FMUL(length, ex_size->value);
 			unit = ex_size->unit;
@@ -2039,6 +2107,9 @@ css_error compute_absolute_length(css_computed_style *style,
 
 	type = get(style, &length, &unit);
 
+	if (resolve_calc(style, &length, &unit))
+		return set(style, type, length, unit);
+
 	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_EX) {
 		length = FMUL(length, ex_size->value);
 		unit = ex_size->unit;
@@ -2070,6 +2141,21 @@ css_error compute_absolute_length_calc(css_computed_style *style,
 	uint8_t type;
 
 	type = get(style, &length, &unit);
+
+	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_CALC) {
+		css_fixed value;
+
+		/* Other sizes have to wait until they are known */
+		if (css__calc_expr_flags(length.calc) == 0 &&
+				css_calculator_calculate(style->calc,
+				absolute_ctx, 0,
+				length.calc, style, &unit, &value) == CSS_OK &&
+				unit == CSS_UNIT_PX) {
+			length.value = value;
+			return set(style, type, length, unit);
+		}
+		return CSS_OK;
+	}
 
 	if (type == CSS_WIDTH_SET && unit == CSS_UNIT_EX) {
 		length.value = FMUL(length.value, ex_size->value);
@@ -2109,6 +2195,9 @@ css_error compute_absolute_length_pair(css_computed_style *style,
 	if (type != CSS_BACKGROUND_POSITION_SET) {
 		return CSS_OK;
 	}
+
+	resolve_calc(style, &length1, &unit1);
+	resolve_calc(style, &length2, &unit2);
 
 	if (unit1 == CSS_UNIT_EX) {
 		length1 = FMUL(length1, ex_size->value);

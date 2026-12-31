@@ -73,6 +73,16 @@ enum op_background_image {
 	BACKGROUND_IMAGE_NONE		= 0x0000
 };
 
+/** The same as enum css_background_size_e, lengths follow for each letter */
+enum op_background_size {
+	BACKGROUND_SIZE_AUTO		= 0x0001,
+	BACKGROUND_SIZE_COVER		= 0x0002,
+	BACKGROUND_SIZE_CONTAIN		= 0x0003,
+	BACKGROUND_SIZE_SET_W		= 0x0004,
+	BACKGROUND_SIZE_SET_H		= 0x0005,
+	BACKGROUND_SIZE_SET_WH		= 0x0006
+};
+
 enum op_background_position {
 	BACKGROUND_POSITION_HORZ_SET	= 0x0080,
 	BACKGROUND_POSITION_HORZ_CENTER	= 0x0000,

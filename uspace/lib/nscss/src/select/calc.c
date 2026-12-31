@@ -239,6 +239,18 @@ css_error css_calculator_calculate(css_calculator *calc,
 			CALC_PUSH(u_left, v_left);
 			break;
 		}
+		case CALC_MIN: /* fallthrough */
+		case CALC_MAX: {
+			unit u_left, u_right;
+			css_fixed v_left, v_right;
+			CALC_POP(u_right, v_right);
+			CALC_POP(u_left, v_left);
+			if ((op == CALC_MIN) == (v_right < v_left)) {
+				v_left = v_right;
+			}
+			CALC_PUSH(u_left, v_left);
+			break;
+		}
 		case CALC_MULTIPLY: /* fallthrough */
 		case CALC_DIVIDE: {
 			unit u_left, u_right;
@@ -291,4 +303,118 @@ css_error css_calculator_calculate(css_calculator *calc,
 	*value_out = calc->stack[0].value;
 
 	return CSS_OK;
+}
+
+/***************************** Expressions **********************************/
+
+#define EXPR_MAX 8192
+
+static lwc_string **exprs;
+static size_t expr_count;
+
+/* Internal function, documented in calc.h */
+css_error css__calc_expr_add(lwc_string *expr, css_fixed *index)
+{
+	size_t i;
+
+	for (i = 0; i < expr_count; i++) {
+		if (exprs[i] == expr) {
+			lwc_string_unref(expr);
+			*index = i;
+			return CSS_OK;
+		}
+	}
+
+	if (expr_count % 64 == 0) {
+		lwc_string **more = NULL;
+
+		if (expr_count < EXPR_MAX) {
+			more = realloc(exprs,
+					(expr_count + 64) * sizeof(*exprs));
+		}
+		if (more == NULL) {
+			lwc_string_unref(expr);
+			return CSS_NOMEM;
+		}
+		exprs = more;
+	}
+
+	exprs[expr_count] = expr;
+	*index = expr_count++;
+
+	return CSS_OK;
+}
+
+/* Internal function, documented in calc.h */
+lwc_string *css__calc_expr_get(css_fixed index)
+{
+	return exprs[index];
+}
+
+/* Internal function, documented in calc.h */
+unsigned int css__calc_expr_flags(lwc_string *expr)
+{
+	const css_code_t *code = (const void *) lwc_string_data(expr);
+	unsigned int flags = 0;
+
+	while (*code != CALC_FINISH) {
+		switch (*code) {
+		case CALC_PUSH_NUMBER:
+			code += 2;
+			break;
+		case CALC_PUSH_VALUE:
+			switch (code[2]) {
+			case UNIT_PCT:
+				flags |= CALC_HAS_PCT;
+				break;
+			case UNIT_VH:
+			case UNIT_VW:
+			case UNIT_VI:
+			case UNIT_VB:
+			case UNIT_VMIN:
+			case UNIT_VMAX:
+				flags |= CALC_HAS_VIEWPORT;
+				break;
+			}
+			code += 3;
+			break;
+		default:
+			code++;
+			break;
+		}
+	}
+
+	return flags;
+}
+
+/* Exported function, documented in libcss/unit.h */
+bool css_unit_is_pct(css_fixed value, css_unit unit)
+{
+	return unit == CSS_UNIT_PCT || (unit == CSS_UNIT_CALC &&
+			(css__calc_expr_flags(css__calc_expr_get(value)) &
+			CALC_HAS_PCT) != 0);
+}
+
+/* Exported function, documented in libcss/unit.h */
+void css_unit_resolve_calc(const css_computed_style *style,
+		const css_unit_ctx *ctx, int available,
+		css_fixed *value, css_unit *unit)
+{
+	static css_calculator *calc;
+	css_unit u;
+	css_fixed v;
+
+	if (*unit != CSS_UNIT_CALC)
+		return;
+
+	if ((calc != NULL || css_calculator_create(&calc) == CSS_OK) &&
+			css_calculator_calculate(calc, ctx, available,
+					css__calc_expr_get(*value), style,
+					&u, &v) == CSS_OK && u == CSS_UNIT_PX) {
+		*value = v;
+		*unit = CSS_UNIT_PX;
+	} else {
+		*value = 0;
+		*unit = CSS_UNIT_PCT;
+	}
 }

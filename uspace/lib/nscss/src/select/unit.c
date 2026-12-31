@@ -338,9 +338,11 @@ css_fixed css_unit_len2px_mq(
 css_fixed css_unit_len2css_px(
 		const css_computed_style *style,
 		const css_unit_ctx *ctx,
-		const css_fixed length,
-		const css_unit unit)
+		css_fixed length,
+		css_unit unit)
 {
+	css_unit_resolve_calc(style, ctx, 0, &length, &unit);
+
 	return css_unit__len2px(
 			ctx->measure,
 			style,
@@ -358,10 +360,14 @@ css_fixed css_unit_len2css_px(
 css_fixed css_unit_len2device_px(
 		const css_computed_style *style,
 		const css_unit_ctx *ctx,
-		const css_fixed length,
-		const css_unit unit)
+		css_fixed length,
+		css_unit unit)
 {
-	css_fixed px = css_unit__len2px(
+	css_fixed px;
+
+	css_unit_resolve_calc(style, ctx, 0, &length, &unit);
+
+	px = css_unit__len2px(
 			ctx->measure,
 			style,
 			ctx->root_style,

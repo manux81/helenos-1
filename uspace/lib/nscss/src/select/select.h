@@ -14,6 +14,7 @@
 #include <libcss/select.h>
 
 #include "stylesheet.h"
+#include "select/variables.h"
 
 /**
  * Item in the reject cache (only class and id types are valid)
@@ -56,7 +57,15 @@ struct css_node_data {
 	css_select_results partial;
 	css_bloom *bloom;
 	css_node_flags flags;
+	css_variables *variables;	/**< Custom properties or NULL */
 };
+
+/** Style of an author rule that matched, it waits for custom properties */
+typedef struct css_matched_style {
+	const css_style *style;
+	uint32_t specificity;
+	css_pseudo_element pseudo;
+} css_matched_style;
 
 struct revert_data {
 	prop_state props[CSS_N_PROPERTIES][CSS_PSEUDO_ELEMENT_COUNT];
@@ -95,6 +104,15 @@ typedef struct css_select_state {
 	reject_item *next_reject;	/* Next free slot in reject cache */
 
 	struct css_node_data *node_data;	/* Data we'll store on node */
+
+	css_matched_style *matched;	/* Styles of matching author rules */
+	uint32_t n_matched;		/* Number of them */
+	uint32_t matched_allocated;	/* Space for them */
+
+	/* Custom properties declared for the node and its pseudo elements */
+	css_variable_list *declared[CSS_PSEUDO_ELEMENT_COUNT];
+	const css_variables *variables;	/* Those for the current element */
+	css_variable_cache **cache;	/* Where parsed styles are kept */
 
 	prop_state props[CSS_N_PROPERTIES][CSS_PSEUDO_ELEMENT_COUNT];
 } css_select_state;

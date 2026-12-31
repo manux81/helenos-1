@@ -13,6 +13,8 @@ extern "C"
 {
 #endif
 
+#include <stdbool.h>
+
 #include <libcss/types.h>
 
 /**
@@ -147,6 +149,52 @@ css_fixed css_unit_len2device_px(
 		const css_unit_ctx *ctx,
 		const css_fixed length,
 		const css_unit unit);
+
+/**
+ * Get value of a calc() expression with percentages in it
+ *
+ * Other values are not changed. If the available space has to be known and it
+ * is not, the result is 0 %, as if the length was a percentage.
+ *
+ * \param[in]      style      Style that has the length.
+ * \param[in]      ctx        Length unit conversion context.
+ * \param[in]      available  Size for percentages in pixels, negative if it
+ *                            is not known.
+ * \param[in,out]  value      Length.
+ * \param[in,out]  unit       Unit of the length.
+ */
+void css_unit_resolve_calc(
+		const css_computed_style *style,
+		const css_unit_ctx *ctx,
+		int available,
+		css_fixed *value,
+		css_unit *unit);
+
+/** Does the length depend on the size for percentages? */
+bool css_unit_is_pct(css_fixed value, css_unit unit);
+
+/**
+ * Convert a percentage or a calc() expression with percentages to pixels
+ *
+ * \param[in] style      Style that has the length.
+ * \param[in] ctx        Length unit conversion context.
+ * \param[in] value      Length.
+ * \param[in] unit       Its unit, css_unit_is_pct() is true for it.
+ * \param[in] available  Size for percentages in pixels.
+ * \return The length in pixels.
+ */
+static inline int css_unit_pct2px(
+		const css_computed_style *style,
+		const css_unit_ctx *ctx,
+		css_fixed value,
+		css_unit unit,
+		int available)
+{
+	css_unit_resolve_calc(style, ctx, available, &value, &unit);
+
+	return unit == CSS_UNIT_PCT ?
+			FPCT_OF_INT_TOINT(value, available) : FIXTOINT(value);
+}
 
 #ifdef __cplusplus
 }

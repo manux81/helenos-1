@@ -160,6 +160,18 @@ static inline css_error set_background_position(css_computed_style *style,
 #undef BACKGROUND_POSITION_SHIFT
 #undef BACKGROUND_POSITION_MASK
 
+static inline css_error set_background_size(css_computed_style *style,
+		uint8_t type, css_fixed length_a, css_unit unit_a, css_fixed
+		length_b, css_unit unit_b)
+{
+	style->i.background_size = (uint32_t) type | (unit_b << 3) |
+			(unit_a << 8);
+	style->i.background_size_a = length_a;
+	style->i.background_size_b = length_b;
+
+	return CSS_OK;
+}
+
 #define BACKGROUND_REPEAT_INDEX 13
 #define BACKGROUND_REPEAT_SHIFT 14
 #define BACKGROUND_REPEAT_MASK 0x1c000

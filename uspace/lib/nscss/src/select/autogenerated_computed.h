@@ -217,6 +217,11 @@ struct css_computed_style_i {
  */
 	uint32_t bits[15];
 
+	/* background_size: aaaaabbbbbttt : unit_a | unit_b | type */
+	uint32_t background_size;
+	css_fixed background_size_a;
+	css_fixed background_size_b;
+
 	css_color background_color;
 	lwc_string *background_image;
 	css_fixed background_position_a;

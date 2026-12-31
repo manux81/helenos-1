@@ -141,6 +141,7 @@ enum css_properties_e {
 	CSS_PROP_FILL_OPACITY			= 0x07c,
 	CSS_PROP_STROKE_OPACITY			= 0x07d,
 	CSS_PROP_ROW_GAP			= 0x07e,
+	CSS_PROP_BACKGROUND_SIZE		= 0x07f,
 
 	CSS_N_PROPERTIES
 };
@@ -192,6 +193,17 @@ enum css_background_image_e {
 	/* Consult pointer in struct to determine which */
 	CSS_BACKGROUND_IMAGE_NONE		= 0x1,
 	CSS_BACKGROUND_IMAGE_IMAGE		= 0x1
+};
+
+/** Letters W and H tell which of the sizes is not auto */
+enum css_background_size_e {
+	CSS_BACKGROUND_SIZE_INHERIT		= 0x0,
+	CSS_BACKGROUND_SIZE_AUTO		= 0x1,
+	CSS_BACKGROUND_SIZE_COVER		= 0x2,
+	CSS_BACKGROUND_SIZE_CONTAIN		= 0x3,
+	CSS_BACKGROUND_SIZE_SET_W		= 0x4,
+	CSS_BACKGROUND_SIZE_SET_H		= 0x5,
+	CSS_BACKGROUND_SIZE_SET_WH		= 0x6
 };
 
 enum css_background_position_e {

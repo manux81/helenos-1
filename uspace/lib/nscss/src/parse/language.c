@@ -7,6 +7,7 @@
 
 #include <assert.h>
 #include <string.h>
+#include <strings.h>
 
 #include <parserutils/utils/stack.h>
 
@@ -836,6 +837,155 @@ css_error handleDeclaration(css_language *c, const parserutils_vector *vector)
 		return error;
 
 	return CSS_OK;
+}
+
+/** Write a token in the way it can be parsed again */
+static css_error append_token(parserutils_buffer *buffer,
+		const css_token *token)
+{
+	const char *before = "";
+	const char *after = "";
+	const char *data = "";
+	size_t len = 0;
+
+	if (token->idata != NULL) {
+		data = lwc_string_data(token->idata);
+		len = lwc_string_length(token->idata);
+	}
+
+	switch (token->type) {
+	case CSS_TOKEN_ATKEYWORD:
+		before = "@";
+		break;
+	case CSS_TOKEN_HASH:
+		before = "#";
+		break;
+	case CSS_TOKEN_FUNCTION:
+		after = "(";
+		break;
+	case CSS_TOKEN_STRING:
+		before = after = memchr(data, '"', len) != NULL ? "'" : "\"";
+		break;
+	case CSS_TOKEN_URI:
+		before = "url(\"";
+		after = "\")";
+		break;
+	case CSS_TOKEN_PERCENTAGE:
+		after = "%";
+		break;
+	case CSS_TOKEN_S:
+		before = " ";
+		len = 0;
+		break;
+	case CSS_TOKEN_IDENT:
+	case CSS_TOKEN_NUMBER:
+	case CSS_TOKEN_DIMENSION:
+	case CSS_TOKEN_UNICODE_RANGE:
+	case CSS_TOKEN_CHAR:
+		break;
+	default:
+		/* Nothing that can be a part of values of known properties */
+		return CSS_INVALID;
+	}
+
+	if (memchr(data, '\\', len) != NULL ||
+			(len > 0 && memchr(data, '\n', len) != NULL))
+		return CSS_INVALID;
+
+	return css_error_from_parserutils_error(parserutils_buffer_appendv(
+			buffer, 3, before, strlen(before), data, len,
+			after, strlen(after)));
+}
+
+/**
+ * Parse a custom property or a declaration with var()
+ *
+ * \param c         Parsing context
+ * \param property  Name of the property
+ * \param vector    Vector of tokens
+ * \param ctx       Pointer to vector iteration context, at the value
+ * \param rule      Rule to process the property into
+ * \param custom    Is it a custom property?
+ * \return CSS_OK on success, appropriate error otherwise
+ */
+static css_error parseVariable(css_language *c, const css_token *property,
+		const parserutils_vector *vector, int32_t *ctx, css_rule *rule,
+		bool custom)
+{
+	parserutils_buffer *buffer;
+	css_style *style = NULL;
+	css_rule_selector *s = (css_rule_selector *) rule;
+	const css_token *token;
+	lwc_string *value;
+	uint32_t name_number, value_number;
+	size_t length = 0;
+	uint8_t flags = 0;
+	css_error error;
+	int32_t i;
+
+	if (rule->type != CSS_RULE_SELECTOR)
+		return CSS_INVALID;
+
+	if (parserutils_buffer_create(&buffer) != PARSERUTILS_OK)
+		return CSS_NOMEM;
+
+	for (i = *ctx; (token = parserutils_vector_peek(vector, i)) != NULL;
+			i++) {
+		int32_t end = i;
+
+		if (tokenIsChar(token, '!') && css__parse_important(c, vector,
+				&end, &flags) == CSS_OK && flags != 0)
+			break;
+
+		error = append_token(buffer, token);
+		if (error != CSS_OK) {
+			parserutils_buffer_destroy(buffer);
+			return error;
+		}
+		if (token->type != CSS_TOKEN_S)
+			length = buffer->length;
+	}
+
+	/* The name is needed twice, once by the sheet */
+	error = css_error_from_lwc_error(lwc_intern_string(
+			(const char *) buffer->data, length, &value));
+	parserutils_buffer_destroy(buffer);
+	if (error != CSS_OK)
+		return error;
+
+	error = css__stylesheet_string_add(c->sheet, value, &value_number);
+	if (error != CSS_OK)
+		return error;
+
+	error = css__stylesheet_string_add(c->sheet,
+			lwc_string_ref(property->idata), &name_number);
+	if (error != CSS_OK)
+		return error;
+
+	error = css__stylesheet_style_create(c->sheet, &style);
+	if (error != CSS_OK)
+		return error;
+
+	error = css__stylesheet_style_vappend(style, 3,
+			buildOPV(CSS_OP_WITH_VARIABLES, flags, 0),
+			(css_code_t) name_number, (css_code_t) value_number);
+	if (error == CSS_OK) {
+		if (!custom) {
+			error = css__stylesheet_rule_append_style(c->sheet,
+					rule, style);
+			if (error == CSS_OK)
+				return CSS_OK;
+		} else if (s->variables == NULL) {
+			s->variables = style;
+			return CSS_OK;
+		} else {
+			error = css__stylesheet_merge_style(s->variables,
+					style);
+		}
+	}
+
+	css__stylesheet_style_destroy(style);
+	return error;
 }
 
 /******************************************************************************
@@ -1850,6 +2000,10 @@ css_error parseProperty(css_language *c, const css_token *property,
 	css_style *style = NULL;
 	const css_token *token;
 
+	if (lwc_string_length(property->idata) > 2 &&
+			strncmp(lwc_string_data(property->idata), "--", 2) == 0)
+		return parseVariable(c, property, vector, ctx, rule, true);
+
 	/* Find property index */
 	/** \todo improve on this linear search */
 	for (i = FIRST_PROP; i <= LAST_PROP; i++) {
@@ -1861,6 +2015,17 @@ css_error parseProperty(css_language *c, const css_token *property,
 	}
 	if (i == LAST_PROP + 1)
 		return CSS_INVALID;
+
+	/* The value cannot be parsed before variables are known */
+	for (int32_t j = *ctx; (token = parserutils_vector_peek(vector, j)) !=
+			NULL; j++) {
+		if (token->type == CSS_TOKEN_FUNCTION &&
+				lwc_string_length(token->idata) == 3 &&
+				strncasecmp(lwc_string_data(token->idata),
+				"var", 3) == 0)
+			return parseVariable(c, property, vector, ctx, rule,
+					false);
+	}
 
 	/* Get handler */
 	handler = property_handlers[i - FIRST_PROP];

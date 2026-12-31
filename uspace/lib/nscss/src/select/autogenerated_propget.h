@@ -154,6 +154,20 @@ static inline uint8_t get_background_position(const css_computed_style *style,
 #undef BACKGROUND_POSITION_SHIFT
 #undef BACKGROUND_POSITION_MASK
 
+static inline uint8_t get_background_size(const css_computed_style *style,
+		css_fixed *length_a, css_unit *unit_a, css_fixed *length_b,
+		css_unit *unit_b)
+{
+	uint32_t bits = style->i.background_size;
+
+	*length_a = style->i.background_size_a;
+	*length_b = style->i.background_size_b;
+	*unit_a = bits >> 8;
+	*unit_b = (bits >> 3) & 0x1f;
+
+	return bits & 0x7;
+}
+
 #define BACKGROUND_REPEAT_INDEX 13
 #define BACKGROUND_REPEAT_SHIFT 14
 #define BACKGROUND_REPEAT_MASK 0x1c000

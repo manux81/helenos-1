@@ -1140,6 +1140,9 @@ css_error css__stylesheet_rule_destroy(css_stylesheet *sheet, css_rule *rule)
 
 		if (s->style != NULL)
 			css__stylesheet_style_destroy(s->style);
+
+		if (s->variables != NULL)
+			css__stylesheet_style_destroy(s->variables);
 	}
 		break;
 	case CSS_RULE_CHARSET:

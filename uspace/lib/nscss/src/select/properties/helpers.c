@@ -14,6 +14,7 @@
 #include "select/propset.h"
 #include "utils/utils.h"
 
+#include "select/calc.h"
 #include "select/properties/helpers.h"
 
 /******************************************************************************
@@ -244,6 +245,8 @@ css_error css__cascade_length_auto_calc(uint32_t opv, css_style *style,
 			advance_bytecode(style, sizeof(length.value));
 			unit = css__to_css_unit(*((uint32_t *) style->bytecode));
 			advance_bytecode(style, sizeof(unit));
+			if (unit == CSS_UNIT_CALC)
+				length.calc = css__calc_expr_get(length.value);
 			break;
 		case BOTTOM_AUTO:
 			value = CSS_BOTTOM_AUTO;

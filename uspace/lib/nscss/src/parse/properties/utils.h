@@ -202,6 +202,11 @@ css_error css__parse_named_colour(css_language *c, lwc_string *data,
 
 css_error css__parse_hash_colour(lwc_string *data, uint32_t *result);
 
+bool css__is_calc(const css_token *token);
+
+css_error css__parse_calc_expr(css_language *c,
+		const parserutils_vector *vector, int *ctx, css_fixed *index);
+
 css_error css__parse_unit_specifier(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		uint32_t default_unit,

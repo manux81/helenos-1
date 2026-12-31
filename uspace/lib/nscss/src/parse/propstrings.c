@@ -96,6 +96,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
 	SMAP("background-image"),
 	SMAP("background-position"),
 	SMAP("background-repeat"),
+	SMAP("background-size"),
 	SMAP("border"),
 	SMAP("border-bottom"),
 	SMAP("border-bottom-color"),

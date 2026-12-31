@@ -128,6 +128,12 @@ typedef struct css_rule_selector {
 
 	css_selector **selectors;
 	css_style *style;
+
+	/**
+	 * Declarations of custom properties or NULL. Every one has the word
+	 * CSS_OP_WITH_VARIABLES and numbers of two strings, name and value.
+	 */
+	css_style *variables;
 } css_rule_selector;
 
 typedef struct css_rule_media {

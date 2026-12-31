@@ -62,6 +62,9 @@ struct css_select_ctx {
 
 	/* Interned default style */
 	css_computed_style *default_style;
+
+	/** Styles with variables that were replaced */
+	css_variable_cache *cache;
 };
 
 /**
@@ -125,6 +128,9 @@ static css_error match_detail(css_select_ctx *ctx, void *node,
 		const css_selector_detail *detail, css_select_state *state,
 		bool *match, css_pseudo_element *pseudo_element);
 static css_error cascade_style(const css_style *style, css_select_state *state);
+static css_error add_matched(css_select_state *state,
+		const css_rule_selector *rule);
+static css_error cascade_matched(css_select_state *state, void *parent);
 
 static css_error select_font_faces_from_sheet(
 		const css_stylesheet *sheet,
@@ -175,6 +181,8 @@ static void css__destroy_node_data(struct css_node_data *node_data)
 					node_data->partial.styles[i]);
 		}
 	}
+
+	css__variables_unref(node_data->variables);
 
 	free(node_data);
 }
@@ -291,6 +299,7 @@ css_error css_select_ctx_destroy(css_select_ctx *ctx)
 	}
 
 	css_calculator_unref(ctx->calc);
+	css__variable_cache_destroy(ctx->cache);
 
 	free(ctx);
 
@@ -408,6 +417,10 @@ css_error css_select_ctx_remove_sheet(css_select_ctx *ctx,
 		return CSS_INVALID;
 
 	css__mq_query_destroy(ctx->sheets[index].media);
+
+	/* Its styles could be mistaken for those of another sheet */
+	css__variable_cache_destroy(ctx->cache);
+	ctx->cache = NULL;
 
 	ctx->n_sheets--;
 
@@ -1031,6 +1044,11 @@ static void css_select__finalise_selection_state(
 		}
 	}
 
+	for (uint32_t i = 0; i < CSS_PSEUDO_ELEMENT_COUNT; i++) {
+		css__variable_list_destroy(state->declared[i]);
+	}
+	free(state->matched);
+
 	lwc_string_unref(state->id);
 	lwc_string_unref(state->element.ns);
 	lwc_string_unref(state->element.name);
@@ -1301,6 +1319,8 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
 			state.results->styles[i] =
 					css__computed_style_ref(styles[i]);
 		}
+		state.node_data->variables =
+				css__variables_ref(share->variables);
 #ifdef DEBUG_STYLE_SHARING
 		printf("style:\t%s\tSHARED!\n",
 				lwc_string_data(state.element.name));
@@ -1404,11 +1424,23 @@ css_error css_select_style(css_select_ctx *ctx, void *node,
 			state.current_origin = CSS_ORIGIN_AUTHOR;
 			state.current_specificity = UINT32_MAX;
 
-			error = cascade_style(sel->style, &state);
+			error = add_matched(&state, sel);
+			if (error != CSS_OK)
+				goto cleanup;
+		} else if (sel->variables != NULL) {
+			state.current_pseudo = CSS_PSEUDO_ELEMENT_NONE;
+			state.current_specificity = UINT32_MAX;
+			error = add_matched(&state, sel);
 			if (error != CSS_OK)
 				goto cleanup;
 		}
 	}
+
+	/* All rules are known, so custom properties are known as well */
+	state.cache = &ctx->cache;
+	error = cascade_matched(&state, parent);
+	if (error != CSS_OK)
+		goto cleanup;
 
 	/* Fix up any remaining unset properties. */
 
@@ -1560,7 +1592,7 @@ css_error css_select_results_destroy(css_select_results *results)
  * \param ctx          Selection context
  * \param media        Currently active media spec
  * \param unit_ctx     Current unit conversion context.
- * \param font_family  Font family to search for
+ * \param font_family  Font family to search for, NULL for all of them
  * \param result       Pointer to location to receive result
  * \return CSS_OK on success, appropriate error otherwise.
  */
@@ -1575,7 +1607,7 @@ css_error css_select_font_faces(css_select_ctx *ctx,
 	css_select_font_faces_state state;
 	uint32_t n_font_faces;
 
-	if (ctx == NULL || font_family == NULL || result == NULL)
+	if (ctx == NULL || result == NULL)
 		return CSS_BADPARM;
 
 	memset(&state, 0, sizeof(css_select_font_faces_state));
@@ -1814,11 +1846,17 @@ static css_error _select_font_face_from_rule(
 			state->unit_ctx, state->media, str)) {
 		bool correct_family = false;
 
-		if (lwc_string_isequal(
+		if (state->font_family == NULL) {
+			correct_family = rule->font_face != NULL &&
+				rule->font_face->font_family != NULL;
+		} else if (lwc_string_isequal(
 				rule->font_face->font_family,
 				state->font_family,
-				&correct_family) == lwc_error_ok &&
-				correct_family) {
+				&correct_family) != lwc_error_ok) {
+			correct_family = false;
+		}
+
+		if (correct_family) {
 			css_select_font_faces_list *faces = NULL;
 			const css_font_face **new_faces;
 			uint32_t index;
@@ -2249,6 +2287,11 @@ css_error match_selector_chain(css_select_ctx *ctx,
 
 	state->current_pseudo = pseudo;
 	state->computed = state->results->styles[pseudo];
+
+	if (state->current_origin == CSS_ORIGIN_AUTHOR) {
+		return add_matched(state,
+				(css_rule_selector *) selector->rule);
+	}
 
 	return cascade_style(((css_rule_selector *) selector->rule)->style,
 			state);
@@ -2743,8 +2786,124 @@ css_error match_detail(css_select_ctx *ctx, void *node,
 	return error;
 }
 
+/** Remember a rule that matched, custom properties are not known yet */
+css_error add_matched(css_select_state *state, const css_rule_selector *rule)
+{
+	css_matched_style *m;
+
+	if (rule->variables != NULL) {
+		css_error error = css__variables_declare(
+				&state->declared[state->current_pseudo],
+				rule->variables, state->current_specificity);
+		if (error != CSS_OK)
+			return error;
+	}
+
+	if (rule->style == NULL)
+		return CSS_OK;
+
+	if (state->n_matched == state->matched_allocated) {
+		uint32_t n = state->matched_allocated * 2 + 32;
+
+		m = realloc(state->matched, n * sizeof(*m));
+		if (m == NULL)
+			return CSS_NOMEM;
+		state->matched = m;
+		state->matched_allocated = n;
+	}
+
+	m = &state->matched[state->n_matched++];
+	m->style = rule->style;
+	m->specificity = state->current_specificity;
+	m->pseudo = state->current_pseudo;
+
+	return CSS_OK;
+}
+
+/** Compute custom properties and cascade styles of all author rules */
+css_error cascade_matched(css_select_state *state, void *parent)
+{
+	css_variables *variables[CSS_PSEUDO_ELEMENT_COUNT] = { NULL };
+	struct css_node_data *parent_data = NULL;
+	css_error error = CSS_OK;
+	uint32_t i;
+
+	if (parent != NULL) {
+		error = state->handler->get_libcss_node_data(state->pw, parent,
+				(void **) (void *) &parent_data);
+		if (error != CSS_OK)
+			return error;
+	}
+
+	/* Pseudo elements inherit from the node */
+	for (i = 0; i < CSS_PSEUDO_ELEMENT_COUNT; i++) {
+		css_variables *from = i != CSS_PSEUDO_ELEMENT_NONE ?
+				variables[CSS_PSEUDO_ELEMENT_NONE] :
+				parent_data != NULL ? parent_data->variables :
+				NULL;
+		css_variable_list *list = state->declared[i];
+
+		state->declared[i] = NULL;
+		error = css__variables_compute(list, from, &variables[i]);
+		if (error != CSS_OK)
+			goto cleanup;
+	}
+
+	state->current_origin = CSS_ORIGIN_AUTHOR;
+	for (i = 0; i < state->n_matched; i++) {
+		const css_matched_style *m = &state->matched[i];
+
+		state->current_specificity = m->specificity;
+		state->current_pseudo = m->pseudo;
+		state->computed = state->results->styles[m->pseudo];
+		state->variables = variables[m->pseudo];
+
+		error = cascade_style(m->style, state);
+		if (error != CSS_OK)
+			goto cleanup;
+	}
+
+	state->node_data->variables =
+			css__variables_ref(variables[CSS_PSEUDO_ELEMENT_NONE]);
+
+cleanup:
+	state->variables = NULL;
+	for (i = 0; i < CSS_PSEUDO_ELEMENT_COUNT; i++)
+		css__variables_unref(variables[i]);
+
+	return error;
+}
+
+/** Cascade a declaration with var() in its value */
+static css_error cascade_with_variables(css_style *s, bool important,
+		css_select_state *state)
+{
+	const css_style *style;
+	lwc_string *name, *value;
+	css_error error;
+
+	css__stylesheet_string_get(s->sheet, s->bytecode[0], &name);
+	css__stylesheet_string_get(s->sheet, s->bytecode[1], &value);
+	advance_bytecode(s, 2 * sizeof(css_code_t));
+
+	/* Sheets of user agents and users cannot use them */
+	if (state->cache == NULL)
+		return CSS_OK;
+
+	error = css__variables_style(state->cache, s->sheet, name, value,
+			important, state->variables, &style);
+	if (error != CSS_OK || style == NULL)
+		return error == CSS_NOMEM ? error : CSS_OK;
+
+	return cascade_style(style, state);
+}
+
 css_error cascade_style(const css_style *style, css_select_state *state)
 {
+	/* The rule can have only custom properties */
+	if (style == NULL)
+		return CSS_OK;
+
 	css_style s = *style;
 
 	while (s.used > 0) {
@@ -2755,6 +2914,14 @@ css_error cascade_style(const css_style *style, css_select_state *state)
 		advance_bytecode(&s, sizeof(opv));
 
 		op = getOpcode(opv);
+
+		if ((uint32_t) op == CSS_OP_WITH_VARIABLES) {
+			error = cascade_with_variables(&s, isImportant(opv),
+					state);
+			if (error != CSS_OK)
+				return error;
+			continue;
+		}
 
 		error = prop_dispatch[op].cascade(opv, &s, state);
 		if (error != CSS_OK)
