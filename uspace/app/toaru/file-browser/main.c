@@ -27,6 +27,7 @@
 #include <sys/fswait.h>
 
 #include <toaru/helenos.h>
+#include <clipboard.h>
 #include <str.h>
 #include <toaru/yutani.h>
 
@@ -49,6 +50,7 @@ static char * toaru_dirname(char * path) {
 #include <toaru/text.h>
 #include <toaru/button.h>
 #include <toaru/theme.h>
+#include "paste.h"
 
 #define APPLICATION_TITLE "File Browser"
 #define SCROLL_AMOUNT 120
@@ -1461,12 +1463,22 @@ static void _menu_action_copy(struct MenuEntry * entry) {
 	}
 
 
-	yutani_set_clipboard(yctx, clipboard);
+	(void) clipboard_put_str(clipboard);
 	free(clipboard);
 }
 
 static void _menu_action_paste(struct MenuEntry * entry) {
-	yutani_special_request(yctx, NULL, YUTANI_SPECIAL_REQUEST_CLIPBOARD);
+	paste_files(current_directory);
+}
+
+/** Insert text of the clipboard to the path. */
+static void nav_bar_paste(void) {
+	char * text = NULL;
+	if (clipboard_get_str(&text) != EOK || !text) return;
+	for (char * c = text; *c && *c != '\n' && strlen(nav_bar) < 1000; ++c) {
+		if ((unsigned char)*c >= ' ') nav_bar_insert_char(*c);
+	}
+	free(text);
 }
 
 static void _menu_action_delete(struct MenuEntry * entry) {
@@ -1743,54 +1755,6 @@ static void _menu_action_view_mode(struct MenuEntry * entry) {
 	menu_update_toggle_state(_menu_entry_show_list,  view_mode == VIEW_MODE_LIST);
 	reinitialize_contents();
 	redraw_window();
-}
-
-/**
- * Receive pastes, which are presumed to be file names of files
- * which have been copied and should now be pasted into a new
- * directory; will not overwrite if pasted into the same directory
- * or a directory with a file with the same name.
- *
- * XXX: Calls `cp` to perform actual copy.
- *
- * TODO: Actually check if clipboard contains a file name.
- * TODO: Handle pastes into the navbar of arbitrary text.
- */
-static void handle_clipboard(char * contents) {
-	fprintf(stderr, "Received clipboard:\n%s\n",contents);
-
-	char * file = contents;
-	while (file && *file) {
-		char * next_file = strchr(file, '\n');
-		if (next_file) {
-			*next_file = '\0';
-			next_file++;
-		}
-
-		/* determine if the destination already exists */
-		char * cheap_basename = strrchr(file, '/');
-		if (!cheap_basename) cheap_basename = file;
-		else cheap_basename++;
-
-		char destination[4096];
-		sprintf(destination, "%s/%s", current_directory, cheap_basename);
-
-		struct stat statbuf;
-		if (!stat(destination, &statbuf)) {
-			char message[4096];
-			sprintf(message, "showdialog \"File Browser\" /usr/share/icons/48/folder.png \"Not overwriting file '%s'.\"", cheap_basename);
-			launch_application(message);
-		} else {
-			{
-				char message[4096];
-				sprintf(message, "showdialog \"File Browser\" /usr/share/icons/48/folder.png \"Error copying file '%s'.\"", cheap_basename);
-				launch_application(message);
-			}
-		}
-		file = next_file;
-	}
-
-	_menu_action_refresh(NULL);
 }
 
 /**
@@ -2096,6 +2060,9 @@ int main(int argc, char * argv[]) {
 		menu_set_insert(menu_bar.set, "file", m);
 
 		m = menu_create();
+		menu_insert(m, menu_create_normal("copy",NULL,"Copy",_menu_action_copy));
+		menu_insert(m, menu_create_normal("paste",NULL,"Paste",_menu_action_paste));
+		menu_insert(m, menu_create_separator());
 		menu_insert(m, menu_create_normal(NULL,NULL,"Select all",_menu_action_select_all));
 		menu_set_insert(menu_bar.set, "edit", m);
 
@@ -2131,6 +2098,9 @@ int main(int argc, char * argv[]) {
 	menu_insert(context_menu, menu_create_normal("image",NULL,"Open With Preview",_menu_action_preview));
 	menu_insert(context_menu, menu_create_normal(NULL,NULL,"Edit",_menu_action_edit));
 	menu_insert(context_menu, menu_create_normal("print",NULL,"Print...",_menu_action_print));
+	menu_insert(context_menu, menu_create_separator());
+	menu_insert(context_menu, menu_create_normal("copy",NULL,"Copy",_menu_action_copy));
+	menu_insert(context_menu, menu_create_normal("paste",NULL,"Paste",_menu_action_paste));
 	if (!is_desktop_background) {
 		menu_insert(context_menu, menu_create_separator());
 		menu_insert(context_menu, (_menu_entry_up_ctx_a = menu_create_normal("up",NULL,"Up",_menu_action_up)));
@@ -2139,6 +2109,8 @@ int main(int argc, char * argv[]) {
 	menu_insert(context_menu, menu_create_normal("utilities-terminal","/app/terminal","Open Terminal",launch_application_menu));
 
 	directory_context_menu = menu_create(); /* the other right click menu */
+	menu_insert(directory_context_menu, menu_create_normal("paste",NULL,"Paste",_menu_action_paste));
+	menu_insert(directory_context_menu, menu_create_separator());
 	if (!is_desktop_background) {
 		menu_insert(directory_context_menu, (_menu_entry_up_ctx_b = menu_create_normal("up",NULL,"Up",_menu_action_up)));
 	}
@@ -2177,6 +2149,10 @@ int main(int argc, char * argv[]) {
 		}
 
 		maybe_blink_cursor();
+		if (paste_done) {
+			paste_done = 0;
+			_menu_action_refresh(NULL);
+		}
 
 		if (index == 1) {
 			if (wallpaper_old) {
@@ -2202,6 +2178,15 @@ int main(int argc, char * argv[]) {
 					{
 						struct yutani_msg_key_event * ke = (void*)m->data;
 						if (ke->event.action == KEY_ACTION_DOWN && ke->wid == main_window->wid) {
+							if (nav_bar_focused && (ke->event.modifiers & (KEY_MOD_LEFT_CTRL | KEY_MOD_RIGHT_CTRL)) &&
+								(ke->event.keycode == 'c' || ke->event.keycode == 'v' || ke->event.keycode == 'x')) {
+								if (ke->event.keycode == 'v') {
+									nav_bar_paste();
+								} else {
+									(void) clipboard_put_str(nav_bar);
+								}
+								break;
+							}
 							if (nav_bar_focused) {
 								switch (ke->event.key) {
 									case KEY_ESCAPE:
@@ -2275,6 +2260,16 @@ int main(int argc, char * argv[]) {
 								case '\n':
 									_menu_action_open(NULL);
 									break;
+								case 'a':
+									if (ke->event.modifiers & YUTANI_KEY_MODIFIER_CTRL) {
+										_menu_action_select_all(NULL);
+									}
+									break;
+								case 'c':
+									if (ke->event.modifiers & YUTANI_KEY_MODIFIER_CTRL) {
+										_menu_action_copy(NULL);
+									}
+									break;
 								case 'l':
 									if (ke->event.modifiers & YUTANI_KEY_MODIFIER_CTRL && !is_desktop_background) {
 										nav_bar_set_focused();
@@ -2292,6 +2287,10 @@ int main(int argc, char * argv[]) {
 									}
 									break;
 								case 'v':
+									if (ke->event.modifiers & YUTANI_KEY_MODIFIER_CTRL) {
+										_menu_action_paste(NULL);
+										break;
+									}
 									if (ke->event.modifiers & YUTANI_KEY_MODIFIER_ALT && menu_bar_height) {
 										menu_bar_show_menu(yctx,main_window,&menu_bar,-1,&menu_entries[2]);
 									}
@@ -2334,26 +2333,6 @@ int main(int argc, char * argv[]) {
 						if (wr->wid == main_window->wid) {
 							resize_finish(wr->width, wr->height);
 						}
-					}
-					break;
-				case YUTANI_MSG_CLIPBOARD:
-					{
-						struct yutani_msg_clipboard * cb = (void *)m->data;
-						char * selection_text;
-						if (*cb->content == '\002') {
-							int size = atoi(&cb->content[2]);
-							FILE * clipboard = yutani_open_clipboard(yctx);
-							selection_text = malloc(size + 1);
-							fread(selection_text, 1, size, clipboard);
-							selection_text[size] = '\0';
-							fclose(clipboard);
-						} else {
-							selection_text = malloc(cb->size+1);
-							memcpy(selection_text, cb->content, cb->size);
-							selection_text[cb->size] = '\0';
-						}
-						handle_clipboard(selection_text);
-						free(selection_text);
 					}
 					break;
 				case YUTANI_MSG_WINDOW_MOUSE_EVENT:

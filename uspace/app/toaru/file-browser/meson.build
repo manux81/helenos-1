@@ -1,6 +1,6 @@
 # Ported from ToaruOS, see lib/toaru/LICENSE.toaru
 
-deps = [ 'toaru', 'math' ]
+deps = [ 'toaru', 'math', 'clipboard', 'futil' ]
 c_args = [
 	'-D_REALLY_WANT_STRING_H',
 	'-fplan9-extensions',
@@ -17,4 +17,4 @@ c_args = [
 	'-Wno-unused-variable',
 	'-Wno-write-strings',
 ]
-src = files('main.c')
+src = files('main.c', 'paste.c')
