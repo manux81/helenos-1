@@ -37,6 +37,7 @@
 #define _TOARU_FONT_H
 
 #include <errno.h>
+#include <stddef.h>
 #include <vgfx/font.h>
 
 /** Open TrueType font which can be used with all backends of libvgfx.
@@ -44,6 +45,14 @@
  * Its identifier is the name of the file.
  */
 extern errno_t tt_vgfx_font_open(const char *, vgfx_font_t **);
+
+/** Create TrueType font from data which are not trusted.
+ *
+ * The data were allocated by malloc() and belong to the font after success.
+ * The last but one argument is an identifier.
+ */
+extern errno_t tt_vgfx_font_open_data(void *, size_t, const char *,
+    vgfx_font_t **);
 
 #endif
 

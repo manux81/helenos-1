@@ -100,6 +100,8 @@ struct TT_Font {
 	FILE * filePtr;
 	uint8_t * buffer;
 	uint8_t * memPtr;
+	/* Size of the buffer if it is not trusted, 0 otherwise */
+	size_t size;
 
 	struct TT_Table head_ptr;
 	struct TT_Table cmap_ptr;
@@ -408,6 +410,11 @@ static inline uint8_t tt_read_8(struct TT_Font * font) {
 	if (font->privFlags & 1) {
 		return fgetc(font->filePtr);
 	} else {
+		/* Pointers before the buffer are great numbers too */
+		if (font->size && (uintptr_t)font->memPtr - (uintptr_t)font->buffer >= font->size) {
+			font->memPtr++;
+			return 0;
+		}
 		return *(font->memPtr++);
 	}
 }
@@ -491,6 +498,7 @@ int tt_glyph_for_codepoint(struct TT_Font * font, unsigned int codepoint) {
 		/* Get group count */
 		tt_seek(font, font->cmap_start + 4 + 8);
 		uint32_t ngroups = tt_read_32(font);
+		if (font->size && ngroups > font->size / 12) ngroups = font->size / 12;
 
 		for (unsigned int i = 0; i < ngroups; ++i) {
 			uint32_t start = tt_read_32(font);
@@ -548,6 +556,12 @@ static void midpoint(float x_0, float y_0, float cx, float cy, float x_1, float 
 
 __attribute__((visibility("protected")))
 struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Font * font, float x_offset, float y_offset, unsigned int glyph) {
+	/* Glyphs can be made of each other, but not without end */
+	static int depth;
+	static int parts;
+	if (depth == 0) parts = 0;
+	if (depth >= 8 || parts++ >= 512) return contour;
+
 	off_t glyf_offset = tt_get_glyph_offset(font, glyph);
 	if (glyf_offset >= (ssize_t)font->glyf_ptr.length) return contour;
 	if (tt_get_glyph_offset(font, glyph + 1) == glyf_offset) return contour;
@@ -572,13 +586,14 @@ struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Fo
 			tt_read_8(font);
 		}
 		struct TT_Vertex * vertices = malloc(sizeof(struct TT_Vertex) * (endPt + 1));
+		if (!vertices) return contour;
 		for (int i = 0; i < endPt + 1; ) {
 			uint8_t v = tt_read_8(font);
 			vertices[i].flags = v;
 			i++;
 			if (v & 8) {
 				uint8_t repC = tt_read_8(font);
-				while (repC) {
+				while (repC && i < endPt + 1) {
 					vertices[i].flags = v;
 					repC--;
 					i++;
@@ -632,6 +647,7 @@ struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Fo
 
 		int move_next = 1;
 		int next_end = tt_read_16(font);
+		if (next_end > endPt) next_end = endPt;
 
 		float lx = 0, ly = 0, cx = 0, cy = 0, x = 0, y = 0;
 		float sx = 0, sy = 0;
@@ -714,6 +730,7 @@ struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Fo
 				contour = tt_contour_line_to(contour, sx, sy);
 				move_next = 1;
 				next_end = tt_read_16(font);
+				if (next_end > endPt) next_end = endPt;
 			}
 		}
 
@@ -727,8 +744,8 @@ struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Fo
 				x = tt_read_16(font);
 				y = tt_read_16(font);
 			} else {
-				x = tt_read_8(font);
-				y = tt_read_8(font);
+				x = (int8_t)tt_read_8(font);
+				y = (int8_t)tt_read_8(font);
 			}
 
 			float x_f = x_offset;
@@ -739,8 +756,16 @@ struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Fo
 			}
 
 			if (flags & (1 << 3)) {
-				/* TODO */
-				tt_read_16(font);
+				/* The same scale for both directions, 14 bits of fraction */
+				float scale = font->scale;
+				float part_scale = (int16_t)tt_read_16(font) / 16384.0f;
+				long o = tt_tell(font);
+				font->scale = scale * part_scale;
+				depth++;
+				contour = tt_draw_glyph_into(contour,font,x_f,y_f,ind);
+				depth--;
+				font->scale = scale;
+				tt_seek(font, o);
 			} else if (flags & (1 << 6)) {
 				/* TODO */
 				tt_read_16(font);
@@ -753,7 +778,9 @@ struct TT_Contour * tt_draw_glyph_into(struct TT_Contour * contour, struct TT_Fo
 				tt_read_16(font);
 			} else {
 				long o = tt_tell(font);
+				depth++;
 				contour = tt_draw_glyph_into(contour,font,x_f,y_f,ind);
+				depth--;
 				tt_seek(font, o);
 			}
 			if (!(flags & (1 << 5))) break;
@@ -1038,6 +1065,8 @@ _fail_close:
 #ifdef TOARU_HELENOS
 char * tt_get_name_string(struct TT_Font * font, int identifier);
 
+static struct TT_Font * tt_font_from_memory_checked(uint8_t *, size_t);
+
 /* Font for libvgfx which uses the existing reader of the file. Glyphs and
  * their widths are the same for the screen, PDF and printers. */
 typedef struct {
@@ -1097,8 +1126,20 @@ static errno_t tt_vgfx_open(void *arg, FILE **rfile)
 {
 	tt_vgfx_t *font = arg;
 
-	*rfile = fopen(font->path, "rb");
-	return *rfile != NULL ? EOK : EIO;
+	if (font->path != NULL) {
+		*rfile = fopen(font->path, "rb");
+		return *rfile != NULL ? EOK : EIO;
+	}
+
+	*rfile = tmpfile();
+	if (*rfile == NULL)
+		return EIO;
+	if (fwrite(font->tt->buffer, 1, font->tt->size, *rfile) !=
+	    font->tt->size || fseek(*rfile, 0, SEEK_SET) != 0) {
+		fclose(*rfile);
+		return EIO;
+	}
+	return EOK;
 }
 
 static void tt_vgfx_destroy(void *arg)
@@ -1118,9 +1159,10 @@ static const vgfx_font_ops_t tt_vgfx_ops = {
 	.destroy = tt_vgfx_destroy
 };
 
-errno_t tt_vgfx_font_open(const char *path, vgfx_font_t **rfont)
+static errno_t tt_vgfx_create(const char *path, uint8_t *data, size_t size,
+    const char *id, vgfx_font_t **rfont)
 {
-	vgfx_font_info_t info = { .id = path };
+	vgfx_font_info_t info = { .id = id };
 	char name[64] = "Font";
 	tt_vgfx_t *font;
 	char *str;
@@ -1131,11 +1173,20 @@ errno_t tt_vgfx_font_open(const char *path, vgfx_font_t **rfont)
 	font = calloc(1, sizeof(*font));
 	if (font == NULL)
 		return ENOMEM;
-	font->path = strdup(path);
-	font->tt = tt_font_from_file_mem(path);
-	if (font->path == NULL || font->tt == NULL) {
-		rc = font->path == NULL ? ENOMEM : EIO;
-		goto fail;
+	if (path != NULL) {
+		font->path = strdup(path);
+		font->tt = tt_font_from_file_mem(path);
+		if (font->path == NULL || font->tt == NULL) {
+			rc = font->path == NULL ? ENOMEM : EIO;
+			goto fail;
+		}
+	} else {
+		rc = EINVAL;
+		if (size < 12)
+			goto fail;
+		font->tt = tt_font_from_memory_checked(data, size);
+		if (font->tt == NULL)
+			goto fail;
 	}
 
 	rc = ENOTSUP;
@@ -1178,12 +1229,25 @@ errno_t tt_vgfx_font_open(const char *path, vgfx_font_t **rfont)
 		return EOK;
 fail:
 	if (font->tt != NULL) {
-		free(font->tt->buffer);
+		/* Data still belong to the caller */
+		if (data == NULL)
+			free(font->tt->buffer);
 		free(font->tt);
 	}
 	free(font->path);
 	free(font);
 	return rc;
+}
+
+errno_t tt_vgfx_font_open(const char *path, vgfx_font_t **rfont)
+{
+	return tt_vgfx_create(path, NULL, 0, path, rfont);
+}
+
+errno_t tt_vgfx_font_open_data(void *data, size_t size, const char *id,
+    vgfx_font_t **rfont)
+{
+	return tt_vgfx_create(NULL, data, size, id, rfont);
 }
 #endif
 
@@ -1194,6 +1258,17 @@ struct TT_Font * tt_font_from_memory(uint8_t * buffer) {
 	if (!tt_font_load(font)) return NULL;
 	return font;
 }
+
+#ifdef TOARU_HELENOS
+/* The font can be from anywhere, nothing is read behind its end. */
+static struct TT_Font * tt_font_from_memory_checked(uint8_t * buffer, size_t size) {
+	struct TT_Font * font = calloc(1, sizeof(struct TT_Font));
+	if (!font) return NULL;
+	font->buffer = buffer;
+	font->size = size;
+	return tt_font_load(font) ? font : NULL;
+}
+#endif
 
 struct TT_Font * tt_font_from_file_mem(const char * fileName) {
 	FILE * f = fopen(fileName, "r");
