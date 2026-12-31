@@ -2300,8 +2300,7 @@ const parseURL = (text, base) => {
 	text = text.replace(/^[\x00-\x20]+|[\x00-\x20]+$|[\t\n\r]/g, '');
 	const h = text.indexOf('#');
 	if (h >= 0) {
-		if (h < text.length - 1) u.hash = '#' + percent(
-			text.slice(h + 1), badHash);
+		u.hash = '#' + percent(text.slice(h + 1), badHash);
 		text = text.slice(0, h);
 	}
 	const m = /^([a-z][a-z0-9+.-]*):/i.exec(text);
@@ -2541,7 +2540,7 @@ class URL {
 		this.#u.search = v ? '?' + percent(v, badQuery) : '';
 		this.#sync();
 	}
-	get hash() { return this.#u.hash; }
+	get hash() { return this.#u.hash === '#' ? '' : this.#u.hash; }
 	set hash(v) {
 		v = String(v).replace(/^#/, '');
 		this.#u.hash = v ? '#' + percent(v, badHash) : '';
@@ -2598,13 +2597,15 @@ const go = (url, replace) => {
 		window.setTimeout(formDecode(to.pathname), 0);
 		return;
 	}
-	if (to.hash && withoutHash(to.href) === withoutHash(from.href)) {
+	if (to.href.includes('#') && withoutHash(to.href) ===
+		withoutHash(from.href)) {
 		if (to.href !== from.href) {
 			setState(null, to.href, replace);
 			window.setTimeout(() => tellState(null, from), 0);
 		}
 		const n = document.getElementById(formDecode(to.hash.slice(1)));
 		if (n) n.scrollIntoView();
+		else if (/^(#top)?$/.test(to.hash)) window.scrollTo(0, 0);
 		return;
 	}
 	ns.navigate(to.href, !!replace);
@@ -4766,8 +4767,8 @@ ns.unfocused = () => {
 };
 /** A link was pressed, true if it leads to the same page. */
 ns.follow = (url) => {
-	const to = tryURL(url);
-	if (!to || !to.hash || withoutHash(to.href) !==
+	const to = tryURL(url, ns.url(true));
+	if (!to || !to.href.includes('#') || withoutHash(to.href) !==
 		withoutHash(currentURL().href)) return false;
 	go(url, false);
 	return true;
