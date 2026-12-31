@@ -200,6 +200,12 @@ void kbd_push_event(kbd_dev_t *kdev, int type, unsigned int key)
 	case KC_RALT:
 		mod_mask = KM_RALT;
 		break;
+	case KC_LGUI:
+		mod_mask = KM_LGUI;
+		break;
+	case KC_RGUI:
+		mod_mask = KM_RGUI;
+		break;
 	default:
 		mod_mask = 0;
 	}
@@ -257,6 +263,13 @@ void kbd_push_event(kbd_dev_t *kdev, int type, unsigned int key)
 	ev.type = type;
 	ev.key = key;
 	ev.mods = kdev->mods;
+
+	/*
+	 * Shortcuts can be pressed with this key too, like on computers of
+	 * Apple. Programs which have to know the difference see KM_GUI.
+	 */
+	if ((ev.mods & KM_GUI) != 0)
+		ev.mods |= KM_LCTRL;
 
 	ev.c = layout_parse_ev(kdev->active_layout, &ev);
 

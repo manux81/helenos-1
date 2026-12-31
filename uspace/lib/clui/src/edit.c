@@ -357,7 +357,8 @@ void ti_key_press(tinput_t *ti, const kbd_event_t *ev)
 
 	/* Modifier presses must not dismiss a search or completion list. */
 	if (key == KC_LCTRL || key == KC_RCTRL || key == KC_LALT ||
-	    key == KC_RALT || key == KC_LSHIFT || key == KC_RSHIFT)
+	    key == KC_RALT || key == KC_LSHIFT || key == KC_RSHIFT ||
+	    key == KC_LGUI || key == KC_RGUI)
 		return;
 
 	/* AltGr generates printable characters on e.g. Italian keyboards. */
@@ -391,7 +392,8 @@ void ti_key_press(tinput_t *ti, const kbd_event_t *ev)
 	}
 
 	if (ctrl && !alt) {
-		if (key == KC_A && (!ti->shell || shift)) {
+		if (key == KC_A && (!ti->shell || shift ||
+		    (ev->mods & KM_GUI) != 0)) {
 			ti->sel_start = 0;
 			ti->pos = ti->nc;
 			return;
@@ -402,7 +404,8 @@ void ti_key_press(tinput_t *ti, const kbd_event_t *ev)
 				if (text && clipboard_put_str(text) == EOK && key == KC_X)
 					replace(ti, a, b, "");
 				free(text);
-			} else if (ti->shell && key == KC_C && !shift) {
+			} else if (ti->shell && key == KC_C && !shift &&
+			    (ev->mods & KM_GUI) == 0) {
 				ti->cancelled = ti->done = true;
 			}
 			return;

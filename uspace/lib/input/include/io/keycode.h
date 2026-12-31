@@ -197,7 +197,12 @@ typedef enum {
 	KC_N3,
 
 	KC_N0,
-	KC_NPERIOD
+	KC_NPERIOD,
+
+	/* Keys with a logo, Command on keyboards of Apple */
+
+	KC_LGUI,
+	KC_RGUI
 
 } keycode_t;
 
@@ -211,10 +216,13 @@ typedef enum {
 	KM_CAPS_LOCK   = 0x040,
 	KM_NUM_LOCK    = 0x080,
 	KM_SCROLL_LOCK = 0x100,
+	KM_LGUI        = 0x200,
+	KM_RGUI        = 0x400,
 
 	KM_SHIFT       = KM_LSHIFT | KM_RSHIFT,
 	KM_CTRL        = KM_LCTRL | KM_RCTRL,
-	KM_ALT         = KM_LALT | KM_RALT
+	KM_ALT         = KM_LALT | KM_RALT,
+	KM_GUI         = KM_LGUI | KM_RGUI
 } keymod_t;
 
 #endif

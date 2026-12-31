@@ -622,12 +622,16 @@ unsigned hw_map_key(unsigned key, uint32_t c)
 		return 1002;
 	case KC_LALT:
 		return 1003;
+	case KC_LGUI:
+		return 1004;
 	case KC_RCTRL:
 		return 1011;
 	case KC_RSHIFT:
 		return 1012;
 	case KC_RALT:
 		return 1013;
+	case KC_RGUI:
+		return 1014;
 	case KC_PAGE_DOWN:
 		return 2013;
 	case KC_PAGE_UP:
@@ -687,6 +691,10 @@ unsigned hw_map_mods(unsigned mods)
 		r |= 0x20;
 	if ((mods & KM_RALT) != 0)
 		r |= 0x40;
+	if ((mods & KM_LGUI) != 0)
+		r |= 0x08;
+	if ((mods & KM_RGUI) != 0)
+		r |= 0x80;
 	return r;
 }
 

@@ -155,9 +155,11 @@ static int scanmap_simple[255] = {
 	[0xe0] = KC_LCTRL,
 	[0xe1] = KC_LSHIFT,
 	[0xe2] = KC_LALT,
+	[0xe3] = KC_LGUI,
 	[0xe4] = KC_RCTRL,
 	[0xe5] = KC_RSHIFT,
 	[0xe6] = KC_RALT,
+	[0xe7] = KC_RGUI,
 };
 
 /**

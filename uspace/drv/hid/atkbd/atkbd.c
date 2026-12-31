@@ -165,6 +165,9 @@ static const unsigned int scanmap_simple[] = {
 #define KBD_SCANCODE_KEY_RELEASE		0xf0
 
 static const unsigned int scanmap_e0[] = {
+	[0x1f] = KC_LGUI,
+	[0x27] = KC_RGUI,
+
 	[0x65] = KC_RALT,
 	[0x59] = KC_RSHIFT,
 

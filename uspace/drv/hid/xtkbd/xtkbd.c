@@ -161,6 +161,8 @@ static const unsigned int scanmap_simple[] = {
 /** Scancode set 1 extended codes table */
 static const unsigned int scanmap_e0[] = {
 	[0x38] = KC_RALT,
+	[0x5b] = KC_LGUI,
+	[0x5c] = KC_RGUI,
 	[0x1d] = KC_RCTRL,
 
 	[0x37] = KC_PRTSCR,
