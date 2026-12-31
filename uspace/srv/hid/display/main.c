@@ -283,18 +283,24 @@ static void display_gc_conn(ipc_call_t *icall, void *arg)
 
 	/* Window GC connection */
 
+	ds_display_lock(disp);
 	wnd = ds_display_find_window(disp, wnd_id);
 	if (wnd == NULL) {
+		ds_display_unlock(disp);
 		async_answer_0(icall, ENOENT);
 		return;
 	}
 
-	/*
-	 * XXX We need a way to make sure that the connection does
-	 * not stay active after the window had been destroyed
-	 */
+	/* The client can end before this connection does */
+	ds_window_gc_connect(wnd);
+	ds_display_unlock(disp);
+
 	gc = ds_window_get_ctx(wnd);
 	gc_conn(icall, gc);
+
+	ds_display_lock(disp);
+	ds_window_gc_disconnect(wnd);
+	ds_display_unlock(disp);
 }
 
 /** Handle window management connection to display server */

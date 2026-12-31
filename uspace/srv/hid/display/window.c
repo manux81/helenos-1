@@ -33,6 +33,7 @@
  * @file Display server window
  */
 
+#include <assert.h>
 #include <gfx/bitmap.h>
 #include <gfx/color.h>
 #include <gfx/coord.h>
@@ -208,6 +209,51 @@ error:
 	return rc;
 }
 
+/** Free a destroyed window which nobody draws to.
+ *
+ * @param wnd Window
+ */
+static void ds_window_free(ds_window_t *wnd)
+{
+	mem_gc_delete(wnd->mgc);
+
+	if (wnd->bitmap != NULL)
+		gfx_bitmap_destroy(wnd->bitmap);
+	if (wnd->old_bitmap != NULL)
+		gfx_bitmap_destroy(wnd->old_bitmap);
+
+	free(wnd->caption);
+	free(wnd->drop);
+	free(wnd->menu);
+	free(wnd);
+}
+
+/** Start a connection which draws to a window.
+ *
+ * The display must be locked. The window's GC exists until
+ * ds_window_gc_disconnect() is called, even if the window is destroyed.
+ *
+ * @param wnd Window
+ */
+void ds_window_gc_connect(ds_window_t *wnd)
+{
+	wnd->gc_conns++;
+}
+
+/** End a connection which draws to a window.
+ *
+ * The display must be locked.
+ *
+ * @param wnd Window, it can cease to exist
+ */
+void ds_window_gc_disconnect(ds_window_t *wnd)
+{
+	assert(wnd->gc_conns > 0);
+	wnd->gc_conns--;
+	if (wnd->destroyed && wnd->gc_conns == 0)
+		ds_window_free(wnd);
+}
+
 /** Destroy window.
  *
  * @param wnd Window
@@ -228,17 +274,10 @@ void ds_window_destroy(ds_window_t *wnd)
 	if ((wnd->flags & wndf_avoid) != 0)
 		ds_display_update_max_rect(disp);
 
-	mem_gc_delete(wnd->mgc);
-
-	if (wnd->bitmap != NULL)
-		gfx_bitmap_destroy(wnd->bitmap);
-	if (wnd->old_bitmap != NULL)
-		gfx_bitmap_destroy(wnd->old_bitmap);
-
-	free(wnd->caption);
-	free(wnd->drop);
-	free(wnd->menu);
-	free(wnd);
+	/* Bitmaps of a connection need the GC until the connection ends */
+	wnd->destroyed = true;
+	if (wnd->gc_conns == 0)
+		ds_window_free(wnd);
 
 	if (!gfx_rect_is_empty(&rect))
 		(void) ds_display_paint(disp, &rect);
@@ -1597,6 +1636,9 @@ static void ds_window_invalidate_cb(void *arg, gfx_rect_t *rect)
 	ds_window_t *wnd = (ds_window_t *)arg;
 	gfx_rect_t env;
 
+	if (wnd->destroyed)
+		return;
+
 	ds_display_lock(wnd->display);
 
 	if ((wnd->flags & wndf_explicit_update) != 0) {
@@ -1620,7 +1662,7 @@ static void ds_window_update_cb(void *arg)
 	gfx_rect_t rect;
 
 	/* Otherwise everything was already presented */
-	if ((wnd->flags & wndf_explicit_update) == 0)
+	if (wnd->destroyed || (wnd->flags & wndf_explicit_update) == 0)
 		return;
 
 	ds_display_lock(wnd->display);

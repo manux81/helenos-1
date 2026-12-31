@@ -87,6 +87,10 @@ typedef struct ds_window {
 	ds_wnd_id_t id;
 	/** Memory GC */
 	mem_gc_t *mgc;
+	/** Number of connections which draw to the window */
+	unsigned gc_conns;
+	/** Destroyed, but there are still connections */
+	bool destroyed;
 	/** Graphic context */
 	gfx_context_t *gc;
 	/** Bitmap in the display device */

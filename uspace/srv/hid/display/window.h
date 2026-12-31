@@ -53,6 +53,8 @@ extern gfx_context_ops_t window_gc_ops;
 extern errno_t ds_window_create(ds_client_t *, display_wnd_params_t *,
     ds_window_t **);
 extern void ds_window_destroy(ds_window_t *);
+extern void ds_window_gc_connect(ds_window_t *);
+extern void ds_window_gc_disconnect(ds_window_t *);
 extern void ds_window_bring_to_top(ds_window_t *);
 extern gfx_context_t *ds_window_get_ctx(ds_window_t *);
 extern bool ds_window_is_visible(ds_window_t *);
