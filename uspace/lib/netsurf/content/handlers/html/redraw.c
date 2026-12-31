@@ -1327,6 +1327,10 @@ static int html_box_opacity(const struct box *box)
 			box->type == BOX_BR)
 		return 256;
 
+	/* Nothing is left of a box scaled to 0 */
+	if (html_box_is_flat(box))
+		return 0;
+
 	if (css_computed_opacity(box->style, &opacity) != CSS_OPACITY_SET)
 		return 256;
 

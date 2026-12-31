@@ -13,6 +13,8 @@ WORKS
   [tried] for lengths
   Flexbox with justify-content and gap [tried]
   z-index above 0, opacity [tried], transparency of colors [tried]
+  transform: moves [tried] and scales to 0 [tried]
+  pointer-events: none
   background-size [tried], ::before and ::after with text [tried]
   Web fonts: TrueType and WOFF 1 [tried]
   PNG [tried], JPEG, BMP, TIFF, the first picture of GIF
@@ -25,6 +27,7 @@ PARTLY
   promises, async, modules and let in the usual sense
   DOM from scripts: reading and simple changes [tried], 1539 methods and
   properties of the interface definitions have no implementation
+  transform: other scales, rotate() and skew() are read but not drawn
   Canvas 2D: only pixels of ImageData
   Flexbox: no order and align-content
   Styles and boxes are made once. What scripts change after that is not always
@@ -33,7 +36,7 @@ PARTLY
   TLS: version 1.3 is not offered
 
 MISSING
-  CSS Grid, transforms, transitions, animations, rounded corners, shadows,
+  CSS Grid, transitions, animations, rounded corners, shadows,
   gradients
   Web fonts WOFF 2 and those with outlines in the format CFF
   fetch, XMLHttpRequest, WebSocket, Promise, MutationObserver,

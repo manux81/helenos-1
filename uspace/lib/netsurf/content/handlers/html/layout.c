@@ -972,6 +972,11 @@ static void layout_minmax_block(
 						&content->unit_len_ctx,
 						height, hunit)) / image_height;
 			}
+			if (block->style != NULL &&
+					box_has_percentage_max_width(block)) {
+				/* It gets as small as its container */
+				min = 0;
+			}
 		}
 
 		block->flags |= HAS_HEIGHT;
@@ -5013,8 +5018,9 @@ layout_position_absolute(struct box *box,
 				return false;
 			if (!layout_position_absolute(c, c, 0, 0, content))
 				return false;
-		} else if (c->style && css_computed_position(c->style) ==
-				CSS_POSITION_RELATIVE) {
+		} else if ((c->style && css_computed_position(c->style) ==
+				CSS_POSITION_RELATIVE) ||
+				html_box_transform(c, NULL, NULL, NULL)) {
 			if (!layout_position_absolute(c, c, 0, 0, content))
 				return false;
 		} else {
@@ -5345,6 +5351,27 @@ layout_update_descendant_bbox(
 
 
 /**
+ * Move boxes as their transform says, nothing else moves because of it.
+ *
+ * \param unit_len_ctx  Length conversion context
+ * \param root          Box whose descendants are moved
+ */
+static void layout_transform(const css_unit_ctx *unit_len_ctx,
+		struct box *root)
+{
+	for (struct box *box = root->children; box != NULL; box = box->next) {
+		int x, y;
+
+		layout_transform(unit_len_ctx, box);
+
+		if (html_box_transform(box, unit_len_ctx, &x, &y)) {
+			box->x += x;
+			box->y += y;
+		}
+	}
+}
+
+/**
  * Recursively calculate the descendant_[xy][01] values for a laid-out box tree
  * and inform iframe browser windows of their size and position.
  *
@@ -5491,6 +5518,8 @@ bool layout_document(html_content *content, int width, int height)
 	layout_lists(content, doc);
 	layout_position_absolute(doc, doc, 0, 0, content);
 	layout_position_relative(&content->unit_len_ctx, doc, doc, 0, 0);
+
+	layout_transform(&content->unit_len_ctx, doc);
 
 	layout_calculate_descendant_bboxes(&content->unit_len_ctx, doc);
 

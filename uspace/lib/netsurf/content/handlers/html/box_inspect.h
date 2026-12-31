@@ -36,9 +36,30 @@ int32_t html_box_z_index(const struct box *box);
  * Does z-index in the box matter only in it?
  *
  * \param box  Box which can have a style
- * \return true if it is positioned and has z-index
+ * \return true if it is positioned and has z-index or it is transformed
  */
 bool html_box_is_stacking(const struct box *box);
+
+/**
+ * Get how a transform moves a box.
+ *
+ * \param box           Box which can have a style
+ * \param unit_len_ctx  Length conversion context, NULL to ask only if there
+ *                      is a transform
+ * \param x             Place for the pixels to the right
+ * \param y             Place for the pixels to the bottom
+ * \return true if the box has a transform
+ */
+bool html_box_transform(const struct box *box,
+		const css_unit_ctx *unit_len_ctx, int *x, int *y);
+
+/**
+ * Is a box scaled to nothing by its transform?
+ *
+ * \param box  Box which can have a style
+ * \return true if nothing of the box can be seen
+ */
+bool html_box_is_flat(const struct box *box);
 
 /**
  * Find the absolute coordinates of a box.

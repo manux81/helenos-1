@@ -600,6 +600,10 @@ bool html_box_is_stacking(const struct box *box)
 {
 	int32_t z_index;
 
+	if (html_box_transform(box, NULL, NULL, NULL)) {
+		return true;
+	}
+
 	return box->style != NULL && box->type != BOX_TEXT &&
 		box->type != BOX_INLINE_END && box->type != BOX_BR &&
 		css_computed_position(box->style) != CSS_POSITION_STATIC &&
@@ -607,10 +611,84 @@ bool html_box_is_stacking(const struct box *box)
 }
 
 
+/* Exported function documented in html/box.h */
+bool html_box_transform(const struct box *box,
+		const css_unit_ctx *unit_len_ctx, int *x, int *y)
+{
+	css_fixed length[2] = { 0, 0 };
+	css_unit unit[2] = { CSS_UNIT_PX, CSS_UNIT_PX };
+	css_fixed scale[2];
+
+	/* Inline boxes are not transformed, texts have their style */
+	if (box->style == NULL || box->type == BOX_TEXT ||
+	    box->type == BOX_INLINE || box->type == BOX_INLINE_END ||
+	    box->type == BOX_BR ||
+	    css_computed_transform(box->style, &length[0], &unit[0],
+			&length[1], &unit[1], &scale[0], &scale[1]) !=
+			CSS_TRANSFORM_SET) {
+		return false;
+	}
+
+	if (unit_len_ctx == NULL) {
+		return true;
+	}
+
+	for (int i = 0; i < 2; i++) {
+		int size = i == 0 ?
+			box->border[LEFT].width + box->padding[LEFT] +
+			box->width + box->padding[RIGHT] +
+			box->border[RIGHT].width :
+			box->border[TOP].width + box->padding[TOP] +
+			box->height + box->padding[BOTTOM] +
+			box->border[BOTTOM].width;
+
+		*(i == 0 ? x : y) = css_unit_is_pct(length[i], unit[i]) ?
+			css_unit_pct2px(box->style, unit_len_ctx,
+				length[i], unit[i], size) :
+			FIXTOINT(css_unit_len2device_px(box->style,
+				unit_len_ctx, length[i], unit[i]));
+	}
+
+	return true;
+}
+
+
+/* Exported function documented in html/box.h */
+bool html_box_is_flat(const struct box *box)
+{
+	css_fixed length;
+	css_unit unit;
+	css_fixed scale[2];
+
+	return html_box_transform(box, NULL, NULL, NULL) &&
+		css_computed_transform(box->style, &length, &unit, &length,
+			&unit, &scale[0], &scale[1]) == CSS_TRANSFORM_SET &&
+		(scale[0] == 0 || scale[1] == 0);
+}
+
+
+/** Does the pointer go through the box? What is in it can still be hit. */
+static bool box_ignores_pointer(const struct box *box)
+{
+	const struct box *b = box;
+
+	while (b != NULL && b->style == NULL) {
+		b = b->parent;
+	}
+
+	return b != NULL && css_computed_pointer_events(b->style) ==
+		CSS_POINTER_EVENTS_NONE;
+}
+
+
 /** Is the box drawn? Those with opacity 0 are not. */
 static bool box_is_drawn(const struct box *box)
 {
 	css_fixed opacity;
+
+	if (html_box_is_flat(box)) {
+		return false;
+	}
 
 	return box->style == NULL ||
 		css_computed_opacity(box->style, &opacity) !=
@@ -642,7 +720,8 @@ box_find_stacked(const css_unit_ctx *unit_len_ctx, struct box *box,
 		z_index = html_box_z_index(box);
 		if (z_index > 0) {
 			/* Boxes in it do not matter for others */
-			if (physically && z_index >= highest) {
+			if (physically && z_index >= highest &&
+			    !box_ignores_pointer(box)) {
 				highest = z_index;
 				found = box;
 			}
@@ -709,7 +788,7 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
 			*box_x -= scrollbar_get_offset(box->scroll_x);
 			*box_y -= scrollbar_get_offset(box->scroll_y);
 
-			if (physically)
+			if (physically && !box_ignores_pointer(box))
 				return box;
 
 			skip_children = false;
