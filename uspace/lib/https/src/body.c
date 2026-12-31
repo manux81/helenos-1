@@ -197,7 +197,7 @@ again:
 		if (line[0] == '\0')
 			break;
 
-		if (body->header != NULL && status >= 200) {
+		if (body->header != NULL && (status >= 200 || status == 101)) {
 			char *colon = str_chr(line, ':');
 
 			if (colon != NULL) {
@@ -246,8 +246,10 @@ again:
 		}
 	}
 
-	/* Interim response, the final one follows */
-	if (status >= 100 && status < 200)
+	/* Interim response, the final one follows. After 101 there is another
+	 * protocol, its data are read until the connection is closed.
+	 */
+	if (status >= 100 && status < 200 && status != 101)
 		goto again;
 
 	if (body->chunked)

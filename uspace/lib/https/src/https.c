@@ -47,6 +47,7 @@
 #include <mbedtls/error.h>
 #include <mbedtls/platform_time.h>
 #include <mbedtls/platform_util.h>
+#include <mbedtls/sha1.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
@@ -64,6 +65,9 @@
 enum {
 	default_timeout = 120,
 	poll_usec = 5000,
+	/** After this time without data ask less often */
+	quiet_msec = 2000,
+	quiet_poll_usec = 40000,
 	/** Limit of one transfer to the TCP service */
 	max_send = 16384
 };
@@ -222,7 +226,9 @@ static int net_recv(void *arg, unsigned char *data, size_t size)
 			return MBEDTLS_ERR_SSL_TIMEOUT;
 		}
 
-		fibril_usleep(poll_usec);
+		/* Nobody waits for the next message of a quiet connection */
+		fibril_usleep(mbedtls_ms_time() - start > quiet_msec ?
+		    quiet_poll_usec : poll_usec);
 	}
 
 	n = https->received_len - https->received_pos;
@@ -740,6 +746,16 @@ errno_t https_request_begin(https_t *https, const char *method,
 	return rc;
 }
 
+/** Send data of another protocol.
+ *
+ * It can be used after the server has answered 101 to https_request(), its data
+ * are received by https_read().
+ */
+errno_t https_send(https_t *https, const void *data, size_t size)
+{
+	return https_write(https, data, size);
+}
+
 /** Send next part of the body of a request. */
 errno_t https_request_data(https_t *https, const void *data, size_t size)
 {
@@ -867,6 +883,12 @@ void https_close(https_t *https)
 	mbedtls_entropy_free(&https->entropy);
 	mbedtls_platform_zeroize(https, sizeof(*https));
 	free(https);
+}
+
+/** Calculate SHA-1, only for protocols which need it, it is not secure. */
+errno_t https_sha1(const void *data, size_t size, uint8_t *hash)
+{
+	return mbedtls_sha1(data, size, hash) == 0 ? EOK : EIO;
 }
 
 /** Compute SHA-256. */

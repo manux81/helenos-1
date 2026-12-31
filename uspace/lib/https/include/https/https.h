@@ -50,6 +50,7 @@
 #define HTTPS_UNKNOWN_SIZE UINT64_MAX
 
 enum {
+	https_sha1_size = 20,
 	https_sha256_size = 32
 };
 
@@ -103,6 +104,7 @@ extern errno_t https_request_begin(https_t *, const char *, const char *,
     const char *, uint64_t);
 extern errno_t https_request_data(https_t *, const void *, size_t);
 extern errno_t https_request_end(https_t *, int *);
+extern errno_t https_send(https_t *, const void *, size_t);
 extern errno_t https_read(https_t *, void *, size_t, size_t *);
 extern const char *https_location(https_t *);
 extern bool https_length(https_t *, uint64_t *);
@@ -117,6 +119,7 @@ extern errno_t https_url_follow(https_url_t *, const char *);
 extern void https_url_fini(https_url_t *);
 
 extern errno_t https_random(void *, size_t);
+extern errno_t https_sha1(const void *, size_t, uint8_t *);
 extern errno_t https_sha256(const void *, size_t, uint8_t *);
 extern size_t https_base64url(const void *, size_t, char *, size_t);
 
