@@ -638,11 +638,144 @@ static void parse_gradient(css_language *c, const parserutils_vector *vector,
 	}
 }
 
+/** Place and size of one layer of a background */
+struct place {
+	struct text position[2];
+	struct text size[2];
+	int positions;
+	int sizes;
+	bool after_slash;
+	bool once;
+};
+
+/** Add a length or a sum of lengths in calc()
+ *
+ * \return false if it is something else, nothing is read then
+ */
+static bool add_sum(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, struct text *t)
+{
+	const css_token *token = parserutils_vector_peek(vector, *ctx);
+	int32_t pos = *ctx;
+	struct text sum = { .size = 0 };
+	css_fixed value;
+	uint32_t unit;
+	bool minus = false;
+
+	if (token == NULL) {
+		return false;
+	}
+	if (!css__is_calc(token)) {
+		if (css__parse_unit_specifier(c, vector, &pos, UNIT_PX,
+				&value, &unit) != CSS_OK ||
+				!add_length(&sum, value, unit)) {
+			return false;
+		}
+		*ctx = pos;
+		add(t, "%s", sum.data);
+		return true;
+	}
+
+	parserutils_vector_iterate(vector, &pos);
+	while (true) {
+		consumeWhitespace(vector, &pos);
+		if (css__parse_unit_specifier(c, vector, &pos, UNIT_PX,
+				&value, &unit) != CSS_OK) {
+			return false;
+		}
+		if (sum.size > 0) {
+			add(&sum, "&");
+		}
+		if (!add_length(&sum, minus ? -value : value, unit)) {
+			return false;
+		}
+		consumeWhitespace(vector, &pos);
+		token = parserutils_vector_iterate(vector, &pos);
+		if (token != NULL && tokenIsChar(token, ')')) {
+			break;
+		}
+		if (token == NULL || (!tokenIsChar(token, '+') &&
+				!tokenIsChar(token, '-'))) {
+			return false;
+		}
+		minus = tokenIsChar(token, '-');
+	}
+	*ctx = pos;
+	add(t, "%s", sum.data);
+
+	return true;
+}
+
+/** Read a part of the place of a layer, false if it is something else */
+static bool parse_layer_place(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx, struct place *place)
+{
+	const css_token *token = parserutils_vector_peek(vector, *ctx);
+	struct text length = { .size = 0 };
+
+	if (tokenIsChar(token, '/')) {
+		place->after_slash = true;
+		parserutils_vector_iterate(vector, ctx);
+		return true;
+	}
+	if (css__ident_is(token, "no-repeat")) {
+		place->once = true;
+	} else if (css__ident_is(token, "auto") && place->sizes < 2) {
+		place->sizes++;
+	} else if (css__ident_is(token, "left") ||
+			css__ident_is(token, "right")) {
+		place->position[0].size = 0;
+		add(&place->position[0], "%d%%",
+				css__ident_is(token, "right") ? 100 : 0);
+		place->positions = 1;
+	} else if (css__ident_is(token, "top") ||
+			css__ident_is(token, "bottom")) {
+		place->position[1].size = 0;
+		add(&place->position[1], "%d%%",
+				css__ident_is(token, "bottom") ? 100 : 0);
+	} else if (css__ident_is(token, "center")) {
+		place->positions++;
+	} else if (add_sum(c, vector, ctx, &length)) {
+		struct text *t = place->after_slash ? place->size :
+				place->position;
+		int *count = place->after_slash ? &place->sizes :
+				&place->positions;
+
+		if (*count < 2) {
+			t[*count].size = 0;
+			add(&t[(*count)++], "%s", length.data);
+		}
+		return true;
+	} else {
+		return false;
+	}
+	parserutils_vector_iterate(vector, ctx);
+
+	return true;
+}
+
+/** Add what was read by parse_layer_place() to a layer */
+static void add_layer_place(const struct place *place, struct text *t)
+{
+	if (place->sizes == 0) {
+		return;
+	}
+	add(t, "@%s", place->once ? "1" : "0");
+	for (int i = 0; i < 2; i++) {
+		/* What is not given is in the middle, if the other one is */
+		add(t, " %s", place->position[i].size > 0 ?
+				place->position[i].data :
+				place->positions > 0 ? "50%" : "0%");
+	}
+	for (int i = 0; i < 2; i++) {
+		add(t, " %s", place->size[i].size > 0 ?
+				place->size[i].data : "-");
+	}
+}
+
 /**
  * Read a background with gradients.
  *
- * Positions, sizes and repeating of gradients are ignored. Those which have a
- * size are usually small patterns, they are left out.
  *
  * \param c            Parsing context
  * \param vector       Vector of tokens to process
@@ -663,7 +796,7 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
 	uint32_t number;
 	int32_t pos = *ctx;
 	bool found = false;
-	bool sized = false;
+	struct place place = { .positions = 0 };
 
 	*color_value = BACKGROUND_COLOR_TRANSPARENT;
 	*color = 0;
@@ -679,13 +812,16 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
 		if (token == NULL || tokenIsChar(token, ',') ||
 				tokenIsChar(token, '!') ||
 				tokenIsChar(token, ';')) {
-			if (layer.size > 0 && !layer.failed && !sized) {
+			if (layer.size > 0 && !layer.failed) {
+				add_layer_place(&place, &layer);
+			}
+			if (layer.size > 0 && !layer.failed) {
 				add(&all, "%s%s", all.size >= sizeof(start) ?
 						"|" : "", layer.data);
 			}
 			layer.size = 0;
 			layer.failed = false;
-			sized = false;
+			place = (struct place) { .positions = 0 };
 			if (token == NULL || !tokenIsChar(token, ',')) {
 				break;
 			}
@@ -709,6 +845,9 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
 				continue;
 			}
 		}
+		if (parse_layer_place(c, vector, &pos, &place)) {
+			continue;
+		}
 		after = pos;
 		if ((token->type == CSS_TOKEN_IDENT ||
 				token->type == CSS_TOKEN_HASH ||
@@ -722,7 +861,6 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
 			pos = after;
 			continue;
 		}
-		sized = sized || tokenIsChar(token, '/');
 		parserutils_vector_iterate(vector, &pos);
 	}
 	if (!found) {

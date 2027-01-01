@@ -99,14 +99,24 @@ static float get_length(const char **text, const struct units *u, float all)
 	*text = unit != '\0' ? end + 1 : end;
 	switch (unit) {
 	case 'e':
-		return value * u->em * u->scale;
+		value *= u->em * u->scale;
+		break;
 	case 'r':
-		return value * u->rem * u->scale;
+		value *= u->rem * u->scale;
+		break;
 	case '%':
-		return value * all / 100;
+		value *= all / 100;
+		break;
 	default:
-		return value * u->scale;
+		value *= u->scale;
 	}
+	/* Parts of a sum */
+	if (**text == '&') {
+		(*text)++;
+		value += get_length(text, u, all);
+	}
+
+	return value;
 }
 
 static uint32_t get_color(const char **text, const struct units *u)
@@ -353,6 +363,105 @@ static void get_gradient(const char *text, const struct units *u,
 		get_stops(stops, u, length, g);
 }
 
+/** Draw a layer of a background
+ *
+ * A layer with its own size ends by "@", is it there only once, its position
+ * and its size.
+ */
+static void paint_layer(const char *text, const struct units *u,
+		const struct rect *r, const float radii[8],
+		const struct redraw_context *ctx)
+{
+	const char *end = strchr(text, '|');
+	const char *place = strchr(text, '@');
+	const int all[2] = { r->x1 - r->x0, r->y1 - r->y0 };
+	float position[2], size[2];
+	const char *positions[2];
+	struct rect tile = *r;
+	port_gradient_t g;
+	void *corners = NULL;
+	int from[2];
+	bool once;
+
+	if (place == NULL || (end != NULL && place > end)) {
+		get_gradient(text, u, r, &g);
+		if (g.count > 0)
+			port_paint.fill(ctx, r, radii, 0, &g);
+		return;
+	}
+
+	place++;
+	once = *place++ == '1';
+	for (int i = 0; i < 2; i++) {
+		place++;
+		positions[i] = place;
+		(void) get_length(&place, u, 0);
+	}
+	for (int i = 0; i < 2; i++) {
+		place++;
+		if (*place == '-') {
+			size[i] = all[i];
+			place++;
+		} else {
+			size[i] = get_length(&place, u, all[i]);
+		}
+		size[i] = floorf(size[i] + 0.5f);
+		if (size[i] < 1)
+			return;
+		position[i] = get_length(&positions[i], u, all[i] - size[i]);
+		from[i] = floorf(position[i] + 0.5f);
+		/* The first one starts before the area */
+		if (!once && from[i] > 0)
+			from[i] -= ceilf(from[i] / size[i]) * size[i];
+		if (!once && from[i] + size[i] <= 0)
+			from[i] += floorf(-from[i] / size[i]) * size[i];
+	}
+
+	/* One covers it */
+	if (from[0] <= 0 && from[1] <= 0 && from[0] + size[0] >= all[0] &&
+			from[1] + size[1] >= all[1]) {
+		tile.x0 = r->x0 + from[0];
+		tile.y0 = r->y0 + from[1];
+		tile.x1 = tile.x0 + size[0];
+		tile.y1 = tile.y0 + size[1];
+		get_gradient(text, u, &tile, &g);
+		if (g.count > 0)
+			port_paint.fill(ctx, r, radii, 0, &g);
+		return;
+	}
+
+	/* Too many small ones would take a long time */
+	if (!once && (all[0] / size[0]) * (all[1] / size[1]) > 4000)
+		return;
+	if (port_paint.corners_start != NULL)
+		corners = port_paint.corners_start(ctx, r, radii);
+	for (int y = from[1]; y < all[1]; y += size[1]) {
+		for (int x = from[0]; x < all[0]; x += size[0]) {
+			static const float flat[8];
+			struct rect part;
+
+			tile.x0 = r->x0 + x;
+			tile.y0 = r->y0 + y;
+			tile.x1 = tile.x0 + size[0];
+			tile.y1 = tile.y0 + size[1];
+			part.x0 = max(tile.x0, r->x0);
+			part.y0 = max(tile.y0, r->y0);
+			part.x1 = min(tile.x1, r->x1);
+			part.y1 = min(tile.y1, r->y1);
+			get_gradient(text, u, &tile, &g);
+			if (g.count > 0 && part.x0 < part.x1 &&
+					part.y0 < part.y1)
+				port_paint.fill(ctx, &part, flat, 0, &g);
+			if (once)
+				break;
+		}
+		if (once)
+			break;
+	}
+	if (corners != NULL && port_paint.corners_end != NULL)
+		port_paint.corners_end(ctx, corners);
+}
+
 /* documented in paint.h */
 void html_paint_background(const css_computed_style *style,
 		const css_unit_ctx *u, const struct rect *r,
@@ -375,13 +484,8 @@ void html_paint_background(const css_computed_style *style,
 		if (text != NULL)
 			text++;
 	}
-	while (count-- > 0) {
-		port_gradient_t g;
-
-		get_gradient(layers[count], &units, r, &g);
-		if (g.count > 0)
-			port_paint.fill(ctx, r, radii, 0, &g);
-	}
+	while (count-- > 0)
+		paint_layer(layers[count], &units, r, radii, ctx);
 }
 
 /* documented in paint.h */
