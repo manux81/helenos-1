@@ -185,7 +185,8 @@ html_proceed_to_done(html_content *html)
 }
 
 
-static void html_get_dimensions(html_content *htmlc)
+/* exported function documented in html/private.h */
+void html_get_dimensions(html_content *htmlc)
 {
 	css_fixed device_dpi = nscss_screen_dpi;
 	unsigned f_size;
@@ -349,17 +350,27 @@ void html_finish_conversion(html_content *htmlc)
 		return;
 	}
 
-	/* If we already have a selection context, then we have already
-	 * "finished" conversion.  We can get here twice if e.g. some JS
-	 * adds a new stylesheet, and the stylesheet gets added after
-	 * the HTML content is initially finished.
+	/* We can get here twice if e.g. some JS adds a new stylesheet, and
+	 * the stylesheet gets added after the HTML content is initially
+	 * finished.
 	 *
 	 * Boxes which exist already are made again by another way.
 	 */
-	if (htmlc->select_ctx != NULL) {
+	if (htmlc->finishing) {
 		html_rebuild_later(htmlc, true);
 		return;
 	}
+	htmlc->finishing = true;
+
+	/* fire a simple event named load at the Document's Window
+	 * object, but with its target set to the Document object (and
+	 * the currentTarget set to the Window object)
+	 */
+	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
+			"load", NULL);
+
+	/* Scripts could need boxes until now, these are for the window */
+	html_leave_early(htmlc);
 
 	/* create new css selection context */
 	error = html_css_new_selection_context(htmlc, &htmlc->select_ctx);
@@ -370,12 +381,17 @@ void html_finish_conversion(html_content *htmlc)
 	}
 	html_announce_fonts(htmlc);
 
-	/* fire a simple event named load at the Document's Window
-	 * object, but with its target set to the Document object (and
-	 * the currentTarget set to the Window object)
-	 */
-	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
-			"load", NULL);
+	/* Retrieve forms from parser */
+	htmlc->forms = html_forms_get_forms(htmlc->encoding,
+			(dom_html_document *) htmlc->document);
+	for (struct form *f = htmlc->forms; f != NULL; f = f->prev) {
+		error = html_resolve_form(htmlc, f);
+		if (error != NSERROR_OK) {
+			content_broadcast_error(&htmlc->base, error, NULL);
+			content_set_error(&htmlc->base);
+			return;
+		}
+	}
 
 	/* convert dom tree to box tree */
 	NSLOG(netsurf, INFO, "DOM to box (%p)", htmlc);
@@ -477,6 +493,14 @@ html_create_html_data(html_content *c, const http_parameter *params)
 	c->object_list = NULL;
 	c->forms = NULL;
 	c->imagemaps = NULL;
+	c->direct_sheets = NULL;
+	c->changes = 0;
+	c->asked_style = NULL;
+	c->asked_node = NULL;
+	c->early = false;
+	c->early_old = false;
+	c->early_time = 0;
+	c->finishing = false;
 	c->bw = NULL;
 	c->frameset = NULL;
 	c->iframe = NULL;
@@ -864,8 +888,6 @@ bool
 html_begin_conversion(html_content *htmlc)
 {
 	dom_node *html;
-	nserror ns_error;
-	struct form *f;
 	dom_exception exc; /* returned by libdom functions */
 	dom_string *node_name = NULL;
 	dom_hubbub_error error;
@@ -975,19 +997,6 @@ html_begin_conversion(html_content *htmlc)
 	}
 	dom_string_unref(node_name);
 
-	/* Retrieve forms from parser */
-	htmlc->forms = html_forms_get_forms(htmlc->encoding,
-			(dom_html_document *) htmlc->document);
-	for (f = htmlc->forms; f != NULL; f = f->prev) {
-		ns_error = html_resolve_form(htmlc, f);
-		if (ns_error != NSERROR_OK) {
-			content_broadcast_error(&htmlc->base, ns_error, NULL);
-
-			dom_node_unref(html);
-			return false;
-		}
-	}
-
 	dom_node_unref(html);
 
 	if (htmlc->base.active == 0) {
@@ -1043,24 +1052,11 @@ static void html_stop(struct content *c)
 }
 
 
-/**
- * Reformat a CONTENT_HTML to a new width.
- */
-
-static void html_reformat(struct content *c, int width, int height)
+/* exported function documented in html/private.h */
+void html_layout(html_content *htmlc, int width, int height)
 {
-	html_content *htmlc = (html_content *) c;
+	struct content *c = &htmlc->base;
 	struct box *layout;
-	uint64_t ms_before;
-	uint64_t ms_after;
-	uint64_t ms_interval;
-	bool resized = htmlc->had_initial_layout &&
-			(c->available_width != htmlc->last_width ||
-			height != htmlc->last_height);
-
-	nsu_getmonotonic_ms(&ms_before);
-	htmlc->last_width = c->available_width;
-	htmlc->last_height = height;
 
 	htmlc->reflowing = true;
 
@@ -1089,10 +1085,31 @@ static void html_reformat(struct content *c, int width, int height)
 	if (c->height < layout->y + layout->descendant_y1)
 		c->height = layout->y + layout->descendant_y1;
 
-	selection_reinit(htmlc->sel);
-
 	htmlc->reflowing = false;
 	htmlc->had_initial_layout = true;
+}
+
+
+/**
+ * Reformat a CONTENT_HTML to a new width.
+ */
+
+static void html_reformat(struct content *c, int width, int height)
+{
+	html_content *htmlc = (html_content *) c;
+	uint64_t ms_before;
+	uint64_t ms_after;
+	uint64_t ms_interval;
+	bool resized = htmlc->had_initial_layout &&
+			(c->available_width != htmlc->last_width ||
+			height != htmlc->last_height);
+
+	nsu_getmonotonic_ms(&ms_before);
+	htmlc->last_width = c->available_width;
+	htmlc->last_height = height;
+
+	html_layout(htmlc, width, height);
+	selection_reinit(htmlc->sel);
 
 	/* calculate next reflow time at three times what it took to reflow */
 	nsu_getmonotonic_ms(&ms_after);
@@ -1183,6 +1200,9 @@ void html__redraw_a_box(struct html_content *html, struct box *box)
 {
 	int x, y;
 
+	if (html->early) {
+		return;
+	}
 	box_coords(box, &x, &y);
 
 	content__request_redraw((struct content *)html, x, y,
@@ -1259,6 +1279,8 @@ static void html_destroy(struct content *c)
 	NSLOG(netsurf, INFO, "content %p", c);
 
 	html_rebuild_cancel(html);
+	html_forget_asked_style(html);
+	html_leave_early(html);
 
 	/* If we're still converting a layout, cancel it */
 	if (html->box_conversion_context != NULL) {
@@ -1334,7 +1356,7 @@ static void html_destroy(struct content *c)
 
 	/* Destroy selection context */
 	if (html->select_ctx != NULL) {
-		css_select_ctx_destroy(html->select_ctx);
+		html_css_free_selection_context(html, html->select_ctx);
 		html->select_ctx = NULL;
 	}
 

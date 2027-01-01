@@ -36,8 +36,10 @@
 #include "netsurf/inttypes.h"
 #include "netsurf/misc.h"
 #include "netsurf/content.h"
+#include "netsurf/fetch.h"
 #include "content/hlcache.h"
 #include "css/css.h"
+#include "css/select.h"
 #include "desktop/gui_internal.h"
 
 #include "html/html.h"
@@ -140,7 +142,7 @@ html_convert_css_callback(hlcache_handle *css,
 		break;
 	}
 
-	if (parent->select_ctx != NULL) {
+	if (parent->finishing) {
 		/* The page is already there */
 		html_rebuild_later(parent, true);
 		html_proceed_to_done(parent);
@@ -710,6 +712,94 @@ nserror html_css_new_stylesheets(html_content *c)
 }
 
 
+/** Style sheet which belongs only to one context for selection */
+struct html_direct_sheet {
+	struct html_direct_sheet *next;
+	css_select_ctx *select_ctx;
+	css_stylesheet *sheet;
+};
+
+
+/** The first style sheet, if the page needs it before it has its own one */
+static css_stylesheet *direct_base;
+
+
+/**
+ * Read a style sheet which did not come through the cache yet.
+ *
+ * Scripts which have added it want to see it at once.
+ */
+static css_stylesheet *html_css_direct_sheet(html_content *c, unsigned int i,
+		css_select_ctx *select_ctx)
+{
+	dom_node *node = c->stylesheets[i].node;
+	struct html_direct_sheet *direct;
+	dom_html_element_type type;
+	dom_string *text = NULL;
+	css_stylesheet *sheet;
+
+	if (i == STYLESHEET_BASE && direct_base == NULL) {
+		const uint8_t *data;
+		size_t size;
+
+		if (guit->fetch->get_resource_data("default.css", &data,
+				&size) == NSERROR_OK) {
+			direct_base = nscss_create_sheet(data, size, "UTF-8",
+					"resource:default.css", false, false);
+			(void) guit->fetch->release_resource_data(data);
+		}
+	}
+	if (i == STYLESHEET_BASE) {
+		return direct_base;
+	}
+	if (i < STYLESHEET_START || node == NULL ||
+	    dom_html_element_get_tag_type((dom_html_element *) node, &type) !=
+	    DOM_NO_ERR || type != DOM_HTML_ELEMENT_TYPE_STYLE ||
+	    dom_node_get_text_content(node, &text) != DOM_NO_ERR ||
+	    text == NULL) {
+		return NULL;
+	}
+
+	direct = malloc(sizeof(struct html_direct_sheet));
+	sheet = direct == NULL ? NULL : nscss_create_sheet(
+			(const uint8_t *) dom_string_data(text),
+			dom_string_byte_length(text), "UTF-8",
+			nsurl_access(c->base_url),
+			c->quirks != DOM_DOCUMENT_QUIRKS_MODE_NONE, false);
+	dom_string_unref(text);
+	if (sheet == NULL) {
+		free(direct);
+		return NULL;
+	}
+	direct->select_ctx = select_ctx;
+	direct->sheet = sheet;
+	direct->next = c->direct_sheets;
+	c->direct_sheets = direct;
+
+	return sheet;
+}
+
+
+/* exported function documented in html/css.h */
+void html_css_free_selection_context(html_content *c,
+		css_select_ctx *select_ctx)
+{
+	struct html_direct_sheet **p = &c->direct_sheets;
+	struct html_direct_sheet *direct;
+
+	css_select_ctx_destroy(select_ctx);
+	while ((direct = *p) != NULL) {
+		if (direct->select_ctx != select_ctx) {
+			p = &direct->next;
+			continue;
+		}
+		*p = direct->next;
+		css_stylesheet_destroy(direct->sheet);
+		free(direct);
+	}
+}
+
+
 /* exported function documented in html/css.h */
 nserror
 html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
@@ -753,9 +843,12 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
 		}
 
 		/* Others are used when they come */
-		if (hsheet->sheet != NULL && content_get_status(hsheet->sheet)
-				== CONTENT_STATUS_DONE) {
+		if (!hsheet->modified && hsheet->sheet != NULL &&
+				content_get_status(hsheet->sheet) ==
+				CONTENT_STATUS_DONE) {
 			sheet = nscss_get_stylesheet(hsheet->sheet);
+		} else {
+			sheet = html_css_direct_sheet(c, i, select_ctx);
 		}
 
 		if (sheet != NULL) {
@@ -768,7 +861,8 @@ html_css_new_selection_context(html_content *c, css_select_ctx **ret_select_ctx)
 							      hsheet->media) :
 							      "screen");
 			if (css_ret != CSS_OK) {
-				css_select_ctx_destroy(select_ctx);
+				html_css_free_selection_context(c,
+						select_ctx);
 				return css_error_to_nserror(css_ret);
 			}
 		}

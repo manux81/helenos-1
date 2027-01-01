@@ -306,6 +306,76 @@ box_get_style(html_content *c,
 }
 
 
+/** Select the style of an element and before it those of all around it. */
+static css_select_results *
+style_with_parents(html_content *c, dom_node *n,
+		const css_computed_style **root)
+{
+	dom_node *parent = NULL;
+	dom_node_type type = DOM_DOCUMENT_NODE;
+	css_select_results *above = NULL, *own;
+
+	(void) dom_node_get_parent_node(n, &parent);
+	if (parent != NULL) {
+		(void) dom_node_get_node_type(parent, &type);
+	}
+	if (type == DOM_ELEMENT_NODE) {
+		struct box *box = box_for_node(parent);
+
+		if (box != NULL && box->styles != NULL) {
+			*root = c->layout->style;
+			own = box_get_style(c, box->styles->styles[
+					CSS_PSEUDO_ELEMENT_NONE], *root, n);
+			dom_node_unref(parent);
+			return own;
+		}
+		above = style_with_parents(c, parent, root);
+	}
+	if (parent != NULL) {
+		dom_node_unref(parent);
+	}
+	own = box_get_style(c, above == NULL ? NULL :
+			above->styles[CSS_PSEUDO_ELEMENT_NONE], *root, n);
+	if (above != NULL) {
+		css_select_results_destroy(above);
+	}
+
+	return own;
+}
+
+/* exported function documented in html/box_construct.h */
+const css_computed_style *
+html_style_for_node(html_content *c, dom_node *n)
+{
+	const css_computed_style *root = c->layout->style;
+
+	if (c->asked_node != n || c->asked_changes != c->changes ||
+			c->asked_rebuilds != c->rebuilds) {
+		html_forget_asked_style(c);
+		c->asked_style = style_with_parents(c, n, &root);
+		c->asked_node = dom_node_ref(n);
+		c->asked_changes = c->changes;
+		c->asked_rebuilds = c->rebuilds;
+	}
+
+	return c->asked_style == NULL ? NULL :
+			c->asked_style->styles[CSS_PSEUDO_ELEMENT_NONE];
+}
+
+/* exported function documented in html/box_construct.h */
+void html_forget_asked_style(html_content *c)
+{
+	if (c->asked_style != NULL) {
+		css_select_results_destroy(c->asked_style);
+		c->asked_style = NULL;
+	}
+	if (c->asked_node != NULL) {
+		dom_node_unref(c->asked_node);
+		c->asked_node = NULL;
+	}
+}
+
+
 static void box_text_transform(char *s, unsigned int len,
 		enum css_text_transform_e tt);
 

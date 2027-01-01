@@ -937,6 +937,10 @@ html_fetch_object(html_content *c,
 	if (c->aborted)
 		return true;
 
+	/* These boxes are not shown */
+	if (c->early)
+		return true;
+
 	if (box != NULL && html_object_take_old(c, url, box, permitted_types,
 			background)) {
 		return true;

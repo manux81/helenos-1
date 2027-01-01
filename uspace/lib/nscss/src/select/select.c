@@ -3142,3 +3142,13 @@ void dump_chain(const css_selector *selector)
 }
 #endif
 
+
+/* Exported function documented in libcss/select.h */
+lwc_string *css_libcss_node_data_get_variable(const void *libcss_node_data,
+		const char *name, size_t size)
+{
+	const struct css_node_data *node_data = libcss_node_data;
+
+	return node_data == NULL ? NULL :
+			css__variables_get(node_data->variables, name, size);
+}

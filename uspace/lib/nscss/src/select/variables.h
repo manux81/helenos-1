@@ -53,6 +53,14 @@ css_error css__variables_declare(css_variable_list **list,
 css_error css__variables_compute(css_variable_list *list,
 		css_variables *parent, css_variables **result);
 
+/**
+ * Get the value of a custom property
+ *
+ * \return its value without a reference, NULL if it has none
+ */
+lwc_string *css__variables_get(const css_variables *variables,
+		const char *name, size_t size);
+
 void css__variable_list_destroy(css_variable_list *list);
 
 /**
