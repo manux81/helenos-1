@@ -180,6 +180,7 @@ static int check_time(JSContext *ctx, void *arg)
 /* exported function documented in binding.h */
 void qjs_enter(struct jsthread *t)
 {
+	t->version++;
 	if (t->in_use++ == 0) {
 		t->below = running;
 		t->started = get_ms(t->host);

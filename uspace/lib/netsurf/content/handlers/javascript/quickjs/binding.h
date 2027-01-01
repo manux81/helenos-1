@@ -154,6 +154,11 @@ struct jsthread {
 	size_t nodes_count;
 	size_t nodes_limit;
 
+	/** Changes when the document could have changed */
+	uint32_t version;
+	/** Node with the focus of keys, without a reference */
+	struct dom_node *focus;
+
 	/** Observers want to know about changes */
 	bool watching;
 	/** Name of the script which runs, NULL in functions called later */
