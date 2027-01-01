@@ -3,7 +3,7 @@ SUPPORT OF WEB STANDARDS
 
 Engine: NetSurf 3.13, scripts: QuickJS-ng 0.19.0. This list was made from
 the sources of the engine. Items marked [tried] were also seen working in
-HelenOS. The menu Test of Browser runs 100 files of web-platform-tests, its
+HelenOS. The menu Develop of Browser runs 76 files of web-platform-tests, its
 result is the number for compatibility. Nobody has run test262 yet.
 
 

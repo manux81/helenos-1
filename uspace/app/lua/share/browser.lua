@@ -774,6 +774,31 @@ local function show_downloads()
 	function w.on_close() timer:stop() end
 end
 
+-- The picture comes from the sources of NetSurf
+local function show_about()
+	local w = ui.window { title = "About Browser", width = 440, height = 330,
+		icon = "info" }
+	local logo = ui.image("/usr/share/websrv/netsurf.png")
+	local picture = w:canvas { x = 66, y = 24, w = 308, h = 86 }
+	function picture:draw(g)
+		if logo then g:image(logo, 0, 0) end
+	end
+	w:label { x = 24, y = 128, w = -24, text = "Browser", size = 20,
+		align = "center" }
+	w:label { x = 24, y = 160, w = -24, align = "center",
+		text = "The web browser of HelenOS" }
+	w:label { x = 24, y = 196, w = -24, align = "center", color = colors.dim,
+		text = "Pages are shown by NetSurf 3.13" }
+	w:label { x = 24, y = 218, w = -24, align = "center", color = colors.dim,
+		text = "with changes for HelenOS, scripts by QuickJS-ng 0.19.0" }
+	w:button { x = 24, y = -46, w = 120, text = "Credits",
+		on_click = function() w:close() add_tab("about:credits") end }
+	w:button { x = 160, y = -46, w = 120, text = "Licence",
+		on_click = function() w:close() add_tab("about:licence") end }
+	w:button { x = 296, y = -46, w = 120, text = "Details",
+		on_click = function() w:close() add_tab("about:welcome") end }
+end
+
 local function open_file()
 	local path = ui.open_file("Open File", { "html", "htm", "txt", "png",
 		"jpg", "jpeg", "gif", "css", "js", "json" })
@@ -901,8 +926,8 @@ local function menus()
 				on_click = function() show_tools("network") end },
 			{ text = "Performance", icon = "chart",
 				shortcut = "Ctrl-Shift-P",
-				on_click = function() show_tools("performance") end } },
-		{ title = "Test",
+				on_click = function() show_tools("performance") end },
+			false,
 			{ text = "Test This Page", icon = "chart",
 				on_click = function() run_tests("page") end },
 			{ text = "Test My Sites",
@@ -920,8 +945,7 @@ local function menus()
 			{ text = "Supported Standards", icon = "list",
 				on_click = function() add_tab("about:support") end },
 			false,
-			{ text = "About Browser", icon = "info",
-				on_click = function() add_tab("about:welcome") end } }
+			{ text = "About Browser", icon = "info", on_click = show_about } }
 	}
 end
 
@@ -940,8 +964,7 @@ more.on_click = function()
 		{ text = "Save as PDF...", icon = "save", on_click = save_pdf },
 		{ text = "Print...", icon = "print", on_click = print_page },
 		false,
-		{ text = "About Browser", icon = "info", on_click = function()
-			add_tab("about:welcome") end }
+		{ text = "About Browser", icon = "info", on_click = show_about }
 	}, win:size() - 220, TABS + BAR)
 end
 
