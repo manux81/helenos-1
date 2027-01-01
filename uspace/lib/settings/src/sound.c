@@ -203,20 +203,27 @@ static hound_sess_t *server_connect(void)
 
 /** Get volume.
  *
+ * Programs which show it ask many times, so the connection is kept.
+ *
  * @param program Name from sound_programs(), NULL for everything
  * @param volume Place to store it
  * @return EOK on success, ENOENT if there is no such program or no sound
  */
 errno_t sound_get_volume(const char *program, sound_volume_t *volume)
 {
-	hound_sess_t *sess = server_connect();
+	static hound_sess_t *sess;
 	errno_t rc;
 
+	if (sess == NULL)
+		sess = server_connect();
 	if (sess == NULL)
 		return ENOENT;
 	rc = hound_service_get_volume(sess, program, &volume->percent,
 	    &volume->mute, &volume->peak);
-	hound_service_disconnect(sess);
+	if (rc == EHANGUP) {
+		hound_service_disconnect(sess);
+		sess = NULL;
+	}
 	return rc;
 }
 
