@@ -65,6 +65,7 @@ drvs = [
 	'hid/atkbd',
 	'hid/ps2mouse',
 	'hid/usbhid',
+	'hid/xboxpad',
 	'hid/xtkbd',
 	'intctl/apic',
 	'intctl/gicv2',

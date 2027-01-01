@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'usbhid', 'usbdev', 'usb', 'input' ]
+deps = [ 'gamepad', 'usbhid', 'usbdev', 'usb', 'input' ]
 includes += [ include_directories('.') ]
 src = files(
 	'main.c',
@@ -37,6 +37,7 @@ src = files(
 	'kbd/kbddev.c',
 	'kbd/kbdrepeat.c',
 	'mouse/mousedev.c',
+	'pad/paddev.c',
 	'multimedia/multimedia.c',
 	'multimedia/keymap.c',
 	'blink1/blink1.c',

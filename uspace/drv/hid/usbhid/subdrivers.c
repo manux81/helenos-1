@@ -40,6 +40,7 @@
 #include "mouse/mousedev.h"
 #include "multimedia/multimedia.h"
 #include "blink1/blink1.h"
+#include "pad/paddev.h"
 #include "generic/hiddev.h"
 
 static const usb_hid_subdriver_usage_t path_kbd[] = {
@@ -54,6 +55,22 @@ static const usb_hid_subdriver_usage_t path_mouse[] = {
 	{
 		USB_HIDUT_PAGE_GENERIC_DESKTOP,
 		USB_HIDUT_USAGE_GENERIC_DESKTOP_MOUSE
+	},
+	{ 0, 0 }
+};
+
+static const usb_hid_subdriver_usage_t path_joystick[] = {
+	{
+		USB_HIDUT_PAGE_GENERIC_DESKTOP,
+		USB_HIDUT_USAGE_GENERIC_DESKTOP_JOYSTICK
+	},
+	{ 0, 0 }
+};
+
+static const usb_hid_subdriver_usage_t path_gamepad[] = {
+	{
+		USB_HIDUT_PAGE_GENERIC_DESKTOP,
+		USB_HIDUT_USAGE_GENERIC_DESKTOP_GAMEPAD
 	},
 	{ 0, 0 }
 };
@@ -103,6 +120,32 @@ const usb_hid_subdriver_mapping_t usb_hid_subdrivers[] = {
 			.init = usb_mouse_init,
 			.deinit = usb_mouse_deinit,
 			.poll = usb_mouse_polling_callback,
+			.poll_end = NULL
+		}
+	},
+	{
+		path_joystick,
+		0,
+		USB_HID_PATH_COMPARE_BEGIN,
+		-1,
+		-1,
+		{
+			.init = usb_pad_init,
+			.deinit = usb_pad_deinit,
+			.poll = usb_pad_polling_callback,
+			.poll_end = NULL
+		}
+	},
+	{
+		path_gamepad,
+		0,
+		USB_HID_PATH_COMPARE_BEGIN,
+		-1,
+		-1,
+		{
+			.init = usb_pad_init,
+			.deinit = usb_pad_deinit,
+			.poll = usb_pad_polling_callback,
 			.poll_end = NULL
 		}
 	},

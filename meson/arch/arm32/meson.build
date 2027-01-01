@@ -65,6 +65,7 @@ rd_essential_drv += [
 	'drv/bus/usb/usbmid',
 	'drv/block/usbmast',
 	'drv/hid/usbhid',
+	'drv/hid/xboxpad',
 ]
 
 if MACHINE == 'gta02'

@@ -54,6 +54,7 @@ rd_essential_drv += [
 	'drv/hid/adb-kbd',
 	'drv/hid/adb-mouse',
 	'drv/hid/usbhid',
+	'drv/hid/xboxpad',
 ]
 
 rd_drv += rd_essential_drv

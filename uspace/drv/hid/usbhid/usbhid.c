@@ -312,6 +312,10 @@ static errno_t usb_hid_init_report(usb_hid_dev_t *hid_dev)
 		    report_id, USB_HID_REPORT_TYPE_INPUT);
 	} while (report_id != 0);
 
+	/* Some devices send more than they say, never more than a packet */
+	if (max_size < hid_dev->poll_pipe_mapping->pipe.desc.max_transfer_size)
+		max_size = hid_dev->poll_pipe_mapping->pipe.desc.max_transfer_size;
+
 	usb_log_debug("Max size of input report: %zu", max_size);
 
 	assert(hid_dev->input_report == NULL);

@@ -97,6 +97,7 @@ rd_drv += [
 	'drv/hid/ps2mouse',
 	'drv/hid/xtkbd',
 	'drv/hid/usbhid',
+	'drv/hid/xboxpad',
 	'drv/intctl/apic',
 	'drv/intctl/i8259',
 	'drv/nic/ar9271',
