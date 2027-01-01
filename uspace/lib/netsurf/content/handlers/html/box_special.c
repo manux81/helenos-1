@@ -1898,6 +1898,57 @@ box_svg(dom_node *n,
  */
 
 
+/** Is an element a video? */
+static bool
+is_video(dom_node *n)
+{
+	dom_string *name = NULL;
+	bool result;
+
+	if (dom_node_get_node_name(n, &name) != DOM_NO_ERR || name == NULL) {
+		return false;
+	}
+	result = strcasecmp(dom_string_data(name), "video") == 0;
+	dom_string_unref(name);
+
+	return result;
+}
+
+
+/**
+ * Video, it is not played. Its picture is shown, or a dark place.
+ */
+static bool
+box_video(dom_node *n,
+	  html_content *content,
+	  struct box *box,
+	  bool *convert_children)
+{
+	char *poster = NULL;
+	nsurl *url = NULL;
+	bool ok;
+
+	*convert_children = false;
+	if (box->style == NULL || ns_computed_display(box->style,
+			box_is_root(n)) == CSS_DISPLAY_NONE) {
+		return true;
+	}
+	if (!box_get_attribute(n, "poster", content->bctx, &poster)) {
+		return false;
+	}
+	if (poster == NULL || poster[0] == '\0' ||
+			nsurl_join(content->base_url, poster, &url) !=
+			NSERROR_OK) {
+		return true;
+	}
+	box->flags |= IS_REPLACED;
+	ok = html_fetch_object(content, url, box, image_types, false);
+	nsurl_unref(url);
+
+	return ok;
+}
+
+
 /* exported interface documented in html/box_special.h */
 bool
 convert_special_elements(dom_node *node,
@@ -1978,6 +2029,11 @@ convert_special_elements(dom_node *node,
 	default:
 		if (html_is_svg(node)) {
 			res = box_svg(node, content, box,
+					convert_children);
+			break;
+		}
+		if (is_video(node)) {
+			res = box_video(node, content, box,
 					convert_children);
 			break;
 		}

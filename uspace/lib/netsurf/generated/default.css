@@ -109,6 +109,10 @@ noframes { display: none; }
 
 iframe { width: 19em; height: 10em; }
 
+/* Videos are not played, text over them is usually white */
+video { display: inline-block; width: 300px; height: 150px;
+	background-color: #1d1d1f; }
+
 form { display: block; }
 
 input, button { background-color: #fff; color: #000; text-align: left;
