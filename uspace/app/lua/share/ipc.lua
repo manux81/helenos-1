@@ -35,12 +35,13 @@ local ABOUT = {
 	toarudesk = "panel, dock and wallpaper", agents = "AI agents",
 	terminal = "terminal", lua = "a program in Lua",
 	taskmgr = "Task Manager", vterm = "terminal", ps2mouse = "mouse",
-	usbhid = "USB keyboard and mouse", i8042 = "keyboard and mouse"
+	usbhid = "USB keyboard and mouse", i8042 = "keyboard and mouse",
+	xboxpad = "gamepad"
 }
 
 -- Drivers which only wait until somebody uses the mouse or the keyboard
 local WAITS_FOR_USER = { usbhid = true, usbhub = true, input = true,
-	ps2mouse = true, xtkbd = true }
+	ps2mouse = true, xtkbd = true, xboxpad = true }
 local EVERY = 2 -- seconds
 
 local win = ui.window { title = "IPC Inspector", width = 920, height = 600,
