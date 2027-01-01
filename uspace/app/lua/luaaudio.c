@@ -47,6 +47,7 @@
 #include <lua.h>
 #include <math.h>
 #include <mem.h>
+#include <mp3.h>
 #include <pcm/block.h>
 #include <pcm/format.h>
 #include <stdbool.h>
@@ -62,7 +63,7 @@
 #define PLAYER "helenos.player"
 
 /** Time in the buffer of the server, in frames per second divided by this */
-#define AHEAD 6
+#define AHEAD 4
 /** Frames read at once */
 #define CHUNK 1024
 /** Samples which are remembered for pictures, a power of two */
@@ -75,6 +76,13 @@
 #define PEAKS 400
 #define PEAK_FRAMES 1024
 
+/** Format of decoded samples */
+#ifdef __LE__
+#define SAMPLES_HERE PCM_SAMPLE_SINT16_LE
+#else
+#define SAMPLES_HERE PCM_SAMPLE_SINT16_BE
+#endif
+
 typedef struct {
 	fibril_mutex_t lock;
 	fibril_condvar_t changed;
@@ -86,6 +94,10 @@ typedef struct {
 	long data_start;
 	/** Length in frames, zero if it is not known */
 	uint64_t length;
+
+	/** MP3 file or NULL */
+	mp3_t *mp3;
+	char title[260];
 
 	/** Tracker module or NULL */
 	trackmod_module_t *module;
@@ -139,6 +151,7 @@ static void player_free(player_t *p)
 {
 	if (p->file != NULL)
 		(void) fclose(p->file);
+	mp3_close(p->mp3);
 	if (p->modplay != NULL)
 		trackmod_modplay_destroy(p->modplay);
 	if (p->module != NULL)
@@ -214,10 +227,63 @@ static errno_t wav_open(player_t *p)
 	return ENOTSUP;
 }
 
-/** Look at places of the file, so that a picture of it can be drawn. */
-static errno_t find_peaks(void *arg)
+/** Open a file which is not WAV as MP3.
+ *
+ * @return EOK on success, ENOTSUP if it is another kind of file
+ */
+static errno_t mp3_start(player_t *p)
 {
-	player_t *p = arg;
+	mp3_info_t info;
+	errno_t rc = mp3_open(p->name, &p->mp3);
+
+	if (rc != EOK)
+		return rc;
+	mp3_info(p->mp3, &info);
+	p->format.channels = info.channels;
+	p->format.sampling_rate = info.rate;
+	p->format.sample_format = SAMPLES_HERE;
+	p->length = info.length;
+	(void) snprintf(p->title, sizeof(p->title), "%s%s%s", info.artist,
+	    info.artist[0] != '\0' && info.title[0] != '\0' ? " - " : "",
+	    info.title);
+	return EOK;
+}
+
+/** Look at places of an MP3 file, its exact length is found too. */
+static void find_mp3_peaks(player_t *p)
+{
+	mp3_t *mp3;
+
+	if (mp3_open(p->name, &mp3) != EOK)
+		return;
+	if (mp3_scan(mp3, &p->closed) != EOK) {
+		mp3_close(mp3);
+		return;
+	}
+	fibril_mutex_lock(&p->lock);
+	if (mp3_learn(p->mp3, mp3) == EOK) {
+		mp3_info_t info;
+
+		mp3_info(mp3, &info);
+		p->length = info.length;
+	}
+	fibril_mutex_unlock(&p->lock);
+
+	for (size_t i = 0; i < PEAKS && !p->closed; i++) {
+		usec_t start = now();
+
+		p->peaks[i] = mp3_peak(mp3, p->length * i / PEAKS) * 255 /
+		    32768;
+		p->peaks_ready = i + 1;
+		/* The sound and the window are more important */
+		fibril_usleep(1000 + 3 * (now() - start));
+	}
+	mp3_close(mp3);
+}
+
+/** Look at places of the file, so that a picture of it can be drawn. */
+static void find_wav_peaks(player_t *p)
+{
 	size_t size = pcm_format_frame_size(&p->format);
 	uint8_t *data = malloc(PEAK_FRAMES * size);
 	float *block = malloc(PEAK_FRAMES * sizeof(float));
@@ -247,6 +313,16 @@ static errno_t find_peaks(void *arg)
 		(void) fclose(file);
 	free(block);
 	free(data);
+}
+
+static errno_t find_peaks(void *arg)
+{
+	player_t *p = arg;
+
+	if (p->mp3 != NULL)
+		find_mp3_peaks(p);
+	else
+		find_wav_peaks(p);
 	fibril_mutex_lock(&p->lock);
 	p->looking = false;
 	fibril_condvar_broadcast(&p->changed);
@@ -264,6 +340,8 @@ static size_t player_read(player_t *p, void *data)
 {
 	size_t size = pcm_format_frame_size(&p->format);
 
+	if (p->mp3 != NULL)
+		return mp3_read(p->mp3, data, CHUNK);
 	if (p->file != NULL) {
 		size_t frames = CHUNK;
 
@@ -329,7 +407,7 @@ static errno_t player_fibril(void *arg)
 	hound_context_t *hound = NULL;
 	void *data = malloc(CHUNK * pcm_format_frame_size(&p->format));
 
-	if (p->file != NULL && p->peaks != NULL) {
+	if (p->module == NULL && p->peaks != NULL) {
 		fid_t fid = fibril_create(find_peaks, p);
 
 		if (fid != 0) {
@@ -344,6 +422,8 @@ static errno_t player_fibril(void *arg)
 
 		if (p->seek >= 0) {
 			p->frame = p->seek;
+			if (p->mp3 != NULL)
+				(void) mp3_seek(p->mp3, p->frame);
 			p->started_at = p->frame;
 			p->started = 0;
 			p->seek = -1;
@@ -419,6 +499,23 @@ static player_t *check_player(lua_State *L)
 	return *p;
 }
 
+/** Is it a tracker module by its name? */
+static bool is_module(const char *path)
+{
+	const char *dot = str_rchr(path, '.');
+
+	return dot != NULL && (str_casecmp(dot, ".xm") == 0 ||
+	    str_casecmp(dot, ".mod") == 0);
+}
+
+/** Prepare playback of a module from the beginning. */
+static errno_t module_start(player_t *p, trackmod_modplay_t **modplay)
+{
+	errno_t rc = trackmod_modplay_create(p->module, MODULE_RATE, modplay);
+
+	return rc == EOK ? trackmod_modplay_set_channels(*modplay, 2) : rc;
+}
+
 /** open(path): player, or nil and an explanation */
 static int audio_open(lua_State *L)
 {
@@ -445,17 +542,16 @@ static int audio_open(lua_State *L)
 	if (rc == ENOTSUP) {
 		(void) fclose(p->file);
 		p->file = NULL;
+		/* Samples in modules can look like MP3 by chance */
+		rc = is_module(path) ? ENOTSUP : mp3_start(p);
+	}
+	if (rc == ENOTSUP) {
 		rc = trackmod_module_load(p->name, &p->module);
-		p->format.channels = 1;
+		p->format.channels = 2;
 		p->format.sampling_rate = MODULE_RATE;
-#ifdef __LE__
-		p->format.sample_format = PCM_SAMPLE_SINT16_LE;
-#else
-		p->format.sample_format = PCM_SAMPLE_SINT16_BE;
-#endif
+		p->format.sample_format = SAMPLES_HERE;
 		if (rc == EOK)
-			rc = trackmod_modplay_create(p->module, MODULE_RATE,
-			    &p->modplay);
+			rc = module_start(p, &p->modplay);
 		if (rc != EOK)
 			rc = ENOTSUP;
 	}
@@ -507,7 +603,7 @@ static int player_pause(lua_State *L)
 		p->started = 0;
 		p->started_at = frame;
 		/* What was not heard yet is played again, if it is possible */
-		if (p->file != NULL && p->seek < 0)
+		if (p->module == NULL && p->seek < 0)
 			p->seek = frame;
 		fibril_condvar_broadcast(&p->changed);
 	}
@@ -523,7 +619,7 @@ static int player_seek(lua_State *L)
 
 	fibril_mutex_lock(&p->lock);
 	p->ended = false;
-	if (p->file != NULL) {
+	if (p->module == NULL) {
 		double frame = seconds * p->format.sampling_rate;
 
 		p->seek = frame < 0 ? 0 : frame > p->length ?
@@ -531,8 +627,7 @@ static int player_seek(lua_State *L)
 	} else if (seconds <= 0) {
 		trackmod_modplay_t *modplay;
 
-		if (trackmod_modplay_create(p->module, MODULE_RATE,
-		    &modplay) == EOK) {
+		if (module_start(p, &modplay) == EOK) {
 			trackmod_modplay_destroy(p->modplay);
 			p->modplay = modplay;
 			p->seek = 0;
@@ -547,7 +642,8 @@ static int player_seek(lua_State *L)
 	return 0;
 }
 
-/** state(): { playing, ended, error, position, length, done, rate, channels }
+/** state(): { playing, ended, error, position, length, done, rate, channels,
+ * module, title }
  *
  * The position and the length are in seconds, done is from 0 to 1. Modules do
  * not know their length.
@@ -571,7 +667,11 @@ static int player_state(lua_State *L)
 	}
 	lua_pushnumber(L, (double) frame / p->format.sampling_rate);
 	lua_setfield(L, -2, "position");
-	if (p->file != NULL) {
+	if (p->title[0] != '\0') {
+		lua_pushstring(L, p->title);
+		lua_setfield(L, -2, "title");
+	}
+	if (p->module == NULL) {
 		lua_pushnumber(L, (double) p->length /
 		    p->format.sampling_rate);
 		lua_setfield(L, -2, "length");
@@ -653,7 +753,7 @@ static int player_peaks(lua_State *L)
 		lua_pushnumber(L, p->peaks[i] / 255.0);
 		lua_rawseti(L, -2, i + 1);
 	}
-	lua_pushinteger(L, p->file != NULL ? PEAKS : 0);
+	lua_pushinteger(L, p->module == NULL ? PEAKS : 0);
 	return 2;
 }
 

@@ -85,6 +85,7 @@ static void describe(ui_file_item_t *item)
 	} types[] = {
 		{ "png,jpg,jpeg,bmp,gif,tif,tiff,tga", "image", "Image" },
 		{ "pdf", "pdf", "PDF document" },
+		{ "mp3,wav,xm,mod", "music", "Sound" },
 		{ "txt,md,log,trt", "file", "Text document" },
 		{ "lua", "code", "Lua program" },
 		{ "c", "c", "C source" },

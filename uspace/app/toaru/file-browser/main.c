@@ -503,6 +503,8 @@ static void open_file(int index)
 		(void) toaru_run(shortcuts[index].command);
 	else if (ext && !str_casecmp(ext, ".lua"))
 		launch((char *[]) { "/app/lua", "-g", "/usr/share/lua/editor.lua", path, NULL });
+	else if (!strcmp(item->icon, "music"))
+		launch((char *[]) { "/app/lua", "-g", "/usr/share/lua/music.lua", path, NULL });
 	else if (!strcmp(item->icon, "image") || !strcmp(item->icon, "pdf"))
 		launch((char *[]) { "/app/preview", path, NULL });
 	else if (ext && !str_casecmp(ext, ".ttf"))

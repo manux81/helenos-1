@@ -6,7 +6,7 @@ local ui = require "ui"
 local audio = require "helenos.audio"
 
 local C = ui.colors
-local KINDS = { "wav", "xm", "mod" }
+local KINDS = { "mp3", "wav", "xm", "mod" }
 local PLACES = { "/usr/share/music", ui.documents_dir() }
 local BARS = 48
 local LIST, FOOT = 260, 86
@@ -138,12 +138,12 @@ list = win:list { x = 0, y = 0, w = LIST, h = -FOOT, items = {},
 win:canvas { x = LIST, y = 0, h = -FOOT, on_draw = function(g, w, h)
 	g:rect(0, 0, w, h, C.paper)
 	if not current then
-		local text = "Open a sound or a tracker module"
+		local text = "Open music: MP3, WAV, XM or MOD"
 		g:icon("music", w / 2 - 24, h / 2 - 50, 48, C.dim)
 		g:text((w - ui.text_width(text, 14)) / 2, h / 2 + 12, text, C.dim)
 		return
 	end
-	g:text(24, 20, songs[current].name, C.text, 20, nil, w - 48)
+	g:text(24, 20, state.title or songs[current].name, C.text, 20, nil, w - 48)
 	local about = message or state.module and string.format(
 		"Tracker module, %d channels", state.channels) or state.rate and
 		string.format("%d Hz, %s", state.rate, state.channels == 1 and

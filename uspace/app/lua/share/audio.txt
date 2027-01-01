@@ -1,8 +1,8 @@
 SOUND IN PROGRAMS
 =================
 
-Files with sound (WAV without compression, 8 to 32 bits, any rate) and tracker
-modules (XM and MOD) can be played:
+Files with sound (MP3, and WAV without compression with 8 to 32 bits) and
+tracker modules (XM and MOD) can be played:
 
     local audio = require "helenos.audio"
     local player, message = audio.open("/usr/share/music/demo.xm")
@@ -16,8 +16,9 @@ player:pause()
 player:seek(seconds)    modules can only go to zero
 player:close()          stop and forget the file
 player:state()          { playing, ended, error, position, length, done, rate,
-                        channels, module }, position and length are in seconds,
-                        done is from 0 to 1, length is nil for modules
+                        channels, module, title }, position and length are in seconds,
+                        done is from 0 to 1, length is nil for modules,
+                        title is from the tag of an MP3 file or nil
 player:spectrum(count)  how loud tones are now, from low to high, from 0 to 1,
                         count is from 2 to 64
 player:peaks()          table with the highest samples of the whole file, from
