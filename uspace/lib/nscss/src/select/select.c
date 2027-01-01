@@ -1194,7 +1194,9 @@ static css_error css__select_revert_property_to_origin(
 		return CSS_OK;
 	}
 
-	if (select_state->revert[origin].style[pseudo] == NULL) {
+	/* It is NULL if only the value of a variable is "revert" */
+	if (select_state->revert == NULL ||
+			select_state->revert[origin].style[pseudo] == NULL) {
 		return prop_dispatch[property].initial(select_state);
 	}
 
