@@ -314,6 +314,21 @@ static errno_t set_mute(const setting_value_t *value)
 	    value->number != 0) : rc;
 }
 
+static errno_t get_startup(setting_value_t *value)
+{
+	char text[16];
+
+	value->number = deskcfg_load_value("sound.startup", text,
+	    sizeof(text)) != EOK || str_cmp(text, "false") != 0;
+	return EOK;
+}
+
+static errno_t set_startup(const setting_value_t *value)
+{
+	return deskcfg_save_value("sound.startup", value->number != 0 ?
+	    "true" : "false");
+}
+
 const setting_t settings_sound[] = {
 	{
 		.key = "sound.volume",
@@ -334,6 +349,14 @@ const setting_t settings_sound[] = {
 		.type = setting_bool,
 		.get = get_mute,
 		.set = set_mute
+	},
+	{
+		.key = "sound.startup",
+		.name = "Sound at start",
+		.text = "Play a sound when the system has started",
+		.type = setting_bool,
+		.get = get_startup,
+		.set = set_startup
 	},
 	{ .key = NULL }
 };

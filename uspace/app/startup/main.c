@@ -70,9 +70,15 @@
 #define ORGANIZE "/usr/share/lua/organize.lua"
 #define SETTINGS "/usr/share/lua/settings.lua"
 
+#define SOUND "/usr/share/sounds/startup.wav"
+#define SOUND_MARK "/tmp/startup-sound"
+
 enum {
 	/** Time limits in tenths of a second */
 	disk_steps = 600,
+	/** The sound waits only 8 seconds for the disk, 10 for the card */
+	sound_disk_steps = 80,
+	sound_steps = 100,
 	window_steps = 300,
 	/** Application which has ended before did not start well, seconds */
 	early_end = 15,
@@ -546,6 +552,51 @@ static void organize(void)
 	free(entries);
 }
 
+/** Play the sound of the system when the desktop has appeared.
+ *
+ * It is a process of its own, so that nothing waits for the sound card.
+ */
+static int play_sound(void)
+{
+	sound_volume_t volume;
+	char text[16];
+	task_id_t task;
+	errno_t rc;
+	int file;
+
+	/* Not again if only the desktop has started again */
+	if (vfs_lookup_open(SOUND_MARK, WALK_REGULAR | WALK_MUST_CREATE,
+	    MODE_WRITE, &file) != EOK)
+		return 0;
+	(void) vfs_put(file);
+
+	for (int i = 0; i < sound_disk_steps && deskcfg_open_dir() != EOK;
+	    i++)
+		fibril_usleep(100000);
+	if (deskcfg_load_value("sound.startup", text, sizeof(text)) == EOK &&
+	    str_cmp(text, "false") == 0)
+		return 0;
+
+	rc = sound_get_volume(NULL, &volume);
+	for (int i = 0; i < sound_steps && rc != EOK; i++) {
+		fibril_usleep(100000);
+		rc = sound_get_volume(NULL, &volume);
+	}
+	if (rc != EOK)
+		return 0;
+	if (deskcfg_load_value("sound.volume", text, sizeof(text)) == EOK) {
+		unsigned percent = atoi(text);
+
+		if (percent <= 100)
+			(void) sound_set_volume(NULL, percent, volume.mute);
+	}
+	rc = task_spawnl(&task, NULL, "/app/wavplay", "/app/wavplay", SOUND,
+	    NULL);
+	if (rc != EOK)
+		printf(NAME ": cannot play the sound (%s)\n", str_error(rc));
+	return 0;
+}
+
 static int run_session(void)
 {
 	unsigned unfinished;
@@ -686,6 +737,8 @@ int main(int argc, char *argv[])
 {
 	if (argc == 2 && str_cmp(argv[1], "session") == 0)
 		return run_session();
+	if (argc == 2 && str_cmp(argv[1], "sound") == 0)
+		return play_sound();
 	if (argc == 2 && str_cmp(argv[1], "list") == 0)
 		return print_list();
 	if (argc == 3 && (str_cmp(argv[1], "enable") == 0 ||

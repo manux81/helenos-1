@@ -20,6 +20,7 @@ return { name = "Sound", icon = "sound",
 		p:group("Volume")
 		p:setting("sound.volume")
 		p:setting("sound.mute")
+		p:setting("sound.startup")
 		p:button { title = "Try it", button = "Play", on_click = function()
 			ui.run_program("/app/lua -g /usr/share/lua/music.lua " .. MUSIC)
 		end }

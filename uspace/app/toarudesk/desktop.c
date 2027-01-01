@@ -34,6 +34,7 @@
 #define TERMINAL      "/app/terminal"
 #define AGENTS        "/app/agents"
 #define STARTUP       "/app/startup session"
+#define STARTUP_SOUND "/app/startup sound"
 #define PIECES        "/app/pieces"
 #define SETTINGS      "/app/lua -g /usr/share/lua/settings.lua"
 #define ABOUT         "/app/lua -g /usr/share/lua/about.lua"
@@ -1424,6 +1425,8 @@ int main(int argc, char *argv[])
 		printf("toarudesk: cannot start '%s'\n", AGENTS);
 	if (toaru_run(PIECES) != 0)
 		printf("toarudesk: cannot start '%s'\n", PIECES);
+	if (toaru_run(STARTUP_SOUND) != 0)
+		printf("toarudesk: cannot start '%s'\n", STARTUP_SOUND);
 	if (toaru_run(STARTUP) != 0)
 		printf("toarudesk: cannot start '%s'\n", STARTUP);
 
