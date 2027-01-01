@@ -271,6 +271,10 @@ static void compute_percentages(data_t *old_data, data_t *new_data)
 	uint64_t kcycles_total = 0;
 
 	for (i = 0; i < new_data->tasks_count; i++) {
+		/* Account for memory of all current tasks, including new ones */
+		virtmem_total += new_data->tasks[i].virtmem;
+		resmem_total += new_data->tasks[i].resmem;
+
 		/* Match task with the previous instance */
 
 		bool found = false;
@@ -294,8 +298,6 @@ static void compute_percentages(data_t *old_data, data_t *new_data)
 		new_data->kcycles_diff[i] =
 		    new_data->tasks[i].kcycles - old_data->tasks[j].kcycles;
 
-		virtmem_total += new_data->tasks[i].virtmem;
-		resmem_total += new_data->tasks[i].resmem;
 		ucycles_total += new_data->ucycles_diff[i];
 		kcycles_total += new_data->kcycles_diff[i];
 	}
@@ -304,9 +306,9 @@ static void compute_percentages(data_t *old_data, data_t *new_data)
 
 	for (i = 0; i < new_data->tasks_count; i++) {
 		FRACTION_TO_FLOAT(new_data->tasks_perc[i].virtmem,
-		    new_data->tasks[i].virtmem * 100, virtmem_total);
+		    (uint64_t)new_data->tasks[i].virtmem * 100, virtmem_total);
 		FRACTION_TO_FLOAT(new_data->tasks_perc[i].resmem,
-		    new_data->tasks[i].resmem * 100, resmem_total);
+		    (uint64_t)new_data->tasks[i].resmem * 100, resmem_total);
 		FRACTION_TO_FLOAT(new_data->tasks_perc[i].ucycles,
 		    new_data->ucycles_diff[i] * 100, ucycles_total);
 		FRACTION_TO_FLOAT(new_data->tasks_perc[i].kcycles,
@@ -344,7 +346,7 @@ static void compute_percentages(data_t *old_data, data_t *new_data)
 		new_data->ecycles_diff[i] =
 		    new_data->exceptions[i].cycles - old_data->exceptions[j].cycles;
 		new_data->ecount_diff[i] =
-		    new_data->exceptions[i].count - old_data->exceptions[i].count;
+		    new_data->exceptions[i].count - old_data->exceptions[j].count;
 
 		ecycles_total += new_data->ecycles_diff[i];
 		ecount_total += new_data->ecount_diff[i];
