@@ -43,6 +43,7 @@ installed_data += [
 	{ 'src': 'share/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/system-report.lua', 'name': 'system-report.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/startup-ask.lua', 'name': 'startup-ask.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/about.lua', 'name': 'about.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings.lua', 'name': 'settings.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/screen-ask.lua', 'name': 'screen-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings-ask.lua', 'name': 'settings-ask.lua', 'dir': '/usr/share/lua' },

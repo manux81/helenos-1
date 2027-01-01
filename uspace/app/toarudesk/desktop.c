@@ -35,6 +35,7 @@
 #define STARTUP       "/app/startup session"
 #define PIECES        "/app/pieces"
 #define SETTINGS      "/app/lua -g /usr/share/lua/settings.lua"
+#define ABOUT         "/app/lua -g /usr/share/lua/about.lua"
 
 #define PANEL_HEIGHT  32
 #define MAX_TASKS     16
@@ -791,9 +792,13 @@ static void plain_text(char *text)
 	}
 }
 
-/** Make menus of the application, see display_window_set_menu(). */
-static void bar_parse(char *text)
+/** Make menus of the application, see display_window_set_menu().
+ *
+ * @return Item "About", which is not in any menu, or NULL
+ */
+static struct MenuEntry *bar_parse(char *text)
 {
+	struct MenuEntry *about = NULL;
 	struct MenuList *menu = NULL;
 	int number = 0;
 
@@ -804,7 +809,7 @@ static void bar_parse(char *text)
 
 		if (*line == '=') {
 			if (bar_count == bar_max)
-				return;
+				return about;
 			menu = menu_create();
 			bar[bar_count].menu = menu;
 			snprintf(bar[bar_count].label,
@@ -838,7 +843,39 @@ static void bar_parse(char *text)
 			menu_update_shortcut(entry, shortcut);
 		if (strchr(flags, 'd') != NULL)
 			menu_update_enabled(entry, 0);
+		/* It belongs to the menu with the name of the application */
+		if (strncmp(line, "About ", 6) == 0 && about == NULL) {
+			about = entry;
+			continue;
+		}
 		menu_insert(menu, entry);
+	}
+	return about;
+}
+
+/** Remove separators and menus that were left without their items. */
+static void bar_tidy(void)
+{
+	for (int i = bar_menus; i < bar_count; i++) {
+		list_t *entries = bar[i].menu->entries;
+
+		while (entries->tail != NULL &&
+		    ((struct MenuEntry *) entries->tail->value)->_type ==
+		    MenuEntry_Separator) {
+			node_t *node = list_pop(entries);
+
+			menu_free_entry(node->value);
+			free(node);
+		}
+		if (entries->length > 0)
+			continue;
+		free(bar[i].menu->entries);
+		free(bar[i].menu);
+		for (int k = i; k + 1 < bar_count; k++)
+			bar[k] = bar[k + 1];
+		bar_count--;
+		bar[bar_count].menu = NULL;
+		i--;
 	}
 }
 
@@ -883,6 +920,7 @@ static void active_update(void)
 /** Make the part of the panel which belongs to the application. */
 static void bar_update(void)
 {
+	struct MenuEntry *about = NULL;
 	struct MenuList *menu;
 	char *text;
 
@@ -897,21 +935,39 @@ static void bar_update(void)
 	bar_count = bar_menus;
 	bar_changed = false;
 
+	text = active_menu != NULL ? strdup(active_menu) : NULL;
+	if (text != NULL)
+		about = bar_parse(text);
+	free(text);
+	bar_tidy();
+
 	menu = menu_create();
 	bar[bar_app].menu = menu;
 	if (active == 0) {
 		desktop_menu(menu);
 	} else {
+		if (about == NULL && strncmp(bar[bar_app].label, "About ",
+		    6) != 0) {
+			char action[160];
+			char label[80];
+
+			snprintf(action, sizeof(action), ABOUT " %s",
+			    bar[bar_app].label);
+			snprintf(label, sizeof(label), "About %s",
+			    bar[bar_app].label);
+			about = menu_create_normal("info", action, label,
+			    menu_launch);
+		}
+		if (about != NULL) {
+			menu_insert(menu, about);
+			menu_insert(menu, menu_create_separator());
+		}
 		menu_insert(menu, menu_create_normal("down", "", "Minimize",
 		    app_minimize));
 		menu_insert(menu, menu_create_normal("close", "",
 		    "Close Window", app_close));
 	}
 
-	text = active_menu != NULL ? strdup(active_menu) : NULL;
-	if (text != NULL)
-		bar_parse(text);
-	free(text);
 	panel_layout();
 }
 
