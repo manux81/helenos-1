@@ -334,6 +334,11 @@ function devtools.open(kind, get_view, reload)
 	local function take()
 		local view = get_view()
 		if not view or not view.view then return end
+		-- The window with the page was closed
+		if view.view.closed then
+			win:close()
+			return
+		end
 		local what, text = view.view.handle:answer()
 		if text and text ~= texts[what] then
 			local data = json.decode(text)
@@ -357,7 +362,7 @@ function devtools.open(kind, get_view, reload)
 	choose(kind)
 	local timer = ui.timer(0.5, function()
 		take()
-		ask()
+		if not tool.closed then ask() end
 	end)
 	-- Other windows do not change
 	timer.quiet = true
