@@ -5218,11 +5218,11 @@ class Document extends Node {
 	getSelection() { return selection; }
 	elementFromPoint(x, y) {
 		const v = view();
-		return queryAll.call(this, 'body, body *').findLast((n) => {
-			const r = nodeRect(n);
-			return r && x + v[2] >= r[0] && y + v[3] >= r[1] &&
-				x + v[2] < r[0] + r[2] && y + v[3] < r[1] + r[3];
-		}) || null;
+		if (this !== document || !(x >= 0 && y >= 0 && x < v[0] &&
+			y < v[1])) return null;
+		let n = ns.at(x + v[2], y + v[3]);
+		while (n && n.nodeType !== 1) n = n.parentNode;
+		return n;
 	}
 	elementsFromPoint(x, y) {
 		const list = [];

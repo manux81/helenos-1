@@ -188,6 +188,10 @@ extern void (*port_code_store)(const char *, const char *, size_t,
 /** A window was scrolled. */
 struct browser_window;
 extern void port_scrolled(struct browser_window *);
+/** Get area of the window which stays there while its page is scrolled, by
+ * its number from 0. */
+struct rect;
+extern bool port_fixed_area(struct browser_window *, unsigned, struct rect *);
 
 /** Work which takes time */
 typedef enum {

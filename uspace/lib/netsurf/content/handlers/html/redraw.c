@@ -1460,6 +1460,51 @@ static int html_box_opacity(const struct box *box)
 	return min(max(FIXTOINT(opacity * 256), 0), 256);
 }
 
+/** Remember a box which is drawn later in the stacking context */
+static bool html_redraw_add_stacked(const struct stacked_box *s)
+{
+	if (stacking->count == stacking->allocated) {
+		size_t n = stacking->allocated * 2 + 16;
+		struct stacked_box *more = realloc(stacking->boxes,
+				n * sizeof(*more));
+
+		if (more == NULL)
+			return false;
+		stacking->boxes = more;
+		stacking->allocated = n;
+	}
+	stacking->boxes[stacking->count++] = *s;
+	return true;
+}
+
+/** Add boxes which stay in the window, nothing around clips them
+ *
+ * \param root  Root box of the page
+ */
+static bool html_redraw_add_fixed(const struct stacked_box *root)
+{
+	for (struct box *f = root->box->next_fixed; f != NULL;
+			f = f->next_fixed) {
+		struct stacked_box s = *root;
+		int x, y;
+
+		s.box = f;
+		s.z_index = html_box_fixed_z_index(f);
+		s.opacity = html_box_opacity(f);
+		for (const struct box *b = f->parent; b != NULL;
+				b = b->parent)
+			s.opacity = s.opacity * html_box_opacity(b) / 256;
+		if (s.z_index < 0 || s.opacity == 0)
+			continue;
+		box_coords(f, &x, &y);
+		s.x_parent = root->x_parent + x - f->x;
+		s.y_parent = root->y_parent + y - f->y;
+		if (!html_redraw_add_stacked(&s))
+			return false;
+	}
+	return true;
+}
+
 /** Draw a box with its own stacking context */
 static bool html_redraw_box_stack(const html_content *html,
 		const struct stacked_box *s, float scale,
@@ -1495,6 +1540,9 @@ static bool html_redraw_box_stack(const html_content *html,
 		port_opacity = port_opacity * s->opacity / 256;
 	result = html_redraw_box_now(html, s->box, s->x_parent, s->y_parent,
 			&s->clip, scale, s->background_colour, ctx);
+
+	if (result && s->box->parent == NULL)
+		result = html_redraw_add_fixed(s);
 
 	/* From the lowest, equal ones in the order of the document */
 	while (result && context.count > 0) {
@@ -1560,20 +1608,12 @@ bool html_redraw_box(const html_content *html, struct box *box,
 	if (opacity == 0)
 		return true;
 
-	if (stacking != NULL && s.z_index > 0) {
-		if (stacking->count == stacking->allocated) {
-			size_t n = stacking->allocated * 2 + 16;
-			struct stacked_box *more = realloc(stacking->boxes,
-					n * sizeof(*more));
-
-			if (more == NULL)
-				return false;
-			stacking->boxes = more;
-			stacking->allocated = n;
-		}
-		stacking->boxes[stacking->count++] = s;
+	/* It is drawn with the window, unless it is under the page */
+	if ((box->flags & IS_FIXED) && html_box_fixed_z_index(box) >= 0)
 		return true;
-	}
+
+	if (stacking != NULL && s.z_index > 0)
+		return html_redraw_add_stacked(&s);
 
 	if (stacking == NULL || opacity != 256 || html_box_is_stacking(box))
 		return html_redraw_box_stack(html, &s, scale, ctx);
@@ -2378,6 +2418,7 @@ bool html_redraw(struct content *c, struct content_redraw_data *data,
 
 	box = html->layout;
 	assert(box);
+	html_place_fixed(html);
 
 	/* The select menu needs special treating because, when opened, it
 	 * reaches beyond its layout box.

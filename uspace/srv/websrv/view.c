@@ -560,23 +560,50 @@ static errno_t draw_area(struct gui_window *view, struct rect area)
 	return EOK;
 }
 
+/** Draw again what stays in the window while the page moves.
+ *
+ * Its pixels were moved with the page, so the place where they are now is
+ * drawn too.
+ */
+static errno_t draw_fixed(struct gui_window *view, int moved)
+{
+	struct rect r;
+	errno_t rc = EOK;
+
+	for (unsigned i = 0; rc == EOK && port_fixed_area(view->bw, i, &r);
+	    i++) {
+		r.y0 = min(r.y0, r.y0 - moved);
+		r.y1 = max(r.y1, r.y1 - moved);
+		r.x0 = max(r.x0, 0);
+		r.y0 = max(r.y0, 0);
+		r.x1 = min(r.x1, view->width);
+		r.y1 = min(r.y1, view->height);
+		if (r.x0 < r.x1 && r.y0 < r.y1)
+			rc = draw_area(view, r);
+	}
+	return rc;
+}
+
 /** Move pixels after scrolling and draw the area that has appeared. */
 static errno_t draw_scrolled(struct gui_window *view)
 {
 	int moved = view->scroll_y - view->drawn_y;
 	int rows = view->height - abs(moved);
 	size_t row = view->width;
+	struct rect strip = { 0, 0, view->width, -moved };
+	errno_t rc;
 
 	if (moved > 0) {
 		memmove(view->pixels, view->pixels + moved * row,
 		    rows * row * sizeof(uint32_t));
-		return draw_area(view, (struct rect) {
-			0, rows, view->width, view->height
-		});
+		strip.y0 = rows;
+		strip.y1 = view->height;
+	} else {
+		memmove(view->pixels - moved * row, view->pixels,
+		    rows * row * sizeof(uint32_t));
 	}
-	memmove(view->pixels - moved * row, view->pixels,
-	    rows * row * sizeof(uint32_t));
-	return draw_area(view, (struct rect) { 0, 0, view->width, -moved });
+	rc = draw_area(view, strip);
+	return rc == EOK ? draw_fixed(view, moved) : rc;
 }
 
 /** Draw what is needed.

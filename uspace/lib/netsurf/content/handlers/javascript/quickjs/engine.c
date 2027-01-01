@@ -273,6 +273,32 @@ static struct box *current_box(page_t *page, struct dom_node *node)
 }
 
 
+/** Get the element which is drawn last at a point of the page. */
+static struct dom_node *host_at(void *arg, int x, int y)
+{
+	page_t *page = arg;
+	struct dom_node *found = NULL;
+	struct box *box;
+	int box_x = 0, box_y = 0;
+
+	html_layout_early(page->html);
+	html_rebuild_now(page->html);
+	box = page->html->layout;
+	if (box == NULL || !page->html->had_initial_layout) {
+		return NULL;
+	}
+	found = box->node;
+	while ((box = box_at_point(&page->html->unit_len_ctx, box, x, y,
+			&box_x, &box_y)) != NULL) {
+		if (box->node != NULL) {
+			found = box->node;
+		}
+	}
+
+	return found;
+}
+
+
 static bool host_rect(void *arg, struct dom_node *node, qjs_rect_t *out)
 {
 	struct box *box = current_box(arg, node);
@@ -574,6 +600,7 @@ static const qjs_host_t host = {
 	.request = host_request,
 	.cancel = js_request_cancel,
 	.rect = host_rect,
+	.at = host_at,
 	.style = host_style,
 	.view = host_view,
 	.scroll = host_scroll,

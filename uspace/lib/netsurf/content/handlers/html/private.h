@@ -124,6 +124,10 @@ typedef struct html_content {
 	/** Whether an initial layout has been done */
 	bool had_initial_layout;
 
+	/** Size of the window in the last layout */
+	int window_width;
+	int window_height;
+
 	/** Whether scripts are enabled for this content */
 	bool enable_scripting;
 
@@ -283,6 +287,12 @@ void html_get_dimensions(html_content *htmlc);
  * Give boxes their places, nobody is told about it.
  */
 void html_layout(html_content *htmlc, int width, int height);
+
+
+/**
+ * Move boxes which stay in the window to where it is scrolled.
+ */
+void html_place_fixed(html_content *htmlc);
 
 
 /**

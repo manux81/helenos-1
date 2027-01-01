@@ -646,6 +646,23 @@ static JSValue make_list(JSContext *ctx, const int *numbers, int count)
 }
 
 
+static JSValue ns_at(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	struct jsthread *t = thread_of(ctx);
+	struct dom_node *node;
+	int32_t x, y;
+
+	if (JS_ToInt32(ctx, &x, argv[0]) < 0 ||
+			JS_ToInt32(ctx, &y, argv[1]) < 0) {
+		return JS_EXCEPTION;
+	}
+	node = t->closed ? NULL : t->host->at(t->page, x, y);
+
+	return node == NULL ? JS_NULL : qjs_wrap(ctx, node);
+}
+
+
 static JSValue ns_rect(JSContext *ctx, JSValueConst this, int argc,
 		JSValueConst *argv)
 {
@@ -1529,6 +1546,7 @@ static const JSCFunctionListEntry functions[] = {
 	JS_CFUNC_DEF("socketSend", 2, ns_socket_send),
 	JS_CFUNC_DEF("socketClose", 3, ns_socket_close),
 	JS_CFUNC_DEF("rect", 1, ns_rect),
+	JS_CFUNC_DEF("at", 2, ns_at),
 	JS_CFUNC_DEF("style", 2, ns_style),
 	JS_CFUNC_DEF("view", 0, ns_view),
 	JS_CFUNC_DEF("scroll", 2, ns_scroll),

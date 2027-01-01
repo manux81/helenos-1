@@ -95,6 +95,8 @@ typedef struct {
 	void (*cancel)(void *);
 	/** Where is a node? False if it is not shown. */
 	bool (*rect)(void *, struct dom_node *, qjs_rect_t *);
+	/** Get what is shown at a point of the page, or NULL */
+	struct dom_node *(*at)(void *, int, int);
 	/** A property of the computed style as a text which the caller frees */
 	char *(*style)(void *, struct dom_node *, const char *);
 	/** Width and height of the view, and how far it is scrolled */

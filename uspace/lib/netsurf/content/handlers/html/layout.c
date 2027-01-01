@@ -5066,6 +5066,73 @@ layout_absolute(struct box *box,
 
 
 /**
+ * Does a box stay in its place when the page is scrolled?
+ *
+ * It does not if something around it is transformed.
+ */
+static bool layout_is_fixed(const struct box *box)
+{
+	if (box->style == NULL || box->type == BOX_TEXT ||
+			box->type == BOX_INLINE ||
+			box->type == BOX_INLINE_END || box->type == BOX_BR ||
+			css_computed_position(box->style) !=
+			CSS_POSITION_FIXED)
+		return false;
+
+	for (box = box->parent; box != NULL; box = box->parent) {
+		if (html_box_transform(box, NULL, NULL, NULL))
+			return false;
+	}
+
+	return true;
+}
+
+
+/**
+ * Layout a box which is positioned in the window.
+ *
+ * \param  box      box to layout
+ * \param  cx       position of its parent in the containing block
+ * \param  cy       position of its parent in the containing block
+ * \param  content  content of the box
+ * \return  true on success, false on memory exhaustion
+ */
+static bool layout_fixed(struct box *box, int cx, int cy,
+		html_content *content)
+{
+	struct box window = *content->layout;
+	css_fixed length = 0;
+	css_unit unit = CSS_UNIT_PX;
+
+	window.parent = NULL;
+	window.x = window.y = 0;
+	window.width = content->window_width;
+	window.height = content->window_height;
+	for (int i = 0; i < 4; i++) {
+		window.padding[i] = window.margin[i] = 0;
+		window.border[i].width = 0;
+	}
+
+	if (!layout_absolute(box, &window, cx, cy, content))
+		return false;
+
+	/* The parent can still be moved, so the place is used after that */
+	box->fixed_x = box->x + cx;
+	box->fixed_y = box->y + cy;
+	if (css_computed_left(box->style, &length, &unit) == CSS_LEFT_AUTO &&
+			css_computed_right(box->style, &length, &unit) ==
+			CSS_RIGHT_AUTO)
+		box->fixed_x = AUTO;
+	if (css_computed_top(box->style, &length, &unit) == CSS_TOP_AUTO &&
+			css_computed_bottom(box->style, &length, &unit) ==
+			CSS_BOTTOM_AUTO)
+		box->fixed_y = AUTO;
+
+	return true;
+}
+
+
+/**
  * Recursively layout and position absolutely positioned boxes.
  *
  * \param  box               tree of boxes to layout
@@ -5092,9 +5159,13 @@ layout_position_absolute(struct box *box,
 						CSS_POSITION_ABSOLUTE ||
 				 css_computed_position(c->style) ==
 						CSS_POSITION_FIXED)) {
-			if (!layout_absolute(c, containing_block,
-					cx, cy, content))
+			if (layout_is_fixed(c)) {
+				if (!layout_fixed(c, cx, cy, content))
+					return false;
+			} else if (!layout_absolute(c, containing_block,
+					cx, cy, content)) {
 				return false;
+			}
 			if (!layout_position_absolute(c, c, 0, 0, content))
 				return false;
 		} else if ((c->style && css_computed_position(c->style) ==
@@ -5451,6 +5522,53 @@ static void layout_transform(const css_unit_ctx *unit_len_ctx,
 }
 
 /**
+ * Move fixed boxes to their places in the window and make a list of them.
+ *
+ * \param content  Content with the boxes
+ * \param root     Box whose descendants are moved
+ * \param inside   Is there a fixed box around the root?
+ * \param last     Last box of the list
+ * \return the last box of the list
+ */
+static struct box *layout_place_fixed(html_content *content,
+		struct box *root, bool inside, struct box *last)
+{
+	for (struct box *box = root->children; box != NULL; box = box->next) {
+		bool fixed = layout_is_fixed(box);
+
+		box->flags &= ~IS_FIXED;
+		box->next_fixed = NULL;
+		if (fixed) {
+			int x, y;
+			int move_x = 0, move_y = 0;
+
+			(void) html_box_transform(box, &content->unit_len_ctx,
+					&move_x, &move_y);
+			box_coords(box, &x, &y);
+			if (box->fixed_x == AUTO)
+				box->fixed_x = x;
+			else
+				box->fixed_x += move_x;
+			if (box->fixed_y == AUTO)
+				box->fixed_y = y;
+			else
+				box->fixed_y += move_y;
+			box->x += box->fixed_x - x;
+			box->y += box->fixed_y - y;
+			if (!inside) {
+				box->flags |= IS_FIXED;
+				last->next_fixed = box;
+				last = box;
+			}
+		}
+		last = layout_place_fixed(content, box, inside || fixed, last);
+	}
+
+	return last;
+}
+
+
+/**
  * Recursively calculate the descendant_[xy][01] values for a laid-out box tree
  * and inform iframe browser windows of their size and position.
  *
@@ -5528,6 +5646,10 @@ static void layout_calculate_descendant_bboxes(
 				CSS_OVERFLOW_HIDDEN)
 			continue;
 
+		/* It is not a part of the page under it */
+		if (child->flags & IS_FIXED)
+			continue;
+
 		layout_update_descendant_bbox(unit_len_ctx, box, child, 0, 0);
 	}
 
@@ -5599,6 +5721,9 @@ bool layout_document(html_content *content, int width, int height)
 	layout_position_relative(&content->unit_len_ctx, doc, doc, 0, 0);
 
 	layout_transform(&content->unit_len_ctx, doc);
+
+	doc->next_fixed = NULL;
+	(void) layout_place_fixed(content, doc, false, doc);
 
 	layout_calculate_descendant_bboxes(&content->unit_len_ctx, doc);
 

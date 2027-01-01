@@ -48,6 +48,7 @@
 #include "netsurf/keypress.h"
 #include "netsurf/layout.h"
 #include "netsurf/misc.h"
+#include "netsurf/window.h"
 #include "content/hlcache.h"
 #include "content/content_factory.h"
 #include "content/textsearch.h"
@@ -1053,12 +1054,72 @@ static void html_stop(struct content *c)
 
 
 /* exported function documented in html/private.h */
+void html_place_fixed(html_content *htmlc)
+{
+	struct browser_window *bw = htmlc->bw;
+	int scroll_x = 0, scroll_y = 0;
+
+	if (htmlc->layout == NULL || htmlc->layout->next_fixed == NULL) {
+		return;
+	}
+	if (bw != NULL && bw->window != NULL) {
+		(void) guit->window->get_scroll(bw->window, &scroll_x,
+				&scroll_y);
+	} else if (bw != NULL) {
+		scroll_x = scrollbar_get_offset(bw->scroll_x);
+		scroll_y = scrollbar_get_offset(bw->scroll_y);
+	}
+
+	for (struct box *f = htmlc->layout->next_fixed; f != NULL;
+			f = f->next_fixed) {
+		int x, y;
+
+		box_coords(f, &x, &y);
+		f->x += f->fixed_x + scroll_x - x;
+		f->y += f->fixed_y + scroll_y - y;
+	}
+}
+
+
+/* documented in netsurf_port.h */
+bool port_fixed_area(struct browser_window *bw, unsigned index,
+		struct rect *area)
+{
+	html_content *htmlc;
+	struct box *f;
+
+	if (bw == NULL || bw->current_content == NULL ||
+			content_get_type(bw->current_content) != CONTENT_HTML) {
+		return false;
+	}
+	htmlc = (html_content *) hlcache_handle_get_content(
+			bw->current_content);
+	f = htmlc->layout != NULL ? htmlc->layout->next_fixed : NULL;
+	while (f != NULL && index-- > 0) {
+		f = f->next_fixed;
+	}
+	if (f == NULL) {
+		return false;
+	}
+
+	/* With shadows */
+	area->x0 = f->fixed_x + f->descendant_x0 - 32;
+	area->y0 = f->fixed_y + f->descendant_y0 - 32;
+	area->x1 = f->fixed_x + f->descendant_x1 + 32;
+	area->y1 = f->fixed_y + f->descendant_y1 + 32;
+	return true;
+}
+
+
+/* exported function documented in html/private.h */
 void html_layout(html_content *htmlc, int width, int height)
 {
 	struct content *c = &htmlc->base;
 	struct box *layout;
 
 	htmlc->reflowing = true;
+	htmlc->window_width = width;
+	htmlc->window_height = height;
 
 	htmlc->unit_len_ctx.viewport_width = css_unit_device2css_px(
 			INTTOFIX(width), htmlc->unit_len_ctx.device_dpi);
@@ -1087,6 +1148,7 @@ void html_layout(html_content *htmlc, int width, int height)
 
 	htmlc->reflowing = false;
 	htmlc->had_initial_layout = true;
+	html_place_fixed(htmlc);
 }
 
 
@@ -1165,6 +1227,7 @@ void port_scrolled(struct browser_window *bw)
 	}
 	htmlc = (html_content *) hlcache_handle_get_content(
 			bw->current_content);
+	html_place_fixed(htmlc);
 	js_post_event(htmlc->jsthread, (dom_node *) htmlc->document, "scroll",
 			NULL);
 }
