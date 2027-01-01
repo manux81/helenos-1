@@ -24,6 +24,13 @@ player:spectrum(count)  how loud tones are now, from low to high, from 0 to 1,
 player:peaks()          table with the highest samples of the whole file, from
                         0 to 1, and how many there will be. Zero for modules.
 
+Programs with short sounds, like games, open each of them once at the
+beginning and play them again, which is much faster than audio.open:
+
+    local shot = audio.open("/vol/DATA/uspace/My Game/shot.wav")
+    shot:seek(0)
+    shot:play()
+
 Keep the player in a variable while it plays, it stops when it is not used.
 Call state() and spectrum() from ui.timer(0.05, func) to show them.
 

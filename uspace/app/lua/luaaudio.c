@@ -68,6 +68,8 @@
 #define CHUNK 1024
 /** Samples which are remembered for pictures, a power of two */
 #define MEMORY 32768
+/** Time for which the server is kept after the end, games play again soon */
+#define LINGER 2000000
 /** Samples for one spectrum */
 #define WINDOW 1024
 /** Modules are mixed with this rate */
@@ -117,9 +119,9 @@ typedef struct {
 	bool ended;
 	errno_t error;
 
-	/** The last samples of all channels together */
+	/** The last samples of all channels together, when somebody wants them */
 	float *memory;
-	/** Peaks of the whole file */
+	/** Peaks of the whole file, when somebody wants them */
 	uint8_t *peaks;
 	size_t peaks_ready;
 	/** They are being looked for, the player has to exist */
@@ -413,14 +415,6 @@ static errno_t player_fibril(void *arg)
 	hound_context_t *hound = NULL;
 	void *data = malloc(CHUNK * pcm_format_frame_size(&p->format));
 
-	if (p->module == NULL && p->peaks != NULL) {
-		fid_t fid = fibril_create(find_peaks, p);
-
-		if (fid != 0) {
-			p->looking = true;
-			fibril_add_ready(fid);
-		}
-	}
 	fibril_mutex_lock(&p->lock);
 	while (!p->closed) {
 		size_t frames;
@@ -435,7 +429,11 @@ static errno_t player_fibril(void *arg)
 			p->seek = -1;
 		}
 		if (!p->playing) {
-			/* The device can have a rest */
+			/* The device can have a rest, but not between shots */
+			if (hound != NULL && p->ended && p->seek < 0 &&
+			    fibril_condvar_wait_timeout(&p->changed, &p->lock,
+			    LINGER) != ETIMEOUT)
+				continue;
 			if (hound != NULL) {
 				fibril_mutex_unlock(&p->lock);
 				hound_context_destroy(hound);
@@ -469,7 +467,8 @@ static errno_t player_fibril(void *arg)
 			}
 			continue;
 		}
-		player_remember(p, data, frames);
+		if (p->memory != NULL)
+			player_remember(p, data, frames);
 		if (p->started == 0) {
 			p->started = now();
 			p->started_at = p->frame;
@@ -539,9 +538,7 @@ static int audio_open(lua_State *L)
 	fibril_condvar_initialize(&p->changed);
 	p->seek = -1;
 	p->name = str_dup(path);
-	p->memory = calloc(MEMORY, sizeof(float));
-	p->peaks = calloc(PEAKS, 1);
-	if (p->name != NULL && p->memory != NULL) {
+	if (p->name != NULL) {
 		p->file = fopen(path, "rb");
 		rc = p->file == NULL ? ENOENT : wav_open(p);
 	}
@@ -574,6 +571,8 @@ static int audio_open(lua_State *L)
 	}
 	*place = p;
 	fibril_add_ready(fid);
+	/* Lua does not know how much is in the old ones */
+	(void) lua_gc(L, LUA_GCSTEP, 64);
 	return 1;
 }
 
@@ -715,10 +714,12 @@ static int player_spectrum(lua_State *L)
 
 	luaL_argcheck(L, count >= 2 && count <= 64, 2, "2 to 64");
 	fibril_mutex_lock(&p->lock);
-	playing = p->playing;
+	if (p->memory == NULL)
+		p->memory = calloc(MEMORY, sizeof(float));
+	playing = p->playing && p->memory != NULL;
 	frame = heard(p);
 	for (size_t i = 0; i < WINDOW; i++) {
-		float v = frame + i >= WINDOW ?
+		float v = playing && frame + i >= WINDOW ?
 		    p->memory[(frame + i - WINDOW) % MEMORY] : 0;
 
 		samples[i] = v * (0.5f - 0.5f * cosf(2 * M_PI * i / WINDOW));
@@ -755,6 +756,17 @@ static int player_peaks(lua_State *L)
 {
 	player_t *p = check_player(L);
 
+	if (p->module == NULL && p->peaks == NULL) {
+		fid_t fid = fibril_create(find_peaks, p);
+
+		p->peaks = calloc(PEAKS, 1);
+		if (fid != 0 && p->peaks != NULL) {
+			p->looking = true;
+			fibril_add_ready(fid);
+		} else if (fid != 0) {
+			fibril_destroy(fid);
+		}
+	}
 	lua_createtable(L, p->peaks_ready, 0);
 	for (size_t i = 0; i < p->peaks_ready; i++) {
 		lua_pushnumber(L, p->peaks[i] / 255.0);
