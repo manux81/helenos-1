@@ -2115,6 +2115,9 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 {
 	bool success;
 	dom_node_internal *n;
+	dom_node_internal *single;
+	dom_node_internal **nodes;
+	size_t count = 0, i = 0;
 
 	/* Sanity */
 	assert((first->parent == NULL && last->parent == NULL) ||
@@ -2141,10 +2144,27 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 
 	for (n = first; n != last->next; n = n->next) {
 		n->parent = parent;
+		count++;
+	}
+
+	/* Scripts run as a result of the event and they can move or remove
+	 * any of the nodes, so their list must not be used meanwhile. */
+	nodes = count > 1 ? malloc(count * sizeof(*nodes)) : &single;
+	for (n = first; nodes != NULL && i < count; n = n->next) {
+		nodes[i++] = (dom_node_internal *) dom_node_ref(n);
+	}
+	for (i = 0; nodes != NULL && i < count; i++) {
 		/* Dispatch a DOMNodeInserted event: we care not if it fails */
 		success = true;
-		(void) dom_node_dispatch_node_change_event(parent->owner,
-				n, parent, DOM_MUTATION_ADDITION, &success);
+		if (nodes[i]->parent == parent) {
+			(void) dom_node_dispatch_node_change_event(
+					parent->owner, nodes[i], parent,
+					DOM_MUTATION_ADDITION, &success);
+		}
+		dom_node_unref(nodes[i]);
+	}
+	if (nodes != &single) {
+		free(nodes);
 	}
 
 	/* Dispatch a DOMSubtreeModified event: we care not if it fails */
@@ -2484,6 +2504,7 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	dom_document_event_internal *dei = NULL;
 	dom_event_target **targets;
 	uint32_t ntargets, ntargets_allocated, targetnr;
+	bool mutation;
 	void *pw;
 
 	assert(et != NULL);
@@ -2508,7 +2529,8 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	}
 
 	/* Increment semaphore if mutation event (c.f. _dom_node_readonly) */
-	if (_event_is_mutation(doc, evt)) {
+	mutation = _event_is_mutation(doc, evt);
+	if (mutation) {
 		doc->dispatching_mutation++;
 	}
 
@@ -2621,6 +2643,14 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	if (dei->actions == NULL)
 		goto cleanup;
 
+	/* Listeners have finished. The default action of an inserted script is
+	 * to run, which has to be able to change the document. */
+	if (mutation && dom_string_isequal(evt->type,
+			doc->_memo_domnodeinserted)) {
+		doc->dispatching_mutation--;
+		mutation = false;
+	}
+
 	if (dei->actions != NULL) {
 		dom_default_action_phase phase = DOM_DEFAULT_ACTION_END;
 		if (evt->prevent_default == true)
@@ -2633,7 +2663,7 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	}
 
 cleanup:
-	if (_event_is_mutation(doc, evt)) {
+	if (mutation) {
 		doc->dispatching_mutation--;
 	}
 

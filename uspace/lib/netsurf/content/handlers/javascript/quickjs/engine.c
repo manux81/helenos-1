@@ -600,6 +600,12 @@ static void host_view(void *arg, int out[4])
 		out[2] = scrollbar_get_offset(bw->scroll_x);
 		out[3] = scrollbar_get_offset(bw->scroll_y);
 	}
+	/* Scripts do not know about zoom */
+	if (bw->scale > 0) {
+		for (int i = 0; i < 4; i++) {
+			out[i] = (int) (out[i] / bw->scale + 0.5f);
+		}
+	}
 }
 
 
@@ -607,8 +613,13 @@ static void host_scroll(void *arg, int x, int y)
 {
 	page_t *page = arg;
 	struct browser_window *bw = page->bw;
-	struct rect r = { x, y, x, y };
+	struct rect r;
 
+	if (bw->scale > 0) {
+		x = (int) (x * bw->scale + 0.5f);
+		y = (int) (y * bw->scale + 0.5f);
+	}
+	r = (struct rect) { x, y, x, y };
 	html_rebuild_now(page->html);
 	if (bw->window != NULL) {
 		(void) guit->window->set_scroll(bw->window, &r);

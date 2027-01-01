@@ -2176,6 +2176,12 @@ bool html_exec(struct content *c, const char *src, size_t srclen)
 		goto out_no_string;
 	}
 
+	/* The document does not have to be changed if it has scripts already */
+	if (htmlc->jsthread != NULL) {
+		return js_exec(htmlc->jsthread, (const uint8_t *) src, srclen,
+				"?inline script?");
+	}
+
 	err = dom_string_create((const uint8_t *)src, srclen, &dom_src);
 	if (err != DOM_NO_ERR) {
 		NSLOG(netsurf, DEEPDEBUG, "Unable to exec, could not create string");

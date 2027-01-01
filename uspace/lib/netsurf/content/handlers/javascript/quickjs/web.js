@@ -232,6 +232,12 @@ const fromAttribute = (element, name) => {
 	return f;
 };
 
+/** Events of the window whose handlers are written as attributes of body. */
+const bodyEvents = new Set(['afterprint', 'beforeprint', 'beforeunload', 'blur',
+	'error', 'focus', 'hashchange', 'load', 'message', 'offline', 'online',
+	'pagehide', 'pageshow', 'popstate', 'resize', 'scroll', 'storage',
+	'unload']);
+
 /** Call what was set as onclick and so on. */
 const callHandler = (target, event) => {
 	const name = 'on' + event.type;
@@ -239,6 +245,9 @@ const callHandler = (target, event) => {
 
 	if (f === undefined && target.nodeType === 1) {
 		f = fromAttribute(target, name);
+	} else if (f === undefined && target === window &&
+			bodyEvents.has(event.type) && document.body) {
+		f = fromAttribute(document.body, name);
 	}
 	if (typeof f !== 'function') return;
 	try {
