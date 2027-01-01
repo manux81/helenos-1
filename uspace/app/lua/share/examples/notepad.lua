@@ -32,8 +32,8 @@ end
 
 local function save()
 	if not path then
-		path = ui.prompt("Save as", "Path of the file:",
-			(ui.documents_dir() or "/tmp") .. "/")
+		path = ui.save_file("Save as",
+			(ui.documents_dir() or "/tmp") .. "/Untitled.txt")
 		if not path then return end
 	end
 	local file, message = io.open(path, "w")
@@ -58,7 +58,7 @@ end
 
 local function ask_open()
 	if can_leave() then
-		local name = ui.prompt("Open", "Path of the file:", path or "/")
+		local name = ui.open_file("Open", nil, path or ui.documents_dir())
 		if name then open(name) end
 	end
 end

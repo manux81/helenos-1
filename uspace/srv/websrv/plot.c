@@ -146,6 +146,14 @@ static bool get_face(const plot_font_style_t *style, face_t *face)
 	    doc_font_sans, &face->font) == EOK;
 }
 
+vgfx_font_t *plot_font(bool bold, bool mono)
+{
+	vgfx_font_t *font;
+
+	return doc_font_get(mono ? doc_font_mono : bold ? doc_font_bold :
+	    doc_font_sans, &font) == EOK ? font : NULL;
+}
+
 /** Get the next letter of a text.
  *
  * @param pos Position in the text, moved after the letter
@@ -157,6 +165,9 @@ static bool next_glyph(const face_t *face, const char *text, size_t size,
 
 	if (c < ' ' || c == 0x7f || c == 0xa0)
 		c = ' ';
+	/* Two of these are a flag, show the letters of the country */
+	if (c >= 0x1f1e6 && c <= 0x1f1ff)
+		c = c - 0x1f1e6 + 'A';
 	/* Marks of invisible places */
 	if (c == 0xad || c == 0x200b || c == 0x200c || c == 0x200d ||
 	    c == 0xfeff)
@@ -985,6 +996,7 @@ void plot_init(void)
 {
 	port_group_start = group_start;
 	port_group_end = group_end;
+	paint_init();
 }
 
 const struct plotter_table plot_table = {

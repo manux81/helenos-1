@@ -62,6 +62,14 @@ bool html_box_transform(const struct box *box,
 bool html_box_is_flat(const struct box *box);
 
 /**
+ * Get how a fixed box is ordered with others in the window.
+ *
+ * \param box  Box from the list of fixed ones
+ * \return z-index of the box or of what is around it
+ */
+int32_t html_box_fixed_z_index(const struct box *box);
+
+/**
  * Find the absolute coordinates of a box.
  *
  * \param  box  the box to calculate coordinates of

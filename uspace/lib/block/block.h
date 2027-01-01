@@ -112,6 +112,9 @@ extern errno_t block_cache_sync(service_id_t);
 extern errno_t block_get(block_t **, service_id_t, aoff64_t, int);
 extern errno_t block_put(block_t *);
 
+extern errno_t block_read_run(service_id_t, aoff64_t, size_t, void *);
+extern errno_t block_write_run(service_id_t, aoff64_t, size_t, const void *);
+
 extern errno_t block_seqread(service_id_t, void *, size_t *, size_t *, aoff64_t *,
     void *, size_t);
 

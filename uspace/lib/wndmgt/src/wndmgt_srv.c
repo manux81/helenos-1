@@ -335,6 +335,58 @@ static void wndmgt_select_menu_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 	async_answer_0(icall, rc);
 }
 
+static void wndmgt_set_parts_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	gfx_rect_t *rects;
+	size_t size;
+	errno_t rc;
+
+	rc = async_data_write_accept((void **) &rects, false,
+	    sizeof(gfx_rect_t), WNDMGT_MAX_PARTS * sizeof(gfx_rect_t),
+	    sizeof(gfx_rect_t), &size);
+	if (rc == EOK) {
+		rc = srv->ops->set_parts != NULL ? srv->ops->set_parts(
+		    srv->arg, ipc_get_arg1(icall), rects,
+		    size / sizeof(gfx_rect_t)) : ENOTSUP;
+		free(rects);
+	}
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_get_piece_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	wndmgt_piece_t piece;
+	ipc_call_t call;
+	size_t size;
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->get_piece != NULL)
+		rc = srv->ops->get_piece(srv->arg, ipc_get_arg1(icall), &piece);
+	if (!async_data_read_receive(&call, &size)) {
+		async_answer_0(&call, EREFUSED);
+		async_answer_0(icall, EREFUSED);
+		return;
+	}
+	if (rc == EOK && size != sizeof(piece))
+		rc = EINVAL;
+	if (rc == EOK)
+		rc = async_data_read_finalize(&call, &piece, size);
+	else
+		async_answer_0(&call, rc);
+	async_answer_0(icall, rc);
+}
+
+static void wndmgt_piece_action_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
+{
+	errno_t rc = ENOTSUP;
+
+	if (srv->ops->piece_action != NULL) {
+		rc = srv->ops->piece_action(srv->arg, ipc_get_arg1(icall),
+		    ipc_get_arg2(icall));
+	}
+	async_answer_0(icall, rc);
+}
+
 static void wndmgt_get_event_srv(wndmgt_srv_t *srv, ipc_call_t *icall)
 {
 	wndmgt_ev_t event;
@@ -429,6 +481,15 @@ void wndmgt_conn(ipc_call_t *icall, wndmgt_srv_t *srv)
 			break;
 		case WNDMGT_ALLOW_CAPTURE:
 			wndmgt_allow_capture_srv(srv, &call);
+			break;
+		case WNDMGT_SET_PARTS:
+			wndmgt_set_parts_srv(srv, &call);
+			break;
+		case WNDMGT_GET_PIECE:
+			wndmgt_get_piece_srv(srv, &call);
+			break;
+		case WNDMGT_PIECE_ACTION:
+			wndmgt_piece_action_srv(srv, &call);
 			break;
 		case WNDMGT_GET_EVENT:
 			wndmgt_get_event_srv(srv, &call);

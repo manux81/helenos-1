@@ -29,8 +29,12 @@ ui.after(seconds, func)       call func once
 ui.message(title, text)       show a message and wait
 ui.ask(title, text)           question, returns true or false
 ui.prompt(title, text, value) ask for a text, returns nil if it was cancelled
-ui.open_file(title, types, dir)       choose a file, returns its path or nil,
-                              types are endings: { "png", "jpg" }
+ui.open_file(title, types, dir)       choose an existing file
+ui.save_file(title, initial, types)   choose a destination and confirm replacement
+                              Both return an absolute path or nil on cancel.
+                              initial can be a file name, path or directory.
+                              An optional list such as { "png", "jpg" } filters
+                              files. Save adds the first extension if omitted.
 ui.image(path)                load PNG, JPEG or BMP, or return nil and a message
 ui.clipboard(text)            put a text to the clipboard, without text get it
 ui.text_width(text, size, font)
@@ -247,6 +251,17 @@ A control without its own text is known by the label next to it, or give it
 name = "Price". Passwords are never shown.
 
 ui.private() does not let others control the program.
+
+While the user holds Cmd, parts of windows can be dragged out of them as live
+pieces, and get rules like "above 80". All controls are parts. A canvas can say
+what is in it, and any control can have a value for rules:
+
+    canvas.name = "Temperature"
+    canvas.value = function() return "36.5 C" end
+    function canvas:parts()    if there is more in one canvas
+        return { { x = 0, y = 0, w = 200, h = 90, name = "Cell 1",
+            value = "3.71 V" } }
+    end
 
 Use other programs by the module helenos.port:
     local port = require "helenos.port"

@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <dom/dom.h>
+#include <libcss/libcss.h>
 #include <quickjs.h>
 
 #include "javascript/js.h"
@@ -94,6 +95,8 @@ typedef struct {
 	void (*cancel)(void *);
 	/** Where is a node? False if it is not shown. */
 	bool (*rect)(void *, struct dom_node *, qjs_rect_t *);
+	/** Get what is shown at a point of the page, or NULL */
+	struct dom_node *(*at)(void *, int, int);
 	/** A property of the computed style as a text which the caller frees */
 	char *(*style)(void *, struct dom_node *, const char *);
 	/** Width and height of the view, and how far it is scrolled */
@@ -153,6 +156,11 @@ struct jsthread {
 	size_t nodes_count;
 	size_t nodes_limit;
 
+	/** Changes when the document could have changed */
+	uint32_t version;
+	/** Node with the focus of keys, without a reference */
+	struct dom_node *focus;
+
 	/** Observers want to know about changes */
 	bool watching;
 	/** Name of the script which runs, NULL in functions called later */
@@ -192,6 +200,18 @@ void qjs_select_fini(void);
 /* markup.c */
 bool qjs_set_html(struct dom_node *, const char *, size_t);
 JSValue qjs_get_html(JSContext *, struct dom_node *, bool);
+
+/* style.c */
+struct html_content;
+struct box;
+/**
+ * Write a value of a computed style, the caller frees it.
+ *
+ * The box is NULL if the element is not shown. NULL is returned for properties
+ * which the engine does not know.
+ */
+char *js_style_text(struct html_content *, const css_computed_style *,
+		struct box *, bool, const char *);
 
 /* runtime.c */
 void qjs_runtime_fini(void);

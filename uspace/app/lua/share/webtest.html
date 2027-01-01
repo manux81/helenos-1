@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Engine Checks</title>
+<style>
+body { margin: 0; padding: 24px; background: #0f1620; color: #dfe6ee;
+	font: 14px sans-serif }
+h1 { font-size: 24px; font-weight: normal; margin: 0 0 4px }
+h2 { font-size: 14px; color: #8fa1b5; margin: 18px 0 6px }
+#sum { color: #8fa1b5 }
+.t { display: inline-block; padding: 3px 9px; margin: 0 5px 5px 0;
+	border-radius: 10px; font-size: 12px }
+.good { background: #1d4a35; color: #9fe3bd }
+.bad { background: #5a2530; color: #ffb3bf }
+#lab { position: absolute; left: 0; top: 3000px; width: 400px; color: #000;
+	font-size: 16px; line-height: 20px }
+#lab div, #lab span { margin: 0; padding: 0 }
+</style>
+</head>
+<body>
+<h1>Engine Checks</h1>
+<div id="sum">Running</div>
+<div id="out"></div>
+<div id="lab"></div>
+<script>
+'use strict';
+/* Every check returns true or a promise of it. The page does not need the
+   network and it has to pass completely in usual browsers. */
+var checks = [];
+var lab = document.getElementById('lab');
+function check(group, name, test) { checks.push([group, name, test]); }
+function make(html) { lab.innerHTML = html; return lab.firstElementChild; }
+function box(e) { return e.getBoundingClientRect(); }
+function near(a, b) { return Math.abs(a - b) <= 1; }
+function style(css, name) {
+	return getComputedStyle(make('<div style="' + css + '">x</div>'))[name];
+}
+function later(ms) { return new Promise(function (f) { setTimeout(f, ms); }); }
+
+var G = 'JavaScript';
+check(G, 'Classes and private fields', () => {
+	class A { #x = 4; static n = 2; get x() { return this.#x * A.n; } }
+	return new A().x === 8;
+});
+check(G, 'async and await', async () => await Promise.resolve(5) === 5);
+check(G, 'Generators', () => [...(function* () { yield 1; yield 2; })()]
+	.join() === '1,2');
+check(G, 'Optional chaining, ??', () => (null)?.a === undefined &&
+	(null ?? 3) === 3);
+check(G, 'Regular expressions', () =>
+	/(?<y>\d{4})(?<=7)/u.exec('a2027').groups.y === '2027');
+check(G, 'BigInt', () => 2n ** 70n === 1180591620717411303424n);
+check(G, 'Proxy and Reflect', () => new Proxy({}, { get: (t, k) => k }).abc ===
+	'abc');
+check(G, 'structuredClone', () => structuredClone({ a: [1, 2] }).a[1] === 2);
+check(G, 'New methods of arrays', () => [3, 1, 2].toSorted().join() ===
+	'1,2,3' && [1, 2].at(-1) === 2 && [1, 2, 3].findLast((n) => n < 3) === 2);
+check(G, 'Intl: numbers', () => new Intl.NumberFormat('en-US')
+	.format(1234567.5) === '1,234,567.5');
+check(G, 'Intl: Italian numbers', () => new Intl.NumberFormat('it-IT')
+	.format(1234567.5) === '1.234.567,5');
+check(G, 'Intl: dates', () => new Intl.DateTimeFormat('en-US',
+	{ timeZone: 'UTC', month: 'long' }).format(new Date(0)) === 'January');
+check(G, 'import()', async () => (await import(
+	'data:text/javascript,export default 7')).default === 7);
+check(G, 'WebAssembly', () => typeof WebAssembly === 'object' &&
+	WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])));
+
+G = 'Document';
+check(G, 'querySelector', () => make('<p><b class="a b">1</b><i>2</i></p>')
+	.querySelector('b.a + i').textContent === '2');
+check(G, ':not, :is and :has', () => {
+	make('<p><b>1</b></p><p class="z"></p>');
+	return lab.querySelectorAll('p:not(.z)').length === 1 &&
+		lab.querySelectorAll(':is(b, i)').length === 1 &&
+		lab.querySelectorAll('p:has(b)').length === 1;
+});
+check(G, 'closest and matches', () => {
+	const e = make('<ul class="u"><li><a>1</a></li></ul>').querySelector('a');
+	return e.closest('.u') === lab.firstElementChild && e.matches('li > a');
+});
+check(G, 'classList and dataset', () => {
+	const e = make('<p data-my-name="x"></p>');
+	e.classList.toggle('q');
+	return e.className === 'q' && e.dataset.myName === 'x';
+});
+check(G, 'Lists follow changes', () => {
+	const e = make('<p></p>'), list = e.children;
+	e.append(document.createElement('b'));
+	return list.length === 1;
+});
+check(G, 'template', () => {
+	const e = make('<template><b>1</b></template>');
+	return e.content.firstChild.nodeName === 'B';
+});
+check(G, 'DOMParser', () => new DOMParser().parseFromString('<p>7</p>',
+	'text/html').querySelector('p').textContent === '7');
+check(G, 'Range', () => {
+	const e = make('<p>abcdef</p>'), r = document.createRange();
+	r.setStart(e.firstChild, 1);
+	r.setEnd(e.firstChild, 3);
+	return r.toString() === 'bc';
+});
+check(G, 'TreeWalker', () => document.createTreeWalker(make('<p>a<b>c</b></p>'),
+	NodeFilter.SHOW_TEXT).nextNode().data === 'a');
+check(G, 'MutationObserver', async () => {
+	const e = make('<p></p>');
+	let n = 0;
+	const o = new MutationObserver((l) => { n += l.length; });
+	o.observe(e, { childList: true });
+	e.append('x');
+	await later(30);
+	o.disconnect();
+	return n === 1;
+});
+check(G, 'Custom elements', () => {
+	if (!customElements.get('x-check')) {
+		customElements.define('x-check', class extends HTMLElement {
+			connectedCallback() { this.textContent = 'ok'; }
+		});
+	}
+	return make('<x-check></x-check>').textContent === 'ok';
+});
+check(G, 'Shadow DOM', () => {
+	const s = make('<div></div>').attachShadow({ mode: 'open' });
+	s.innerHTML = '<b>1</b>';
+	return s.querySelector('b') !== null &&
+		lab.querySelector('b') === null;
+});
+
+G = 'Events and forms';
+check(G, 'Bubbling and capture', () => {
+	const e = make('<p><b></b></p>'), log = [];
+	e.addEventListener('x', () => log.push('up'));
+	e.addEventListener('x', () => log.push('down'), true);
+	e.firstChild.dispatchEvent(new CustomEvent('x', { bubbles: true }));
+	return log.join() === 'down,up';
+});
+check(G, 'once and signal', () => {
+	const e = make('<p></p>'), c = new AbortController();
+	let n = 0;
+	e.addEventListener('x', () => n++, { once: true });
+	e.addEventListener('y', () => n++, { signal: c.signal });
+	c.abort();
+	for (const k of ['x', 'x', 'y']) e.dispatchEvent(new Event(k));
+	return n === 1;
+});
+check(G, 'click()', () => {
+	const e = make('<input type="checkbox">');
+	e.click();
+	return e.checked;
+});
+check(G, 'Validation of fields', () => {
+	const e = make('<input type="email" required>');
+	const empty = e.checkValidity();
+	e.value = 'a@b.it';
+	return !empty && e.checkValidity();
+});
+check(G, 'FormData', () => new FormData(make(
+	'<form><input name="a" value="1"></form>')).get('a') === '1');
+check(G, 'select', () => {
+	const e = make('<select><option>1<option value="b">2</select>');
+	e.value = 'b';
+	return e.selectedIndex === 1;
+});
+check(G, 'dialog', () => {
+	const e = make('<dialog>1</dialog>');
+	const hidden = box(e).height === 0;
+	e.show();
+	return hidden && e.open && box(e).height > 0;
+});
+check(G, 'details', () => {
+	const e = make('<details><summary>a</summary><p>b</p></details>');
+	const shut = box(e).height;
+	e.open = true;
+	return box(e).height > shut + 10;
+});
+
+G = 'Style';
+check(G, 'Variables', () => style('--a: 7px; width: var(--a)', 'width') ===
+	'7px');
+check(G, 'calc, min, max, clamp', () => near(box(make('<div style="width:' +
+	'calc(50% - 20px)"></div>')).width, 180) && near(box(make(
+	'<div style="width:clamp(10px, 50%, 90px)"></div>')).width, 90));
+check(G, '@media', () => {
+	const e = make('<div><style>@media (min-width: 10px) { .mq { width: ' +
+		'33px } }</style><p class="mq"></p></div>');
+	return near(box(e.querySelector('p')).width, 33);
+});
+check(G, '@supports', () => {
+	const e = make('<div><style>@supports (display: flex) { .sq { width: ' +
+		'34px } }</style><p class="sq"></p></div>');
+	return near(box(e.querySelector('p')).width, 34);
+});
+check(G, '@layer', () => {
+	const e = make('<div><style>@layer a { .lq { width: 35px } }</style>' +
+		'<p class="lq"></p></div>');
+	return near(box(e.querySelector('p')).width, 35);
+});
+check(G, 'Nested rules', () => {
+	const e = make('<div class="nq"><style>.nq { & p { width: 36px } }' +
+		'</style><p></p></div>');
+	return near(box(e.querySelector('p')).width, 36);
+});
+check(G, ':hover rules are read', () => {
+	const e = make('<div><style>.hq:hover, .hq { width: 37px }</style>' +
+		'<p class="hq"></p></div>');
+	return near(box(e.querySelector('p')).width, 37);
+});
+check(G, 'rgb() with spaces, hsl()', () => style('color: rgb(1 2 3)',
+	'color') === 'rgb(1, 2, 3)' && style('color: hsl(120, 100%, 50%)',
+	'color') === 'rgb(0, 255, 0)');
+check(G, 'matchMedia', () => matchMedia('(min-width: 1px)').matches);
+check(G, 'CSS.supports', () => CSS.supports('display', 'flex') &&
+	!CSS.supports('display', 'nonsense'));
+check(G, 'Transitions', async () => {
+	const e = make('<div style="width:0;transition:width 0.3s linear"></div>');
+	box(e);
+	e.style.width = '100px';
+	await later(120);
+	const w = box(e).width;
+	return w > 1 && w < 99;
+});
+check(G, 'Animations', async () => {
+	const e = make('<div><style>@keyframes ka { from { width: 50px } to { ' +
+		'width: 60px } } .ka { width: 5px; animation: ka 5s }</style>' +
+		'<p class="ka"></p></div>').querySelector('p');
+	await later(60);
+	return box(e).width >= 50;
+});
+
+G = 'Layout';
+check(G, 'Flexbox: grow and gap', () => {
+	const e = make('<div style="display:flex;gap:10px"><p style="flex:1">' +
+		'</p><p style="flex:2"></p></div>');
+	return near(box(e.children[0]).width, 130) &&
+		near(box(e.children[1]).left - box(e).left, 140);
+});
+check(G, 'Flexbox: center', () => {
+	const e = make('<div style="display:flex;height:100px;align-items:center;' +
+		'justify-content:center"><p style="width:20px;height:20px;margin:0">' +
+		'</p></div>');
+	return near(box(e.firstChild).top - box(e).top, 40) &&
+		near(box(e.firstChild).left - box(e).left, 190);
+});
+check(G, 'Flexbox: wrap', () => {
+	const e = make('<div style="display:flex;flex-wrap:wrap">' +
+		'<p style="width:250px;height:10px;margin:0"></p>'.repeat(2) +
+		'</div>');
+	return near(box(e).height, 20);
+});
+check(G, 'Flexbox: order', () => {
+	const e = make('<div style="display:flex"><p style="order:2;width:10px">' +
+		'</p><p style="width:10px"></p></div>');
+	return box(e.children[0]).left > box(e.children[1]).left;
+});
+check(G, 'Grid: fr and repeat', () => {
+	const e = make('<div style="display:grid;grid-template-columns:' +
+		'100px repeat(2, 1fr)"><p></p><p></p><p></p></div>');
+	return near(box(e.children[2]).left - box(e).left, 250) &&
+		near(box(e.children[2]).width, 150);
+});
+check(G, 'Grid: names of areas', () => {
+	const e = make('<div style="display:grid;grid-template-areas:\'a b\';' +
+		'grid-template-columns:100px 300px"><p style="grid-area:b"></p></div>');
+	return near(box(e.firstChild).left - box(e).left, 100);
+});
+check(G, 'position: absolute', () => {
+	const e = make('<div style="position:relative;height:50px"><p style="' +
+		'position:absolute;margin:0;right:0;bottom:0;width:10px;height:10px">' +
+		'</p></div>');
+	return near(box(e.firstChild).left - box(e).left, 390) &&
+		near(box(e.firstChild).top - box(e).top, 40);
+});
+check(G, 'position: sticky', () => style('position: sticky', 'position') ===
+	'sticky');
+check(G, 'box-sizing', () => near(box(make('<div style="box-sizing:border-box;' +
+	'width:100px;padding:20px;border:2px solid"></div>')).width, 100));
+check(G, 'aspect-ratio', () => near(box(make('<div style="width:200px;' +
+	'aspect-ratio:2/1"></div>')).height, 100));
+check(G, 'Tables', () => {
+	const e = make('<table style="border-collapse:collapse;width:300px"><tr>' +
+		'<td style="width:100px;padding:0">1<td style="padding:0">2</table>');
+	return near(box(e.rows[0].cells[1]).left - box(e).left, 100);
+});
+check(G, 'float and clear', () => {
+	const e = make('<div><p style="float:left;width:50px;height:30px;margin:0">' +
+		'</p><p style="clear:both;height:5px;margin:0"></p></div>');
+	return near(box(e.children[1]).top - box(e).top, 30);
+});
+check(G, 'Columns of text', () => near(box(make('<div style="columns:2;' +
+	'column-gap:0"><p style="height:20px;margin:0"></p>' +
+	'<p style="height:20px;margin:0"></p></div>')).height, 20));
+check(G, 'transform: rotate', () => near(box(make('<div style="width:100px;' +
+	'height:20px;transform:rotate(90deg)"></div>')).width, 20));
+
+G = 'Network and data';
+check(G, 'fetch', async () => (await (await fetch('data:text/plain,abc'))
+	.text()) === 'abc');
+check(G, 'URL', () => {
+	const u = new URL('../b?x=1#h', 'https://a.it/c/d');
+	return u.href === 'https://a.it/b?x=1#h' && u.searchParams.get('x') === '1';
+});
+check(G, 'TextEncoder', () => new TextEncoder().encode('è').length === 2);
+check(G, 'Blob and FileReader', async () => await new Blob(['ab', 'c']).text() ===
+	'abc' && typeof FileReader === 'function');
+check(G, 'Streams', async () => {
+	const s = new ReadableStream({ start(c) { c.enqueue(4); c.close(); } });
+	return (await s.getReader().read()).value === 4;
+});
+check(G, 'localStorage', () => {
+	try {
+		localStorage.setItem('check', '1');
+	} catch (e) {
+		/* Pages without an address may not have it */
+		return e.name === 'SecurityError';
+	}
+	return localStorage.getItem('check') === '1';
+});
+check(G, 'IndexedDB', () => typeof indexedDB === 'object' &&
+	indexedDB !== null);
+check(G, 'WebSocket', () => typeof WebSocket === 'function');
+check(G, 'EventSource', () => typeof EventSource === 'function');
+check(G, 'Web Workers', () => typeof Worker === 'function');
+check(G, 'Random numbers of crypto', () =>
+	crypto.getRandomValues(new Uint8Array(8)).some((n) => n !== 0));
+
+G = 'Pictures and media';
+function picture(url, width) {
+	return new Promise((done) => {
+		const i = new Image();
+		i.onload = () => done(i.naturalWidth === width);
+		i.onerror = () => done(false);
+		i.src = url;
+		lab.replaceChildren(i);
+	});
+}
+check(G, 'PNG', () => picture('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAA' +
+	'AAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJg' +
+	'gg==', 1));
+check(G, 'GIF', () => picture('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP//' +
+	'/yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 1));
+check(G, 'SVG', () => picture('data:image/svg+xml,%3Csvg xmlns=%22http://www.' +
+	'w3.org/2000/svg%22 width=%227%22 height=%225%22/%3E', 7));
+check(G, 'WebP', () => picture('data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0' +
+	'AAAAvAAAAEAcQERGIiP4HAA==', 1));
+check(G, 'SVG in the page', () => near(box(make('<svg width="40" height="30">' +
+	'<rect width="5" height="5"/></svg>')).width, 40));
+check(G, 'Canvas', () => {
+	const c = document.createElement('canvas').getContext('2d');
+	c.fillStyle = '#f00';
+	c.fillRect(0, 0, 2, 2);
+	return c.getImageData(0, 0, 1, 1).data[0] === 255;
+});
+check(G, 'Video', () => document.createElement('video')
+	.canPlayType('video/mp4') !== '');
+check(G, 'Sound', () => typeof AudioContext === 'function');
+
+(async function () {
+	const result = { done: false, passed: 0, total: checks.length, failed: [] };
+	const out = document.getElementById('out'), groups = new Map();
+	window.engineChecks = result;
+	for (const [group, name, test] of checks) {
+		let good = false, why = '';
+		try {
+			good = await Promise.race([test(), later(3000).then(() => {
+				throw new Error('It did not end in 3 seconds');
+			})]);
+			if (good !== true) why = 'Another result than expected';
+		} catch (e) {
+			why = String(e && e.message || e).slice(0, 160);
+		}
+		if (good === true) result.passed++;
+		else result.failed.push([group, name, why]);
+		if (!groups.has(group)) {
+			const h = document.createElement('h2'), d =
+				document.createElement('div');
+			h.textContent = group;
+			out.append(h, d);
+			groups.set(group, d);
+		}
+		const t = document.createElement('span');
+		t.className = 't ' + (good === true ? 'good' : 'bad');
+		t.textContent = name;
+		groups.get(group).append(t);
+	}
+	lab.remove();
+	result.done = true;
+	document.getElementById('sum').textContent = result.passed + ' of ' +
+		result.total + ' checks passed';
+})();
+</script>
+</body>
+</html>

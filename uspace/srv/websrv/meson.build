@@ -30,6 +30,7 @@
 deps = [ 'brotli', 'netsurf', 'https', 'compress', 'webview', 'doc', 'gfximage', 'vgfx', 'json', 'math' ]
 c_args += [ '-D_REALLY_WANT_STRING_H', '-Wno-missing-prototypes', '-Wno-sign-compare', '-include', 'helenos_port.h', '-Dnshelenos', '-DNDEBUG' ]
 src = files(
+	'cache.c',
 	'download.c',
 	'engine.c',
 	'export.c',
@@ -38,8 +39,10 @@ src = files(
 	'ligature.c',
 	'main.c',
 	'picture.c',
+	'paint.c',
 	'plot.c',
 	'socket.c',
+	'svg.c',
 	'trace.c',
 	'view.c',
 	'webfont.c',
@@ -54,6 +57,7 @@ installed_data += [
 	{ 'src': '../../lib/netsurf/generated/adblock.css', 'name': 'adblock.css', 'dir': '/usr/share/websrv' },
 	{ 'src': '../../lib/netsurf/content/handlers/javascript/quickjs/web.js', 'name': 'web.js', 'dir': '/usr/share/websrv' },
 	{ 'src': 'pages/credits.html', 'name': 'credits.html', 'dir': '/usr/share/websrv' },
+	{ 'src': 'pages/netsurf.png', 'name': 'netsurf.png', 'dir': '/usr/share/websrv' },
 	{ 'src': 'pages/licence.html', 'name': 'licence.html', 'dir': '/usr/share/websrv' },
 	{ 'src': 'pages/welcome.html', 'name': 'welcome.html', 'dir': '/usr/share/websrv' },
 	{ 'src': 'trackers.txt', 'name': 'trackers.txt', 'dir': '/usr/share/websrv' },

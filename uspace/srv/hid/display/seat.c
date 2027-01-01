@@ -45,6 +45,7 @@
 #include "cursor.h"
 #include "display.h"
 #include "idevcfg.h"
+#include "lift.h"
 #include "seat.h"
 #include "snap.h"
 #include "window.h"
@@ -325,6 +326,9 @@ errno_t ds_seat_post_kbd_event(ds_seat_t *seat, kbd_event_t *event)
 	bool alt;
 	bool ctrl;
 
+	if (ds_lift_key(seat->display, event))
+		return EOK;
+
 	alt_or_shift = event->mods & (KM_SHIFT | KM_ALT);
 	if (event->type == KEY_PRESS && alt_or_shift && event->key == KC_TAB) {
 		/* On Alt-Tab or Shift-Tab, switch focus to next window */
@@ -516,7 +520,8 @@ errno_t ds_seat_post_ptd_event(ds_seat_t *seat, ptd_event_t *event)
 	wnd = ds_display_window_by_pos(seat->display, &seat->pntpos);
 
 	/* Focus window on button press */
-	if (event->type == PTD_PRESS && event->btn_num == 1) {
+	if (event->type == PTD_PRESS && event->btn_num == 1 &&
+	    !ds_lift_has_pointer(disp, &seat->pntpos)) {
 		if (wnd != NULL && (wnd->flags & wndf_popup) == 0 &&
 		    (wnd->flags & wndf_nofocus) == 0) {
 			ds_seat_set_focus(seat, wnd);
@@ -552,6 +557,19 @@ errno_t ds_seat_post_ptd_event(ds_seat_t *seat, ptd_event_t *event)
 		rc = ds_seat_post_pos_event(seat, &pevent);
 		if (rc != EOK)
 			return rc;
+	}
+
+	if (event->type == PTD_WHEEL && event->btn_num != 0) {
+		pevent.pos_id = event->pos_id;
+		pevent.type = POS_WHEEL;
+		pevent.btn_num = event->btn_num;
+		pevent.hpos = seat->pntpos.x;
+		pevent.vpos = seat->pntpos.y;
+
+		/* It is for the window under the pointer, with focus or not */
+		if (wnd != NULL && !ds_lift_has_pointer(disp, &seat->pntpos))
+			return ds_window_post_pos_event(wnd, &pevent);
+		return EOK;
 	}
 
 	if (event->type == PTD_MOVE) {
@@ -617,6 +635,15 @@ errno_t ds_seat_post_pos_event(ds_seat_t *seat, pos_event_t *event)
 	ds_window_t *pwindow;
 	ds_window_t *cwindow;
 	errno_t rc;
+
+	/* Pieces are above windows */
+	if (ds_lift_has_pointer(seat->display, &seat->pntpos)) {
+		ds_seat_set_client_cursor(seat,
+		    seat->display->cursor[dcurs_arrow]);
+		ds_lift_pos_event(seat->display, event);
+		return EOK;
+	}
+	ds_lift_leave(seat->display);
 
 	/* Window under pointer */
 	pwindow = ds_display_window_by_pos(seat->display, &seat->pntpos);

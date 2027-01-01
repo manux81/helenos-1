@@ -41,7 +41,7 @@ typedef struct {
 	char *line;
 	char *cwd;
 	char *prompt;
-	errno_t lasterr;
+	int last_status;
 } cliuser_t;
 
 typedef struct {
@@ -62,5 +62,7 @@ typedef struct {
 	char *name;
 	char *value;
 } alias_t;
+
+extern alias_t *alias_lookup(const char *);
 
 #endif

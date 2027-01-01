@@ -35,8 +35,8 @@
 #include "netsurf/mouse.h"
 #include "netsurf/plotters.h"
 
-#include "desktop/system_colour.h"
 #include "desktop/scrollbar.h"
+#include "netsurf_port.h"
 
 /**
  * Scrollbar context
@@ -116,7 +116,7 @@ scrollbar_create(bool horizontal,
 	scrollbar->pair = NULL;
 	scrollbar->pair_drag = false;
 
-	well_length = length - 2 * SCROLLBAR_WIDTH;
+	well_length = length - 2 * SCROLLBAR_ENDS;
 	scrollbar->bar_len = (full_size == 0) ? 0 :
 		((well_length * visible_size) / full_size);
 
@@ -144,94 +144,6 @@ void scrollbar_destroy(struct scrollbar *s)
 }
 
 
-/**
- * Draw an outline rectangle common to several scrollbar elements.
- *
- * \param ctx current redraw context
- * \param area the area of the scrollbar
- * \param c base colour of the outline, the other colours are created by
- *		lightening or darkening this one
- * \param inset true for inset outline, false for an outset one
- * \return NSERROR_OK on success else error code
- */
-static inline nserror
-scrollbar_rectangle(const struct redraw_context *ctx,
-		    struct rect *area,
-		    colour c,
-		    bool inset)
-{
-	struct rect line;
-	nserror res;
-
-	static plot_style_t c0 = {
-		.stroke_type = PLOT_OP_TYPE_SOLID,
-		.stroke_width = plot_style_int_to_fixed(1),
-	};
-
-	static plot_style_t c1 = {
-		.stroke_type = PLOT_OP_TYPE_SOLID,
-		.stroke_width = plot_style_int_to_fixed(1),
-	};
-
-	static plot_style_t c2 = {
-		.stroke_type = PLOT_OP_TYPE_SOLID,
-		.stroke_width = plot_style_int_to_fixed(1),
-	};
-
-	if (inset) {
-		c0.stroke_colour = darken_colour(c);
-		c1.stroke_colour = lighten_colour(c);
-	} else {
-		c0.stroke_colour = lighten_colour(c);
-		c1.stroke_colour = darken_colour(c);
-	}
-	c2.stroke_colour = blend_colour(c0.stroke_colour, c1.stroke_colour);
-
-	/* Plot the outline */
-
-	line.x0 = area->x0; line.y0 = area->y0;
-	line.x1 = area->x1; line.y1 = area->y0;
-	res = ctx->plot->line(ctx, &c0, &line);
-	if (res != NSERROR_OK) {
-		return res;
-	}
-
-	line.x0 = area->x1; line.y0 = area->y0;
-	line.x1 = area->x1; line.y1 = area->y1 + 1;
-	res = ctx->plot->line(ctx, &c1, &line);
-	if (res != NSERROR_OK) {
-		return res;
-	}
-
-	line.x0 = area->x1; line.y0 = area->y0;
-	line.x1 = area->x1; line.y1 = area->y0 + 1;
-	res = ctx->plot->line(ctx, &c2, &line);
-	if (res != NSERROR_OK) {
-		return res;
-	}
-
-	line.x0 = area->x1; line.y0 = area->y1;
-	line.x1 = area->x0; line.y1 = area->y1;
-	res = ctx->plot->line(ctx, &c1, &line);
-	if (res != NSERROR_OK) {
-		return res;
-	}
-
-	line.x0 = area->x0; line.y0 = area->y1;
-	line.x1 = area->x0; line.y1 = area->y0;
-	res = ctx->plot->line(ctx, &c0, &line);
-	if (res != NSERROR_OK) {
-		return res;
-	}
-
-	line.x0 = area->x0; line.y0 = area->y1;
-	line.x1 = area->x0; line.y1 = area->y1 + 1;
-	res = ctx->plot->line(ctx, &c2, &line);
-
-	return res;
-}
-
-
 /*
  * Exported interface.  Documented in scrollbar.h
  */
@@ -242,264 +154,52 @@ scrollbar_redraw(struct scrollbar *s,
 		 float scale,
 		 const struct redraw_context *ctx)
 {
-	int w = SCROLLBAR_WIDTH;
-	int bar_pos, bar_c0, bar_c1;
-	int v[6]; /* array of triangle vertices */
-	struct rect area;
-	struct rect rect;
-	nserror res;
+	/* Only the bar is drawn, over what is there */
+	const int border = 2;
+	const uint32_t colour = 0x7f707070;
+	struct rect bar;
+	float radii[8];
 
-	plot_style_t bg_fill_style = {
-		.fill_type = PLOT_OP_TYPE_SOLID,
-		.fill_colour = nscolours[NSCOLOUR_SCROLL_WELL],
-	};
-	plot_style_t fg_fill_style = {
-		.fill_type = PLOT_OP_TYPE_SOLID,
-		.fill_colour = nscolours[NSCOLOUR_BUTTON_BG],
-	};
-	plot_style_t arrow_fill_style = {
-		.fill_type = PLOT_OP_TYPE_SOLID,
-		.fill_colour = nscolours[NSCOLOUR_BUTTON_FG],
-	};
-
-	area.x0 = x;
-	area.y0 = y;
-	area.x1 = x + (s->horizontal ? s->length : SCROLLBAR_WIDTH) - 1;
-	area.y1 = y + (s->horizontal ? SCROLLBAR_WIDTH : s->length) - 1;
-	bar_pos = s->bar_pos;
-	bar_c1 = (s->horizontal ? area.x0 : area.y0) + SCROLLBAR_WIDTH +
-		s->bar_pos + s->bar_len - 1;
-
-	if (scale != 1.0) {
-		w *= scale;
-		area.x0 *= scale;
-		area.y0 *= scale;
-		area.x1 *= scale;
-		area.y1 *= scale;
-		bar_pos *= scale;
-		bar_c1 *= scale;
-	}
-
-	bar_c0 = (s->horizontal ? area.x0 : area.y0) + w + bar_pos;
-
-	/* if scrollbar is outside the clipping rectangle, nothing to render */
-	if ((area.x1 < clip->x0) ||
-	    (area.y1 < clip->y0) ||
-	    (clip->x1 < area.x0) ||
-	    (clip->y1 < area.y0)) {
+	if (s->full_size <= s->visible_size || !ctx->interactive) {
 		return NSERROR_OK;
 	}
 
 	if (s->horizontal) {
-		/* scrollbar is horizontal */
-
-		/* scrollbar outline */
-		res = scrollbar_rectangle(ctx, &area,
-					  bg_fill_style.fill_colour, true);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* left arrow icon border */
-		rect.x0 = area.x0 + 1;
-		rect.y0 = area.y0 + 1;
-		rect.x1 = area.x0 + w - 2;
-		rect.y1 = area.y1 - 1;
-		res = scrollbar_rectangle(ctx, &rect,
-					  fg_fill_style.fill_colour, false);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* left arrow icon background */
-		rect.x0 = area.x0 + 2;
-		rect.y0 = area.y0 + 2;
-		rect.x1 = area.x0 + w - 2;
-		rect.y1 = area.y1 - 1;
-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* left arrow */
-		v[0] = area.x0 + w / 4;
-		v[1] = area.y0 + w / 2;
-		v[2] = area.x0 + w * 3 / 4;
-		v[3] = area.y0 + w / 4;
-		v[4] = area.x0 + w * 3 / 4;
-		v[5] = area.y0 + w * 3 / 4;
-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* scrollbar well background */
-		rect.x0 = area.x0 + w - 1;
-		rect.y0 = area.y0 + 1;
-		rect.x1 = area.x1 - w + 2;
-		rect.y1 = area.y1;
-		res = ctx->plot->rectangle(ctx, &bg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* scrollbar position indicator bar */
-		rect.x0 = bar_c0;
-		rect.y0 = area.y0 + 1;
-		rect.x1 = bar_c1;
-		rect.y1 = area.y1 - 1;
-		res = scrollbar_rectangle(ctx, &rect,
-					  fg_fill_style.fill_colour, false);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		rect.x0 = bar_c0 + 1;
-		rect.y0 = area.y0 + 2;
-		rect.x1 = bar_c1;
-		rect.y1 = area.y1 - 1;
-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* right arrow icon border */
-		rect.x0 = area.x1 - w + 2;
-		rect.y0 = area.y0 + 1;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = area.y1 - 1;
-		res = scrollbar_rectangle(ctx, &rect,
-					  fg_fill_style.fill_colour, false);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* right arrow icon background */
-		rect.x0 = area.x1 - w + 3;
-		rect.y0 = area.y0 + 2;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = area.y1 - 1;
-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* right arrow */
-		v[0] = rect.x1 - w / 4 + 1;
-		v[1] = rect.y0 + w / 2;
-		v[2] = rect.x1 - w * 3 / 4 + 1;
-		v[3] = rect.y0 + w / 4;
-		v[4] = rect.x1 - w * 3 / 4 + 1;
-		v[5] = rect.y0 + w * 3 / 4;
-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
-		if (res != NSERROR_OK) {
-			return res;
-		}
+		bar.x0 = x + SCROLLBAR_ENDS + s->bar_pos;
+		bar.x1 = bar.x0 + s->bar_len;
+		bar.y0 = y + border;
+		bar.y1 = y + SCROLLBAR_WIDTH - border;
 	} else {
-		/* scrollbar is vertical */
+		bar.x0 = x + border;
+		bar.x1 = x + SCROLLBAR_WIDTH - border;
+		bar.y0 = y + SCROLLBAR_ENDS + s->bar_pos;
+		bar.y1 = bar.y0 + s->bar_len;
+	}
+	if (scale != 1.0) {
+		bar.x0 *= scale;
+		bar.y0 *= scale;
+		bar.x1 *= scale;
+		bar.y1 *= scale;
+	}
 
-		/* outline */
-		res = scrollbar_rectangle(ctx, &area,
-					  bg_fill_style.fill_colour, true);
-		if (res != NSERROR_OK) {
-			return res;
-		}
+	/* if scrollbar is outside the clipping rectangle, nothing to render */
+	if (bar.x1 <= clip->x0 || bar.y1 <= clip->y0 ||
+			clip->x1 <= bar.x0 || clip->y1 <= bar.y0) {
+		return NSERROR_OK;
+	}
 
-		/* top arrow border */
-		rect.x0 = area.x0 + 1;
-		rect.y0 = area.y0 + 1;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = area.y0 + w - 2;
-		res = scrollbar_rectangle(ctx, &rect,
-					  fg_fill_style.fill_colour, false);
-		if (res != NSERROR_OK) {
-			return res;
+	if (port_paint.fill != NULL) {
+		for (int i = 0; i < 8; i++) {
+			radii[i] = (SCROLLBAR_WIDTH - 2 * border) * scale / 2;
 		}
+		port_paint.fill(ctx, &bar, radii, colour, NULL);
+	} else {
+		plot_style_t style = {
+			.fill_type = PLOT_OP_TYPE_SOLID,
+			.fill_colour = colour & 0xffffff,
+		};
 
-		/* top arrow background */
-		rect.x0 = area.x0 + 2;
-		rect.y0 = area.y0 + 2;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = area.y0 + w - 2;
-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* up arrow */
-		v[0] = area.x0 + w / 2;
-		v[1] = area.y0 + w / 4;
-		v[2] = area.x0 + w / 4;
-		v[3] = area.y0 + w * 3 / 4;
-		v[4] = area.x0 + w * 3 / 4;
-		v[5] = area.y0 + w * 3 / 4;
-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* scrollbar well background */
-		rect.x0 = area.x0 + 1;
-		rect.y0 = area.y0 + w - 1;
-		rect.x1 = area.x1;
-		rect.y1 = area.y1 - w + 2;
-		res = ctx->plot->rectangle(ctx, &bg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* scrollbar position indicator bar */
-		rect.x0 = area.x0 + 1;
-		rect.y0 = bar_c0;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = bar_c1;
-		res = scrollbar_rectangle(ctx, &rect,
-					  fg_fill_style.fill_colour, false);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		rect.x0 = area.x0 + 2;
-		rect.y0 = bar_c0 + 1;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = bar_c1;
-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* down arrow icon border */
-		rect.x0 = area.x0 + 1;
-		rect.y0 = area.y1 - w + 2;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = area.y1 - 1;
-		res = scrollbar_rectangle(ctx, &rect,
-					  fg_fill_style.fill_colour, false);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* down arrow icon background */
-		rect.x0 = area.x0 + 2;
-		rect.y0 = area.y1 - w + 3;
-		rect.x1 = area.x1 - 1;
-		rect.y1 = area.y1 - 1;
-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
-		if (res != NSERROR_OK) {
-			return res;
-		}
-
-		/* down arrow */
-		v[0] = area.x0 + w / 2;
-		v[1] = area.y1 - w / 4 + 1;
-		v[2] = area.x0 + w / 4;
-		v[3] = area.y1 - w * 3 / 4 + 1;
-		v[4] = area.x0 + w * 3 / 4;
-		v[5] = area.y1 - w * 3 / 4 + 1;
-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
-		if (res != NSERROR_OK) {
-			return res;
-		}
+		return ctx->plot->rectangle(ctx, &style, &bar);
 	}
 
 	return NSERROR_OK;
@@ -523,7 +223,7 @@ void scrollbar_set(struct scrollbar *s, int value, bool bar_pos)
 		return;
 	}
 
-	well_length = s->length - 2 * SCROLLBAR_WIDTH;
+	well_length = s->length - 2 * SCROLLBAR_ENDS;
 	if (bar_pos) {
 		if (value > well_length - s->bar_len) {
 			s->bar_pos = well_length - s->bar_len;
@@ -609,7 +309,7 @@ bool scrollbar_scroll(struct scrollbar *s, int change)
 	}
 
 	/* Update scrollbar */
-	well_length = s->length - 2 * SCROLLBAR_WIDTH;
+	well_length = s->length - 2 * SCROLLBAR_ENDS;
 	s->bar_pos = (s->full_size < 1) ? 0 :
 		((well_length * s->offset) / s->full_size);
 
@@ -672,7 +372,7 @@ void scrollbar_set_extents(struct scrollbar *s, int length,
 		s->offset = (full_size - visible_size) * s->offset / cur_excess;
 	}
 
-	well_length = s->length - 2 * SCROLLBAR_WIDTH;
+	well_length = s->length - 2 * SCROLLBAR_ENDS;
 
 	if (s->full_size < 1) {
 		s->bar_len = well_length;
@@ -824,7 +524,7 @@ scrollbar_mouse_action(struct scrollbar *s,
 		return status;
 	}
 
-	if (val < SCROLLBAR_WIDTH) {
+	if (val < SCROLLBAR_ENDS) {
 		/* left/up arrow */
 
 		status = h ? SCROLLBAR_MOUSE_LFT : SCROLLBAR_MOUSE_UP;
@@ -833,7 +533,7 @@ scrollbar_mouse_action(struct scrollbar *s,
 		} else if (but2) {
 			scrollbar_set(s, s->offset + SCROLLBAR_WIDTH, false);
 		}
-	} else if (val < SCROLLBAR_WIDTH + s->bar_pos) {
+	} else if (val < SCROLLBAR_ENDS + s->bar_pos) {
 		/* well between left/up arrow and bar */
 
 		status = h ? SCROLLBAR_MOUSE_PLFT : SCROLLBAR_MOUSE_PUP;
@@ -843,7 +543,7 @@ scrollbar_mouse_action(struct scrollbar *s,
 		} else if (but2) {
 			scrollbar_set(s, s->offset + s->length, false);
 		}
-	} else if (val > s->length - SCROLLBAR_WIDTH) {
+	} else if (val > s->length - SCROLLBAR_ENDS) {
 		/* right/down arrow */
 
 		status = h ? SCROLLBAR_MOUSE_RGT : SCROLLBAR_MOUSE_DWN;
@@ -853,7 +553,7 @@ scrollbar_mouse_action(struct scrollbar *s,
 		} else if (but2) {
 			scrollbar_set(s, s->offset - SCROLLBAR_WIDTH, false);
 		}
-	} else if (val > SCROLLBAR_WIDTH + s->bar_pos +	s->bar_len) {
+	} else if (val > SCROLLBAR_ENDS + s->bar_pos +	s->bar_len) {
 		/* well between right/down arrow and bar */
 
 		status = h ? SCROLLBAR_MOUSE_PRGT : SCROLLBAR_MOUSE_PDWN;
@@ -870,8 +570,8 @@ scrollbar_mouse_action(struct scrollbar *s,
 
 
 	if (mouse & (BROWSER_MOUSE_DRAG_1 | BROWSER_MOUSE_DRAG_2) &&
-	    (val >= SCROLLBAR_WIDTH + s->bar_pos
-	     && val < SCROLLBAR_WIDTH + s->bar_pos +
+	    (val >= SCROLLBAR_ENDS + s->bar_pos
+	     && val < SCROLLBAR_ENDS + s->bar_pos +
 	     s->bar_len)) {
 		/* The mouse event is a drag start on the scrollbar position
 		 * indication bar. */

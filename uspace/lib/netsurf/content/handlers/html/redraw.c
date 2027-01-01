@@ -62,6 +62,7 @@
 #include "html/box_manipulate.h"
 #include "html/font.h"
 #include "html/form_internal.h"
+#include "html/paint.h"
 #include "html/private.h"
 #include "html/layout.h"
 #include "html/object.h"
@@ -78,6 +79,9 @@ bool html_redraw_debug = false;
 static bool html_redraw_box_has_background(struct box *box)
 {
 	if (box->background != NULL)
+		return true;
+
+	if (box->style != NULL && html_paint_gradient(box->style) != NULL)
 		return true;
 
 	if (box->style != NULL) {
@@ -166,6 +170,7 @@ text_redraw(const char *utf8_text,
 	    int y,
 	    const struct rect *clip,
 	    int height,
+	    float font_height,
 	    float scale,
 	    bool excluded,
 	    struct content *c,
@@ -175,6 +180,9 @@ text_redraw(const char *utf8_text,
 	bool highlighted = false;
 	plot_font_style_t plot_fstyle = *fstyle;
 	nserror res;
+	/* Letters are in the middle of the line */
+	int baseline = y + (int) ((height * 0.5f + font_height * 0.345f) *
+			scale + 0.5f);
 
 	/* Need scaled text size to pass to plotters */
 	plot_fstyle.size *= scale;
@@ -252,7 +260,7 @@ text_redraw(const char *utf8_text,
 			    (ctx->plot->text(ctx,
 					     &plot_fstyle,
 					     x,
-					     y + (int)(height * 0.75 * scale),
+					     baseline,
 					     utf8_text,
 					     start_idx) != NSERROR_OK))
 				return false;
@@ -298,7 +306,7 @@ text_redraw(const char *utf8_text,
 			    (ctx->plot->text(ctx,
 					     &fstyle_hback,
 					     x,
-					     y + (int)(height * 0.75 * scale),
+					     baseline,
 					     utf8_text,
 					     endtxt_idx) != NSERROR_OK)) {
 				return false;
@@ -323,7 +331,7 @@ text_redraw(const char *utf8_text,
 					res = ctx->plot->text(ctx,
 							      &plot_fstyle,
 							      x,
-							      y + (int)(height * 0.75 * scale),
+							      baseline,
 							      utf8_text,
 							      utf8_len);
 					if (res != NSERROR_OK) {
@@ -343,7 +351,7 @@ text_redraw(const char *utf8_text,
 		res = ctx->plot->text(ctx,
 				      &plot_fstyle,
 				      x,
-				      y + (int) (height * 0.75 * scale),
+				      baseline,
 				      utf8_text,
 				      utf8_len);
 		if (res != NSERROR_OK) {
@@ -688,6 +696,21 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 		.fill_colour = *background_colour,
 	};
 	nserror res;
+	const char *gradient = html_paint_gradient(background->style);
+	struct rect whole = {
+		.x0 = x - (int) (box->border[LEFT].width * scale),
+		.y0 = y - (int) (box->border[TOP].width * scale),
+		.x1 = x + (int) ((box->padding[LEFT] + box->width +
+				box->padding[RIGHT]) * scale) +
+				(int) (box->border[RIGHT].width * scale),
+		.y1 = y + (int) ((box->padding[TOP] + box->height +
+				box->padding[BOTTOM]) * scale) +
+				(int) (box->border[BOTTOM].width * scale)
+	};
+	float radii[8];
+	bool round = html_paint_radii(box->style, unit_len_ctx,
+			whole.x1 - whole.x0, whole.y1 - whole.y0, scale, radii);
+	void *corners = NULL;
 
 	if (ctx->background_images == false)
 		return true;
@@ -824,11 +847,25 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 		if (nscss_color_is_transparent(bgcol) == false) {
 			*background_colour = nscss_color_to_ns(bgcol);
 			pstyle_fill_bg.fill_colour = *background_colour;
-			if (plot_colour) {
+			if (plot_colour && !round && gradient == NULL) {
 				res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
 				if (res != NSERROR_OK) {
 					return false;
 				}
+			}
+		}
+		if (round || gradient != NULL) {
+			/* The page is covered by the root element */
+			html_paint_background(background->style, unit_len_ctx,
+					box->parent == NULL ? &r : &whole,
+					radii, scale, plot_colour &&
+					!nscss_color_is_transparent(bgcol) ?
+					*background_colour : NS_TRANSPARENT,
+					ctx);
+			if (round && plot_content &&
+					port_paint.corners_start != NULL) {
+				corners = port_paint.corners_start(ctx,
+						&whole, radii);
 			}
 		}
 		/* and plot the image */
@@ -871,6 +908,10 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
 				content_redraw(background->background,
 						&bg_data, &r, ctx);
 			}
+		}
+		if (corners != NULL) {
+			port_paint.corners_end(ctx, corners);
+			corners = NULL;
 		}
 
 		/* only <tr> rows being clipped to child boxes loop */
@@ -918,6 +959,17 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 		.fill_colour = *background_colour,
 	};
 	nserror res;
+
+	const char *gradient = html_paint_gradient(box->style);
+	float radii[8];
+	bool round = html_paint_radii(box->style, unit_len_ctx, b.x1 - b.x0,
+			b.y1 - b.y0, scale, radii);
+
+	/* Only the ends of the first and the last line are round */
+	if (!first)
+		radii[0] = radii[1] = radii[6] = radii[7] = 0;
+	if (!last)
+		radii[2] = radii[3] = radii[4] = radii[5] = 0;
 
 	plot_content = (box->background != NULL);
 
@@ -990,12 +1042,18 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
 		*background_colour = nscss_color_to_ns(bgcol);
 		pstyle_fill_bg.fill_colour = *background_colour;
 
-		if (plot_colour) {
+		if (plot_colour && !round && gradient == NULL) {
 			res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
 			if (res != NSERROR_OK) {
 				return false;
 			}
 		}
+	}
+	if (round || gradient != NULL) {
+		html_paint_background(box->style, unit_len_ctx, &b, radii,
+				scale, plot_colour &&
+				!nscss_color_is_transparent(bgcol) ?
+				*background_colour : NS_TRANSPARENT, ctx);
 	}
 	/* and plot the image */
 	if (plot_content) {
@@ -1228,6 +1286,9 @@ static bool html_redraw_text_box(const html_content *html, struct box *box,
 			 x, y,
 			 clip,
 			 box->height,
+			 FIXTOFLT(css_unit_len2device_px(box->style,
+					 &html->unit_len_ctx, INTTOFIX(1),
+					 CSS_UNIT_EM)),
 			 scale,
 			 excluded,
 			 (struct content *)html,
@@ -1318,6 +1379,56 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 		colour current_background_color,
 		const struct redraw_context *ctx);
 
+/** Get height of letters in an inline box, from the top ones to the bottom */
+static float html_box_letters_height(const struct box *box,
+		const css_unit_ctx *unit_len_ctx)
+{
+	css_fixed size = css_unit_len2device_px(box->style, unit_len_ctx,
+			INTTOFIX(1), CSS_UNIT_EM);
+
+	return FIXTOFLT(size) * 1.18f;
+}
+
+/** Change the size and position of a picture by object-fit */
+static void html_object_fit(const struct box *box,
+		struct content_redraw_data *data)
+{
+	int width = content_get_width(box->object);
+	int height = content_get_height(box->object);
+	const char *fit;
+	lwc_string *text;
+	float x, y, ratio;
+
+	if (box->style == NULL || css_computed_object_fit(box->style, &text) !=
+			CSS_PAINT_SET || text == NULL || width <= 0 ||
+			height <= 0 || content_get_type(box->object) !=
+			CONTENT_IMAGE)
+		return;
+	fit = lwc_string_data(text);
+	x = (float) data->width / width;
+	y = (float) data->height / height;
+	ratio = strcmp(fit, "cover") == 0 ? max(x, y) : min(x, y);
+	if (strcmp(fit, "none") == 0 || (strcmp(fit, "scale-down") == 0 &&
+			ratio > data->scale))
+		ratio = data->scale;
+	width = width * ratio + 0.5f;
+	height = height * ratio + 0.5f;
+	data->x += (data->width - width) / 2;
+	data->y += (data->height - height) / 2;
+	data->width = width;
+	data->height = height;
+}
+
+/** Can the box have shadows and round corners? */
+static bool html_box_has_paint(const struct box *box)
+{
+	return box->style != NULL && box->type != BOX_TEXT &&
+			box->type != BOX_INLINE_END && box->type != BOX_BR &&
+			(box->type != BOX_INLINE || box->object ||
+			box->flags & IFRAME || box->flags & REPLACE_DIM ||
+			box->gadget != NULL);
+}
+
 /** Get opacity of a box as 0 to 256 */
 static int html_box_opacity(const struct box *box)
 {
@@ -1347,6 +1458,51 @@ static int html_box_opacity(const struct box *box)
 	}
 
 	return min(max(FIXTOINT(opacity * 256), 0), 256);
+}
+
+/** Remember a box which is drawn later in the stacking context */
+static bool html_redraw_add_stacked(const struct stacked_box *s)
+{
+	if (stacking->count == stacking->allocated) {
+		size_t n = stacking->allocated * 2 + 16;
+		struct stacked_box *more = realloc(stacking->boxes,
+				n * sizeof(*more));
+
+		if (more == NULL)
+			return false;
+		stacking->boxes = more;
+		stacking->allocated = n;
+	}
+	stacking->boxes[stacking->count++] = *s;
+	return true;
+}
+
+/** Add boxes which stay in the window, nothing around clips them
+ *
+ * \param root  Root box of the page
+ */
+static bool html_redraw_add_fixed(const struct stacked_box *root)
+{
+	for (struct box *f = root->box->next_fixed; f != NULL;
+			f = f->next_fixed) {
+		struct stacked_box s = *root;
+		int x, y;
+
+		s.box = f;
+		s.z_index = html_box_fixed_z_index(f);
+		s.opacity = html_box_opacity(f);
+		for (const struct box *b = f->parent; b != NULL;
+				b = b->parent)
+			s.opacity = s.opacity * html_box_opacity(b) / 256;
+		if (s.z_index < 0 || s.opacity == 0)
+			continue;
+		box_coords(f, &x, &y);
+		s.x_parent = root->x_parent + x - f->x;
+		s.y_parent = root->y_parent + y - f->y;
+		if (!html_redraw_add_stacked(&s))
+			return false;
+	}
+	return true;
 }
 
 /** Draw a box with its own stacking context */
@@ -1384,6 +1540,9 @@ static bool html_redraw_box_stack(const html_content *html,
 		port_opacity = port_opacity * s->opacity / 256;
 	result = html_redraw_box_now(html, s->box, s->x_parent, s->y_parent,
 			&s->clip, scale, s->background_colour, ctx);
+
+	if (result && s->box->parent == NULL)
+		result = html_redraw_add_fixed(s);
 
 	/* From the lowest, equal ones in the order of the document */
 	while (result && context.count > 0) {
@@ -1449,20 +1608,12 @@ bool html_redraw_box(const html_content *html, struct box *box,
 	if (opacity == 0)
 		return true;
 
-	if (stacking != NULL && s.z_index > 0) {
-		if (stacking->count == stacking->allocated) {
-			size_t n = stacking->allocated * 2 + 16;
-			struct stacked_box *more = realloc(stacking->boxes,
-					n * sizeof(*more));
-
-			if (more == NULL)
-				return false;
-			stacking->boxes = more;
-			stacking->allocated = n;
-		}
-		stacking->boxes[stacking->count++] = s;
+	/* It is drawn with the window, unless it is under the page */
+	if ((box->flags & IS_FIXED) && html_box_fixed_z_index(box) >= 0)
 		return true;
-	}
+
+	if (stacking != NULL && s.z_index > 0)
+		return html_redraw_add_stacked(&s);
 
 	if (stacking == NULL || opacity != 256 || html_box_is_stacking(box))
 		return html_redraw_box_stack(html, &s, scale, ctx);
@@ -1492,7 +1643,10 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 	enum css_overflow_e overflow_y = CSS_OVERFLOW_VISIBLE;
 	dom_exception exc;
 	dom_html_element_type tag_type;
-
+	struct rect edge;
+	float radii[8];
+	bool round = false;
+	void *corners = NULL;
 
 	if (html_redraw_printing && (box->flags & PRINTED))
 		return true;
@@ -1603,6 +1757,31 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 					margin_bottom > r.y1 ?
 					y + padding_height + border_bottom +
 					margin_bottom : r.y1;
+		}
+	}
+
+	/* shadows are outside of the box, under everything in it */
+	if (html_box_has_paint(box) && box->parent != NULL &&
+			css_computed_visibility(box->style) !=
+			CSS_VISIBILITY_HIDDEN) {
+		int extent = html_paint_shadow_extent(box->style,
+				&html->unit_len_ctx, scale);
+
+		edge.x0 = x - border_left;
+		edge.y0 = y - border_top;
+		edge.x1 = x + padding_width + border_right;
+		edge.y1 = y + padding_height + border_bottom;
+		round = html_paint_radii(box->style, &html->unit_len_ctx,
+				edge.x1 - edge.x0, edge.y1 - edge.y0, scale,
+				radii);
+		if (extent > 0 && clip->y1 >= edge.y0 - extent &&
+				edge.y1 + extent >= clip->y0 &&
+				clip->x1 >= edge.x0 - extent &&
+				edge.x1 + extent >= clip->x0) {
+			if (plot->clip(ctx, clip) != NSERROR_OK)
+				return false;
+			html_paint_shadows(box->style, &html->unit_len_ctx,
+					&edge, radii, scale, false, ctx);
 		}
 	}
 
@@ -1761,6 +1940,10 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 					&current_background_color, bg_box,
 					&html->unit_len_ctx, ctx))
 				return false;
+			if (html_box_has_paint(box) && box->parent != NULL)
+				html_paint_shadows(box->style,
+						&html->unit_len_ctx, &edge,
+						radii, scale, true, ctx);
 			/* restore previous graphics window */
 			if (ctx->plot->clip(ctx, &r) != NSERROR_OK)
 				return false;
@@ -1778,7 +1961,9 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 	       box->gadget->type == GADGET_TEXTBOX ||
 	       box->gadget->type == GADGET_PASSWORD))) &&
 	    (border_top || border_right || border_bottom || border_left)) {
-		if (!html_redraw_borders(box, x_parent, y_parent,
+		if (!(round && html_paint_borders(box, &html->unit_len_ctx,
+				&edge, scale, ctx)) &&
+				!html_redraw_borders(box, x_parent, y_parent,
 				padding_width, padding_height, &r,
 				scale, ctx))
 			return false;
@@ -1799,11 +1984,16 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 		int ib_y = y;
 		int ib_p_width;
 		int ib_b_left, ib_b_right;
+		/* The height is that of the line, only letters are covered */
+		int spare = max((height - html_box_letters_height(box,
+				&html->unit_len_ctx) * scale) / 2, 0);
 
 		b.x0 = x - border_left;
 		b.x1 = x + padding_width + border_right;
 		b.y0 = y - border_top;
 		b.y1 = y + padding_height + border_bottom;
+		b.y0 += spare;
+		b.y1 -= spare;
 
 		p.x0 = b.x0 < r.x0 ? r.x0 : b.x0;
 		p.x1 = b.x1 < r.x1 ? b.x1 : r.x1;
@@ -1852,6 +2042,8 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 				b.y0 = ib_y - border_top - padding_top;
 				b.y1 = ib_y + padding_height - padding_top +
 						border_bottom;
+				b.y0 += spare;
+				b.y1 -= spare;
 
 				p.x0 = b.x0 < r.x0 ? r.x0 : b.x0;
 				p.y0 = b.y0 < r.y0 ? r.y0 : b.y0;
@@ -1975,9 +2167,29 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 		if (need_clip &&
 		    (box->type == BOX_BLOCK ||
 		     box->type == BOX_INLINE_BLOCK ||
+		     box->type == BOX_FLEX ||
+		     box->type == BOX_INLINE_FLEX ||
 		     box->type == BOX_TABLE_CELL || box->object)) {
 			if (ctx->plot->clip(ctx, &r) != NSERROR_OK)
 				return false;
+		}
+
+		/* contents do not go out of round corners */
+		if (need_clip && round && port_paint.corners_start != NULL) {
+			const int widths[4] = {
+				border_left, border_top,
+				border_right, border_bottom
+			};
+			/* sides next to x and y of each corner */
+			static const int side[8] = { 0, 1, 2, 1, 2, 3, 0, 3 };
+
+			rect.x0 = x;
+			rect.y0 = y;
+			rect.x1 = x + padding_width;
+			rect.y1 = y + padding_height;
+			for (int i = 0; i < 8; i++)
+				radii[i] = max(radii[i] - widths[side[i]], 0);
+			corners = port_paint.corners_start(ctx, &rect, radii);
 		}
 	}
 
@@ -2013,6 +2225,7 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 		obj_data.scale = scale;
 		obj_data.repeat_x = false;
 		obj_data.repeat_y = false;
+		html_object_fit(box, &obj_data);
 
 		if (content_get_type(box->object) == CONTENT_HTML) {
 			obj_data.x /= scale;
@@ -2109,9 +2322,14 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 	}
 
 	if (box->type == BOX_BLOCK || box->type == BOX_INLINE_BLOCK ||
-			box->type == BOX_TABLE_CELL || box->type == BOX_INLINE)
+			box->type == BOX_TABLE_CELL || box->type == BOX_INLINE ||
+			box->type == BOX_FLEX ||
+			box->type == BOX_INLINE_FLEX)
 		if (ctx->plot->clip(ctx, clip) != NSERROR_OK)
 			return false;
+
+	if (corners != NULL)
+		port_paint.corners_end(ctx, corners);
 
 	/* list marker */
 	if (box->list_marker) {
@@ -2165,7 +2383,8 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
 	}
 
 	if (box->type == BOX_BLOCK || box->type == BOX_INLINE_BLOCK ||
-	    box->type == BOX_TABLE_CELL || box->type == BOX_INLINE) {
+	    box->type == BOX_TABLE_CELL || box->type == BOX_INLINE ||
+	    box->type == BOX_FLEX || box->type == BOX_INLINE_FLEX) {
 		if (ctx->plot->clip(ctx, clip) != NSERROR_OK)
 			return false;
 	}
@@ -2199,6 +2418,7 @@ bool html_redraw(struct content *c, struct content_redraw_data *data,
 
 	box = html->layout;
 	assert(box);
+	html_place_fixed(html);
 
 	/* The select menu needs special treating because, when opened, it
 	 * reaches beyond its layout box.

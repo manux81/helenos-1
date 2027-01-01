@@ -17,6 +17,7 @@
 #include <time.h>
 #include <sys/time.h>
 #include <deskcfg.h>
+#include <fibril.h>
 #include <settings.h>
 #include <toaru/frame.h>
 #include <toaru/graphics.h>
@@ -33,10 +34,16 @@
 #define TERMINAL      "/app/terminal"
 #define AGENTS        "/app/agents"
 #define STARTUP       "/app/startup session"
+#define STARTUP_SOUND "/app/startup sound"
+#define PIECES        "/app/pieces"
 #define SETTINGS      "/app/lua -g /usr/share/lua/settings.lua"
+#define ABOUT         "/app/lua -g /usr/share/lua/about.lua"
 
 #define PANEL_HEIGHT  32
 #define MAX_TASKS     16
+
+/** Free space at sides of rows with volumes */
+#define VOLUME_PAD    16
 
 #define DOCK_GAP      10
 #define DOCK_WIDTH    (dock_icon + 40)
@@ -61,6 +68,7 @@ static struct TT_Font *bold;
 enum {
 	bar_helenos,
 	bar_clock,
+	bar_sound,
 	bar_app,
 	/** The first menu of the application */
 	bar_menus,
@@ -88,6 +96,37 @@ static char *active_menu;
 
 /** Programs for developers, opened from the dock */
 static struct MenuList *devel_menu;
+
+/** Most programs in the menu with volumes */
+#define SOUND_PROGRAMS 8
+
+/** Row in the menu with volumes */
+typedef struct {
+	struct MenuEntry;
+	/** Name for the sound server, empty for everything */
+	char name[160];
+	sound_volume_t volume;
+	/** Loudness which is drawn */
+	float meter;
+	/** The user has changed the volume, the server does not know it yet */
+	bool changed;
+} volume_row_t;
+
+/** Sound, a fibril of its own asks the server so that nobody waits for it */
+static struct {
+	/** There is something which can play */
+	bool present;
+	/** It has to be drawn again */
+	bool redraw;
+	/** Volume of everything and of programs, the first @c count are used */
+	volume_row_t rows[1 + SOUND_PROGRAMS];
+	int count;
+	struct MenuList *menu;
+} sound = { .count = 1 };
+
+static void sound_icon_draw(int);
+static void sound_menu_make(void);
+static bool menu_is_open(struct MenuList *);
 
 static struct toaru_wm_window tasks[MAX_TASKS];
 static int ntasks;
@@ -182,6 +221,7 @@ static void panel_layout(void)
 {
 	char longest[32];
 	int x = 6;
+	int right;
 
 	/* The longest date, so that the item does not move as time passes */
 	tt_set_size(font, 13);
@@ -190,9 +230,12 @@ static void panel_layout(void)
 	    ":00" : "", config.clock_12h ? " AM" : "");
 	bar[bar_clock].width = tt_string_width(font, longest) + 24;
 	bar[bar_clock].x = panel->width - bar[bar_clock].width - 6;
+	bar[bar_sound].width = sound.present ? 34 : 0;
+	bar[bar_sound].x = bar[bar_clock].x - bar[bar_sound].width;
+	right = bar[bar_sound].x;
 
 	for (int i = 0; i < bar_count; i++) {
-		if (i == bar_clock)
+		if (i == bar_clock || i == bar_sound)
 			continue;
 		tt_set_size(bar_font(i), 13);
 		bar[i].x = x;
@@ -201,7 +244,7 @@ static void panel_layout(void)
 		x += bar[i].width + (i == bar_helenos ? 9 : 0);
 
 		/* Menus that do not fit are left out */
-		if (x > bar[bar_clock].x)
+		if (x > right)
 			bar[i].width = 0;
 	}
 }
@@ -242,6 +285,11 @@ static void panel_draw(void)
 			    "%H:%M:%S" : "%H:%M", tm);
 			tt_draw_string(panel_ctx, f, x + (bar[i].width -
 			    tt_string_width(f, str)) / 2, 20, str, text);
+			continue;
+		}
+
+		if (i == bar_sound) {
+			sound_icon_draw(x + 7);
 			continue;
 		}
 
@@ -567,6 +615,247 @@ static struct MenuEntryVTable clock_vtable = {
 };
 
 /*
+ * Volume in the panel
+ */
+
+/** Draw how loud it is. */
+static void sound_icon_draw(int x)
+{
+	const sound_volume_t *v = &sound.rows[0].volume;
+	const uint32_t color = sound.rows[0].meter > 0.02f ?
+	    THEME_OPAQUE(THEME_ACCENT) : THEME_OPAQUE(THEME_TEXT);
+
+	(void) toaru_vec_icon(panel_ctx, v->mute || v->percent == 0 ? "mute" :
+	    "sound", x, 6, 20, color);
+}
+
+/** Get text which the user understands from the name of a source. */
+static const char *volume_title(const volume_row_t *row)
+{
+	const char *colon = strchr(row->name, ':');
+	const char *slash = strrchr(row->name, '/');
+
+	if (row->name[0] == '\0')
+		return "Volume";
+	/* Some programs are called as the file which they play */
+	if (slash != NULL && slash[1] != '\0')
+		return slash + 1;
+	return colon != NULL ? colon + 1 : row->name;
+}
+
+static void volume_render(gfx_context_t *ctx, struct MenuEntry *self,
+    int offset)
+{
+	volume_row_t *row = (volume_row_t *)self;
+	int track = ctx->width - 2 * VOLUME_PAD;
+	int level = track * (int)row->volume.percent / 100;
+	int meter = level * row->meter;
+	uint32_t text = THEME_OPAQUE(THEME_TEXT);
+	uint32_t dim = THEME_OPAQUE(THEME_TEXT_DIM);
+	uint32_t off = THEME_OPAQUE(THEME_BORDER);
+	uint32_t on = THEME_ALPHA(THEME_ACCENT, row->volume.mute ? 0x40 : 0x80);
+	uint32_t live = THEME_OPAQUE(THEME_ACCENT);
+	char percent[16];
+
+	self->offset = offset;
+	(void) snprintf(percent, sizeof(percent), "%u%%", row->volume.percent);
+	tt_set_size(font, 13);
+	tt_draw_string(ctx, font, VOLUME_PAD, offset + 18, volume_title(row),
+	    row->volume.mute ? dim : text);
+	tt_draw_string(ctx, font, ctx->width - VOLUME_PAD -
+	    tt_string_width(font, percent), offset + 18, percent, dim);
+
+	toaru_vec_box(ctx, VOLUME_PAD, offset + 31, track, 6, 3, off, off);
+	if (level > 5)
+		toaru_vec_box(ctx, VOLUME_PAD, offset + 31, level, 6, 3, on, on);
+	/* What is heard now */
+	if (meter > 5 && !row->volume.mute)
+		toaru_vec_box(ctx, VOLUME_PAD, offset + 31, meter, 6, 3, live,
+		    live);
+	toaru_vec_box(ctx, VOLUME_PAD + level - 7, offset + 27, 14, 14, 7, text,
+	    text);
+}
+
+static void volume_change(volume_row_t *row, int percent)
+{
+	percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+	if (percent == (int)row->volume.percent && !row->volume.mute)
+		return;
+	row->volume.percent = percent;
+	row->volume.mute = false;
+	row->changed = true;
+	sound.redraw = true;
+}
+
+/** Change the volume by the wheel, which scrolls naturally. */
+static bool volume_scroll(volume_row_t *row, unsigned buttons)
+{
+	int percent = row->volume.percent;
+
+	if (buttons & YUTANI_MOUSE_SCROLL_UP)
+		volume_change(row, percent + 5);
+	else if (buttons & YUTANI_MOUSE_SCROLL_DOWN)
+		volume_change(row, percent - 5);
+	else
+		return false;
+	return true;
+}
+
+static int volume_mouse(struct MenuEntry *self,
+    struct yutani_msg_window_mouse_event *me)
+{
+	volume_row_t *row = (volume_row_t *)self;
+	int track = self->width - 2 * VOLUME_PAD;
+
+	if (volume_scroll(row, me->buttons))
+		return 1;
+	if (!(me->buttons & YUTANI_MOUSE_BUTTON_LEFT) || track <= 0)
+		return 0;
+	volume_change(row, (me->new_x - VOLUME_PAD) * 100 / track);
+	return 1;
+}
+
+static struct MenuEntryVTable volume_vtable = {
+	.methods = 5,
+	.renderer = volume_render,
+	.mouse_event = volume_mouse
+};
+
+static void mute_toggle(struct MenuEntry *self)
+{
+	volume_row_t *row = &sound.rows[0];
+
+	row->volume.mute = !row->volume.mute;
+	row->changed = true;
+	sound.redraw = true;
+}
+
+/** Make the menu, rows belong to us and not to it. */
+static void sound_menu_make(void)
+{
+	const bool mute = sound.rows[0].volume.mute;
+	node_t *node;
+
+	if (sound.menu == NULL)
+		sound.menu = menu_create();
+	while ((node = list_pop(sound.menu->entries)) != NULL) {
+		struct MenuEntry *entry = node->value;
+
+		if (entry->vtable != &volume_vtable)
+			menu_free_entry(entry);
+		free(node);
+	}
+	for (int i = 0; i < sound.count; i++) {
+		volume_row_t *row = &sound.rows[i];
+
+		row->_type = MenuEntry_Slider;
+		row->height = 48;
+		row->rwidth = 260;
+		row->vtable = &volume_vtable;
+		menu_insert(sound.menu, (struct MenuEntry *)row);
+		if (i == 0 && sound.count > 1)
+			menu_insert(sound.menu, menu_create_separator());
+	}
+	menu_insert(sound.menu, menu_create_separator());
+	menu_insert(sound.menu, menu_create_normal(mute ? "sound" : "mute", "",
+	    mute ? "Turn Sound On" : "Mute", mute_toggle));
+	menu_insert(sound.menu, menu_create_normal("music",
+	    "/app/lua -g /usr/share/lua/music.lua", "Music", menu_launch));
+	menu_insert(sound.menu, menu_create_normal("config",
+	    SETTINGS " sound", "Sound Settings...", menu_launch));
+	bar[bar_sound].menu = sound.menu;
+}
+
+/** Ask the server about one row, and tell it what the user wants. */
+static bool sound_row_update(volume_row_t *row)
+{
+	const char *name = row->name[0] != '\0' ? row->name : NULL;
+	sound_volume_t now;
+	float high;
+
+	if (row->changed) {
+		row->changed = false;
+		(void) sound_set_volume(name, row->volume.percent,
+		    row->volume.mute);
+		if (name == NULL) {
+			char text[16];
+
+			(void) snprintf(text, sizeof(text), "%u",
+			    row->volume.percent);
+			(void) deskcfg_save_value("sound.volume", text);
+		}
+	}
+	if (sound_get_volume(name, &now) != EOK)
+		return false;
+	high = now.peak / 1000.0f;
+	if (high < row->meter * 0.7f)
+		high = row->meter * 0.7f;
+	if (high < 0.01f)
+		high = 0;
+	if (high != row->meter || (!row->changed &&
+	    (now.percent != row->volume.percent ||
+	    now.mute != row->volume.mute)))
+		sound.redraw = true;
+	row->meter = high;
+	/* The user may have moved it while we waited */
+	if (!row->changed)
+		row->volume = now;
+	return true;
+}
+
+/** Find programs which play, the menu is not open. */
+static void sound_find_programs(void)
+{
+	char **names;
+	size_t count;
+	int used = 1;
+
+	if (sound_programs(&names, &count) != EOK)
+		return;
+	for (size_t i = 0; i < count; i++) {
+		if (used <= SOUND_PROGRAMS) {
+			volume_row_t *row = &sound.rows[used++];
+
+			if (strcmp(row->name, names[i]) != 0) {
+				row->meter = 0;
+				row->changed = false;
+			}
+			(void) snprintf(row->name, sizeof(row->name), "%s",
+			    names[i]);
+		}
+		free(names[i]);
+	}
+	free(names);
+	if (!menu_is_open(sound.menu))
+		sound.count = used;
+}
+
+/** Watch the sound server all the time. */
+static errno_t sound_watch(void *arg)
+{
+	while (true) {
+		bool open = menu_is_open(sound.menu);
+		bool present;
+
+		if (!open)
+			sound_find_programs();
+		present = sound_row_update(&sound.rows[0]);
+		for (int i = 1; i < sound.count; i++) {
+			if (!sound_row_update(&sound.rows[i]))
+				sound.rows[i].meter = 0;
+		}
+		if (present != sound.present) {
+			sound.present = present;
+			bar_changed = true;
+		}
+		/* The meter moves while somebody looks at it */
+		fibril_usleep(open ? 60000 : sound.rows[0].meter > 0 ?
+		    300000 : 1000000);
+	}
+	return EOK;
+}
+
+/*
  * Events
  */
 
@@ -598,8 +887,12 @@ static int bar_open(void)
 
 static void menu_toggle(int i)
 {
-	struct MenuList *menu = bar[i].menu;
+	struct MenuList *menu;
 	int w, h, x;
+
+	if (i == bar_sound && !menu_is_open(sound.menu))
+		sound_menu_make();
+	menu = bar[i].menu;
 
 	menus_close(i);
 	if (menu == NULL)
@@ -624,6 +917,9 @@ static bool panel_mouse(struct yutani_msg_window_mouse_event *me)
 	int open = bar_open();
 
 	bar_hover = item;
+
+	if (item == bar_sound && volume_scroll(&sound.rows[0], me->buttons))
+		return true;
 
 	if (me->command == YUTANI_MOUSE_EVENT_DOWN) {
 		if (item >= 0)
@@ -790,9 +1086,13 @@ static void plain_text(char *text)
 	}
 }
 
-/** Make menus of the application, see display_window_set_menu(). */
-static void bar_parse(char *text)
+/** Make menus of the application, see display_window_set_menu().
+ *
+ * @return Item "About", which is not in any menu, or NULL
+ */
+static struct MenuEntry *bar_parse(char *text)
 {
+	struct MenuEntry *about = NULL;
 	struct MenuList *menu = NULL;
 	int number = 0;
 
@@ -803,7 +1103,7 @@ static void bar_parse(char *text)
 
 		if (*line == '=') {
 			if (bar_count == bar_max)
-				return;
+				return about;
 			menu = menu_create();
 			bar[bar_count].menu = menu;
 			snprintf(bar[bar_count].label,
@@ -837,7 +1137,39 @@ static void bar_parse(char *text)
 			menu_update_shortcut(entry, shortcut);
 		if (strchr(flags, 'd') != NULL)
 			menu_update_enabled(entry, 0);
+		/* It belongs to the menu with the name of the application */
+		if (strncmp(line, "About ", 6) == 0 && about == NULL) {
+			about = entry;
+			continue;
+		}
 		menu_insert(menu, entry);
+	}
+	return about;
+}
+
+/** Remove separators and menus that were left without their items. */
+static void bar_tidy(void)
+{
+	for (int i = bar_menus; i < bar_count; i++) {
+		list_t *entries = bar[i].menu->entries;
+
+		while (entries->tail != NULL &&
+		    ((struct MenuEntry *) entries->tail->value)->_type ==
+		    MenuEntry_Separator) {
+			node_t *node = list_pop(entries);
+
+			menu_free_entry(node->value);
+			free(node);
+		}
+		if (entries->length > 0)
+			continue;
+		free(bar[i].menu->entries);
+		free(bar[i].menu);
+		for (int k = i; k + 1 < bar_count; k++)
+			bar[k] = bar[k + 1];
+		bar_count--;
+		bar[bar_count].menu = NULL;
+		i--;
 	}
 }
 
@@ -882,6 +1214,7 @@ static void active_update(void)
 /** Make the part of the panel which belongs to the application. */
 static void bar_update(void)
 {
+	struct MenuEntry *about = NULL;
 	struct MenuList *menu;
 	char *text;
 
@@ -896,21 +1229,39 @@ static void bar_update(void)
 	bar_count = bar_menus;
 	bar_changed = false;
 
+	text = active_menu != NULL ? strdup(active_menu) : NULL;
+	if (text != NULL)
+		about = bar_parse(text);
+	free(text);
+	bar_tidy();
+
 	menu = menu_create();
 	bar[bar_app].menu = menu;
 	if (active == 0) {
 		desktop_menu(menu);
 	} else {
+		if (about == NULL && strncmp(bar[bar_app].label, "About ",
+		    6) != 0) {
+			char action[160];
+			char label[80];
+
+			snprintf(action, sizeof(action), ABOUT " %s",
+			    bar[bar_app].label);
+			snprintf(label, sizeof(label), "About %s",
+			    bar[bar_app].label);
+			about = menu_create_normal("info", action, label,
+			    menu_launch);
+		}
+		if (about != NULL) {
+			menu_insert(menu, about);
+			menu_insert(menu, menu_create_separator());
+		}
 		menu_insert(menu, menu_create_normal("down", "", "Minimize",
 		    app_minimize));
 		menu_insert(menu, menu_create_normal("close", "",
 		    "Close Window", app_close));
 	}
 
-	text = active_menu != NULL ? strdup(active_menu) : NULL;
-	if (text != NULL)
-		bar_parse(text);
-	free(text);
 	panel_layout();
 }
 
@@ -1072,13 +1423,22 @@ int main(int argc, char *argv[])
 	/* The prompt is a program of its own, it can fail without us */
 	if (toaru_run(AGENTS) != 0)
 		printf("toarudesk: cannot start '%s'\n", AGENTS);
+	if (toaru_run(PIECES) != 0)
+		printf("toarudesk: cannot start '%s'\n", PIECES);
+	if (toaru_run(STARTUP_SOUND) != 0)
+		printf("toarudesk: cannot start '%s'\n", STARTUP_SOUND);
 	if (toaru_run(STARTUP) != 0)
 		printf("toarudesk: cannot start '%s'\n", STARTUP);
+
+	fid_t watch = fibril_create(sound_watch, NULL);
+
+	if (watch != 0)
+		fibril_add_ready(watch);
 
 	while (true) {
 		bool redraw = false;
 
-		if (toaru_wait(250)) {
+		if (toaru_wait(menu_is_open(sound.menu) ? 50 : 250)) {
 			yutani_msg_t *m = yutani_poll(yctx);
 
 			while (m != NULL) {
@@ -1136,6 +1496,13 @@ int main(int argc, char *argv[])
 			last = now;
 			if (clockmenu->window != NULL)
 				menu_force_redraw(clockmenu);
+		}
+
+		if (sound.redraw) {
+			sound.redraw = false;
+			if (menu_is_open(sound.menu))
+				menu_force_redraw(sound.menu);
+			redraw = true;
 		}
 
 		if (redraw)

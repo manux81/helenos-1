@@ -48,6 +48,7 @@
 #include "netsurf/keypress.h"
 #include "netsurf/layout.h"
 #include "netsurf/misc.h"
+#include "netsurf/window.h"
 #include "content/hlcache.h"
 #include "content/content_factory.h"
 #include "content/textsearch.h"
@@ -185,7 +186,8 @@ html_proceed_to_done(html_content *html)
 }
 
 
-static void html_get_dimensions(html_content *htmlc)
+/* exported function documented in html/private.h */
+void html_get_dimensions(html_content *htmlc)
 {
 	css_fixed device_dpi = nscss_screen_dpi;
 	unsigned f_size;
@@ -349,17 +351,27 @@ void html_finish_conversion(html_content *htmlc)
 		return;
 	}
 
-	/* If we already have a selection context, then we have already
-	 * "finished" conversion.  We can get here twice if e.g. some JS
-	 * adds a new stylesheet, and the stylesheet gets added after
-	 * the HTML content is initially finished.
+	/* We can get here twice if e.g. some JS adds a new stylesheet, and
+	 * the stylesheet gets added after the HTML content is initially
+	 * finished.
 	 *
 	 * Boxes which exist already are made again by another way.
 	 */
-	if (htmlc->select_ctx != NULL) {
+	if (htmlc->finishing) {
 		html_rebuild_later(htmlc, true);
 		return;
 	}
+	htmlc->finishing = true;
+
+	/* fire a simple event named load at the Document's Window
+	 * object, but with its target set to the Document object (and
+	 * the currentTarget set to the Window object)
+	 */
+	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
+			"load", NULL);
+
+	/* Scripts could need boxes until now, these are for the window */
+	html_leave_early(htmlc);
 
 	/* create new css selection context */
 	error = html_css_new_selection_context(htmlc, &htmlc->select_ctx);
@@ -370,12 +382,17 @@ void html_finish_conversion(html_content *htmlc)
 	}
 	html_announce_fonts(htmlc);
 
-	/* fire a simple event named load at the Document's Window
-	 * object, but with its target set to the Document object (and
-	 * the currentTarget set to the Window object)
-	 */
-	(void) js_send_event(htmlc->jsthread, (dom_node *) htmlc->document,
-			"load", NULL);
+	/* Retrieve forms from parser */
+	htmlc->forms = html_forms_get_forms(htmlc->encoding,
+			(dom_html_document *) htmlc->document);
+	for (struct form *f = htmlc->forms; f != NULL; f = f->prev) {
+		error = html_resolve_form(htmlc, f);
+		if (error != NSERROR_OK) {
+			content_broadcast_error(&htmlc->base, error, NULL);
+			content_set_error(&htmlc->base);
+			return;
+		}
+	}
 
 	/* convert dom tree to box tree */
 	NSLOG(netsurf, INFO, "DOM to box (%p)", htmlc);
@@ -477,6 +494,14 @@ html_create_html_data(html_content *c, const http_parameter *params)
 	c->object_list = NULL;
 	c->forms = NULL;
 	c->imagemaps = NULL;
+	c->direct_sheets = NULL;
+	c->changes = 0;
+	c->asked_style = NULL;
+	c->asked_node = NULL;
+	c->early = false;
+	c->early_old = false;
+	c->early_time = 0;
+	c->finishing = false;
 	c->bw = NULL;
 	c->frameset = NULL;
 	c->iframe = NULL;
@@ -864,8 +889,6 @@ bool
 html_begin_conversion(html_content *htmlc)
 {
 	dom_node *html;
-	nserror ns_error;
-	struct form *f;
 	dom_exception exc; /* returned by libdom functions */
 	dom_string *node_name = NULL;
 	dom_hubbub_error error;
@@ -975,19 +998,6 @@ html_begin_conversion(html_content *htmlc)
 	}
 	dom_string_unref(node_name);
 
-	/* Retrieve forms from parser */
-	htmlc->forms = html_forms_get_forms(htmlc->encoding,
-			(dom_html_document *) htmlc->document);
-	for (f = htmlc->forms; f != NULL; f = f->prev) {
-		ns_error = html_resolve_form(htmlc, f);
-		if (ns_error != NSERROR_OK) {
-			content_broadcast_error(&htmlc->base, ns_error, NULL);
-
-			dom_node_unref(html);
-			return false;
-		}
-	}
-
 	dom_node_unref(html);
 
 	if (htmlc->base.active == 0) {
@@ -1043,26 +1053,73 @@ static void html_stop(struct content *c)
 }
 
 
-/**
- * Reformat a CONTENT_HTML to a new width.
- */
-
-static void html_reformat(struct content *c, int width, int height)
+/* exported function documented in html/private.h */
+void html_place_fixed(html_content *htmlc)
 {
-	html_content *htmlc = (html_content *) c;
-	struct box *layout;
-	uint64_t ms_before;
-	uint64_t ms_after;
-	uint64_t ms_interval;
-	bool resized = htmlc->had_initial_layout &&
-			(c->available_width != htmlc->last_width ||
-			height != htmlc->last_height);
+	struct browser_window *bw = htmlc->bw;
+	int scroll_x = 0, scroll_y = 0;
 
-	nsu_getmonotonic_ms(&ms_before);
-	htmlc->last_width = c->available_width;
-	htmlc->last_height = height;
+	if (htmlc->layout == NULL || htmlc->layout->next_fixed == NULL) {
+		return;
+	}
+	if (bw != NULL && bw->window != NULL) {
+		(void) guit->window->get_scroll(bw->window, &scroll_x,
+				&scroll_y);
+	} else if (bw != NULL) {
+		scroll_x = scrollbar_get_offset(bw->scroll_x);
+		scroll_y = scrollbar_get_offset(bw->scroll_y);
+	}
+
+	for (struct box *f = htmlc->layout->next_fixed; f != NULL;
+			f = f->next_fixed) {
+		int x, y;
+
+		box_coords(f, &x, &y);
+		f->x += f->fixed_x + scroll_x - x;
+		f->y += f->fixed_y + scroll_y - y;
+	}
+}
+
+
+/* documented in netsurf_port.h */
+bool port_fixed_area(struct browser_window *bw, unsigned index,
+		struct rect *area)
+{
+	html_content *htmlc;
+	struct box *f;
+
+	if (bw == NULL || bw->current_content == NULL ||
+			content_get_type(bw->current_content) != CONTENT_HTML) {
+		return false;
+	}
+	htmlc = (html_content *) hlcache_handle_get_content(
+			bw->current_content);
+	f = htmlc->layout != NULL ? htmlc->layout->next_fixed : NULL;
+	while (f != NULL && index-- > 0) {
+		f = f->next_fixed;
+	}
+	if (f == NULL) {
+		return false;
+	}
+
+	/* With shadows */
+	area->x0 = f->fixed_x + f->descendant_x0 - 32;
+	area->y0 = f->fixed_y + f->descendant_y0 - 32;
+	area->x1 = f->fixed_x + f->descendant_x1 + 32;
+	area->y1 = f->fixed_y + f->descendant_y1 + 32;
+	return true;
+}
+
+
+/* exported function documented in html/private.h */
+void html_layout(html_content *htmlc, int width, int height)
+{
+	struct content *c = &htmlc->base;
+	struct box *layout;
 
 	htmlc->reflowing = true;
+	htmlc->window_width = width;
+	htmlc->window_height = height;
 
 	htmlc->unit_len_ctx.viewport_width = css_unit_device2css_px(
 			INTTOFIX(width), htmlc->unit_len_ctx.device_dpi);
@@ -1089,10 +1146,32 @@ static void html_reformat(struct content *c, int width, int height)
 	if (c->height < layout->y + layout->descendant_y1)
 		c->height = layout->y + layout->descendant_y1;
 
-	selection_reinit(htmlc->sel);
-
 	htmlc->reflowing = false;
 	htmlc->had_initial_layout = true;
+	html_place_fixed(htmlc);
+}
+
+
+/**
+ * Reformat a CONTENT_HTML to a new width.
+ */
+
+static void html_reformat(struct content *c, int width, int height)
+{
+	html_content *htmlc = (html_content *) c;
+	uint64_t ms_before;
+	uint64_t ms_after;
+	uint64_t ms_interval;
+	bool resized = htmlc->had_initial_layout &&
+			(c->available_width != htmlc->last_width ||
+			height != htmlc->last_height);
+
+	nsu_getmonotonic_ms(&ms_before);
+	htmlc->last_width = c->available_width;
+	htmlc->last_height = height;
+
+	html_layout(htmlc, width, height);
+	selection_reinit(htmlc->sel);
 
 	/* calculate next reflow time at three times what it took to reflow */
 	nsu_getmonotonic_ms(&ms_after);
@@ -1148,6 +1227,7 @@ void port_scrolled(struct browser_window *bw)
 	}
 	htmlc = (html_content *) hlcache_handle_get_content(
 			bw->current_content);
+	html_place_fixed(htmlc);
 	js_post_event(htmlc->jsthread, (dom_node *) htmlc->document, "scroll",
 			NULL);
 }
@@ -1183,6 +1263,9 @@ void html__redraw_a_box(struct html_content *html, struct box *box)
 {
 	int x, y;
 
+	if (html->early) {
+		return;
+	}
 	box_coords(box, &x, &y);
 
 	content__request_redraw((struct content *)html, x, y,
@@ -1259,6 +1342,8 @@ static void html_destroy(struct content *c)
 	NSLOG(netsurf, INFO, "content %p", c);
 
 	html_rebuild_cancel(html);
+	html_forget_asked_style(html);
+	html_leave_early(html);
 
 	/* If we're still converting a layout, cancel it */
 	if (html->box_conversion_context != NULL) {
@@ -1334,7 +1419,7 @@ static void html_destroy(struct content *c)
 
 	/* Destroy selection context */
 	if (html->select_ctx != NULL) {
-		css_select_ctx_destroy(html->select_ctx);
+		html_css_free_selection_context(html, html->select_ctx);
 		html->select_ctx = NULL;
 	}
 
@@ -1576,13 +1661,82 @@ html_get_contextual_content(struct content *c, int x, int y,
 
 
 /**
- * Scroll deepest thing within the content which can be scrolled at given point
+ * Scroll the innermost box at a point which can be moved.
  *
- * \param c	html content to look inside
- * \param x	x-coordinate of point of interest
- * \param y	y-coordinate of point of interest
- * \param scrx	number of px try to scroll something in x direction
- * \param scry	number of px try to scroll something in y direction
+ * \param html   HTML content
+ * \param box    Box to look into
+ * \param box_x  Position of this box
+ * \param box_y  Position of this box
+ * \param x      Position of the point
+ * \param y      Position of the point
+ * \param scrx   Pixels to move right, or one of SCROLL_*
+ * \param scry   Pixels to move down, or one of SCROLL_*
+ * \return true if something was moved
+ */
+static bool html__scroll_box(html_content *html, struct box *box,
+		int box_x, int box_y, int x, int y, int scrx, int scry)
+{
+	bool handled_scroll = false;
+
+	do {
+		box = box_at_point(&html->unit_len_ctx, box, x, y,
+				&box_x, &box_y);
+		if (box == NULL) {
+			return false;
+		}
+	} while (box->style != NULL && css_computed_visibility(box->style) ==
+			CSS_VISIBILITY_HIDDEN);
+
+	if (html__scroll_box(html, box, box_x, box_y, x, y, scrx, scry)) {
+		return true;
+	}
+
+	/* Pass into iframe */
+	if (box->iframe != NULL) {
+		float scale = browser_window_get_scale(box->iframe);
+
+		if (browser_window_scroll_at_point(box->iframe,
+				(x - box_x) * scale, (y - box_y) * scale,
+				scrx, scry)) {
+			return true;
+		}
+	}
+
+	/* Pass into textarea widget */
+	if (box->gadget != NULL && (box->gadget->type == GADGET_TEXTAREA ||
+			box->gadget->type == GADGET_PASSWORD ||
+			box->gadget->type == GADGET_TEXTBOX) &&
+			textarea_scroll(box->gadget->data.text.ta,
+					scrx, scry)) {
+		return true;
+	}
+
+	/* Pass into object */
+	if (box->object != NULL && content_scroll_at_point(box->object,
+			x - box_x, y - box_y, scrx, scry)) {
+		return true;
+	}
+
+	/* Handle box scrollbars */
+	if (box->scroll_y != NULL && scrollbar_scroll(box->scroll_y, scry)) {
+		handled_scroll = true;
+	}
+
+	if (box->scroll_x != NULL && scrollbar_scroll(box->scroll_x, scrx)) {
+		handled_scroll = true;
+	}
+
+	return handled_scroll;
+}
+
+/**
+ * Scroll the content at coordinate
+ *
+ * \param c     html content to look inside
+ * \param x     x-coordinate of point of interest
+ * \param y     y-coordinate of point of interest
+ * \param scrx  number of px try to scroll something in x direction
+ * \param scry  number of px try to scroll something in y direction
  * \return true iff scroll was consumed by something in the content
  */
 static bool
@@ -1590,58 +1744,7 @@ html_scroll_at_point(struct content *c, int x, int y, int scrx, int scry)
 {
 	html_content *html = (html_content *) c;
 
-	struct box *box = html->layout;
-	struct box *next;
-	int box_x = 0, box_y = 0;
-	bool handled_scroll = false;
-
-	/* TODO: invert order; visit deepest box first */
-
-	while ((next = box_at_point(&html->unit_len_ctx, box, x, y,
-			&box_x, &box_y)) != NULL) {
-		box = next;
-
-		if (box->style && css_computed_visibility(box->style) ==
-				CSS_VISIBILITY_HIDDEN)
-			continue;
-
-		/* Pass into iframe */
-		if (box->iframe) {
-			float scale = browser_window_get_scale(box->iframe);
-
-			if (browser_window_scroll_at_point(box->iframe,
-							   (x - box_x) * scale,
-							   (y - box_y) * scale,
-							   scrx, scry) == true)
-				return true;
-		}
-
-		/* Pass into textarea widget */
-		if (box->gadget && (box->gadget->type == GADGET_TEXTAREA ||
-				box->gadget->type == GADGET_PASSWORD ||
-				box->gadget->type == GADGET_TEXTBOX) &&
-				textarea_scroll(box->gadget->data.text.ta,
-						scrx, scry) == true)
-			return true;
-
-		/* Pass into object */
-		if (box->object != NULL && content_scroll_at_point(
-				box->object, x - box_x, y - box_y,
-				scrx, scry) == true)
-			return true;
-
-		/* Handle box scrollbars */
-		if (box->scroll_y && scrollbar_scroll(box->scroll_y, scry))
-			handled_scroll = true;
-
-		if (box->scroll_x && scrollbar_scroll(box->scroll_x, scrx))
-			handled_scroll = true;
-
-		if (handled_scroll == true)
-			return true;
-	}
-
-	return false;
+	return html__scroll_box(html, html->layout, 0, 0, x, y, scrx, scry);
 }
 
 /** Helper for file gadgets to store their filename unencoded on the
@@ -2156,6 +2259,12 @@ bool html_exec(struct content *c, const char *src, size_t srclen)
 	if (htmlc->document == NULL) {
 		NSLOG(netsurf, DEEPDEBUG, "Unable to exec, no document");
 		goto out_no_string;
+	}
+
+	/* The document does not have to be changed if it has scripts already */
+	if (htmlc->jsthread != NULL) {
+		return js_exec(htmlc->jsthread, (const uint8_t *) src, srclen,
+				"?inline script?");
 	}
 
 	err = dom_string_create((const uint8_t *)src, srclen, &dom_src);

@@ -389,6 +389,61 @@ css_error css__parse_pitch(css_language *c,
 css_error css__parse_play_during(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
+css_error css__parse_box_shadow(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_top_left_radius(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_top_right_radius(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_bottom_right_radius(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_bottom_left_radius(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_border_radius(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_background_image_or_gradient(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
+		int32_t *ctx, css_style *image, uint16_t *color_value,
+		uint32_t *color);
+css_error css__parse_grid_template_columns(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_grid_template_rows(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_grid_column(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_grid_row(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_justify_items(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_justify_self(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_object_fit(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_place_content(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_place_items(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+css_error css__parse_place_self(css_language *c,
+		const parserutils_vector *vector, int32_t *ctx,
+		css_style *result);
+bool css__ident_is(const css_token *token, const char *word);
 css_error css__parse_pointer_events(css_language *c,
 		const parserutils_vector *vector, int32_t *ctx,
 		css_style *result);
@@ -493,6 +548,7 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
 #define UNIT_MASK_BACKGROUND_SIZE          (UNIT_LENGTH|UNIT_PCT)
 #define UNIT_MASK_TRANSFORM                (UNIT_LENGTH|UNIT_PCT)
 #define UNIT_MASK_POINTER_EVENTS           (0)
+#define UNIT_MASK_PAINT                    (UNIT_LENGTH|UNIT_PCT)
 #define UNIT_MASK_BACKGROUND_POSITION   (UNIT_LENGTH | UNIT_PCT)
 #define UNIT_MASK_BACKGROUND_REPEAT     (0)
 #define UNIT_MASK_BORDER_COLLAPSE       (0)

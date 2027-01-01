@@ -53,9 +53,8 @@ static void list_aliases()
 
 static bool print_alias(const char *name)
 {
-	odlink_t *alias_link = odict_find_eq(&alias_dict, (void *)name, NULL);
-	if (alias_link != NULL) {
-		alias_t *data = odict_get_instance(alias_link, alias_t, odict);
+	alias_t *data = alias_lookup(name);
+	if (data != NULL) {
 		printf(alias_format, data->name, data->value);
 		return true;
 	}
@@ -66,11 +65,10 @@ static bool print_alias(const char *name)
 
 static errno_t set_alias(const char *name, const char *value)
 {
-	odlink_t *alias_link = odict_find_eq(&alias_dict, (void *)name, NULL);
+	alias_t *data = alias_lookup(name);
 
-	if (alias_link != NULL) {
+	if (data != NULL) {
 		/* update existing value */
-		alias_t *data = odict_get_instance(alias_link, alias_t, odict);
 		char *dup_value = str_dup(value);
 
 		if (dup_value == NULL) {
@@ -82,7 +80,7 @@ static errno_t set_alias(const char *name, const char *value)
 		data->value = dup_value;
 	} else {
 		/* add new value */
-		alias_t *data = (alias_t *)calloc(1, sizeof(alias_t));
+		data = calloc(1, sizeof(alias_t));
 		if (data == NULL) {
 			cli_error(CL_ENOMEM, "%s: failing to allocate memory for data container\n", cmdname);
 			return ENOMEM;
@@ -128,20 +126,16 @@ static bool validate_name(const char *name)
 	return true;
 }
 
-/* Dispays help for alias in various levels */
 void help_cmd_alias(unsigned int level)
 {
-	if (level == HELP_SHORT) {
-		printf("`%s' sets an alias, displays an alias or lists all aliases\n", cmdname);
-	} else {
-		help_cmd_alias(HELP_SHORT);
-		printf("Usage: `%s' [newalias[='existingCMD --flags] ...]'\n\n"
-		    "If no parameters are given it will display all existing aliases.\n"
-		    "If a parameter without an assignment is given, the value of the given alias will be returned.\n"
-		    "If a parameter with an assignment is given, the alias will be created or updated for the given value. "
-		    "It is possible to create an alias to a different alias. A circularity will prevent an alias to be resolved.\n",
-		    cmdname);
-	}
+	printf("alias [name[=command] ...]   Set or show aliases in this shell.\n");
+	if (level == HELP_LONG)
+		printf("Aliases take precedence over built-in commands.\n"
+		    "  alias ls=uls      Run uls when you type ls\n"
+		    "  alias ll='ls -1'  Quote commands that include arguments\n"
+		    "  alias ls          Show the current definition of ls\n"
+		    "  alias             List all aliases\n"
+		    "  unalias ls        Restore the original ls\n");
 }
 
 /* Main entry point for alias, accepts an array of arguments */

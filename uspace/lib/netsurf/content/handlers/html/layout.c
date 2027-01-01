@@ -68,6 +68,38 @@
 #include "html/form_internal.h"
 #include "html/layout.h"
 #include "html/layout_internal.h"
+
+/** Space for a scrollbar, it is drawn over the content */
+#define SCROLLBAR_SPACE 0
+
+/**
+ * Get the width of a space after a box which is not a text.
+ *
+ * It is a space of the text around the box.
+ */
+static int layout_space_behind(struct box *b, const html_content *content,
+		const struct gui_layout_table *font_func)
+{
+	plot_font_style_t fstyle;
+
+	if (b->space == UNKNOWN_WIDTH) {
+		font_plot_style_from_css(&content->unit_len_ctx,
+				b->parent->parent->style, &fstyle);
+		if (font_func->width(&fstyle, " ", 1, &b->space) !=
+				NSERROR_OK) {
+			b->space = 0;
+		}
+	}
+
+	return b->space;
+}
+
+/** Is a box in a line only to know where it would be? */
+static bool is_positioned_inline(const struct box *b)
+{
+	return (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) &&
+			lh__box_is_absolute(b);
+}
 #include "html/object.h"
 #include "html/table.h"
 
@@ -532,11 +564,21 @@ layout_minmax_line(struct box *first,
 			continue;
 		}
 
+		if (is_positioned_inline(b)) {
+			b->min_width = 0;
+			b->max_width = 0;
+			layout_minmax_block(b, font_func, content);
+			continue;
+		}
+
 		if (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) {
 			layout_minmax_block(b, font_func, content);
 			if (min < b->min_width)
 				min = b->min_width;
 			max += b->max_width;
+			if (b->next != NULL)
+				max += layout_space_behind(b, content,
+						font_func);
 
 			if (b->flags & HAS_HEIGHT)
 				*line_has_height = true;
@@ -620,7 +662,7 @@ layout_minmax_line(struct box *first,
 
 					b->width = opt_maxwidth;
 					if (nsoption_bool(core_select_menu))
-						b->width += SCROLLBAR_WIDTH;
+						b->width += SCROLLBAR_SPACE;
 
 				} else {
 					font_func->width(&fstyle, b->text,
@@ -785,6 +827,8 @@ layout_minmax_line(struct box *first,
 			min = width;
 		if (width > 0)
 			max += width;
+		if (b->next != NULL)
+			max += layout_space_behind(b, content, font_func);
 
 		*line_has_height = true;
 	}
@@ -886,6 +930,7 @@ static void layout_minmax_block(
 	enum css_box_sizing_e bs = CSS_BOX_SIZING_CONTENT_BOX;
 	bool using_min_border_box = false;
 	bool using_max_border_box = false;
+	int item_width;
 	bool child_has_height = false;
 
 	assert(block->type == BOX_BLOCK ||
@@ -1054,9 +1099,39 @@ static void layout_minmax_block(
 		}
 	}
 
+	if (lh__box_is_grid(block)) {
+		layout_grid_minmax(block, content, &min, &max);
+	} else if (lh__box_is_flex_container(block) && block->children !=
+			NULL && lh__flex_main_is_horizontal(block)) {
+		int gaps = -layout_flex_gap(content, block,
+				css_computed_column_gap, AUTO);
+
+		for (child = block->children; child; child = child->next) {
+			if (child->style == NULL || !lh__box_is_absolute(child))
+				gaps += layout_flex_gap(content, block,
+						css_computed_column_gap, AUTO);
+		}
+		if (gaps > 0) {
+			max += gaps;
+			if (css_computed_flex_wrap(block->style) ==
+					CSS_FLEX_WRAP_NOWRAP)
+				min += gaps;
+		}
+	}
+
 	if (max < min) {
 		box_dump(stderr, block, 0, true);
 		assert(0);
+	}
+
+	/* an item asks for its width, it can still be made smaller */
+	if (lh__box_is_flex_item(block) && css_computed_width_px(block->style,
+			&content->unit_len_ctx, -1, &item_width) ==
+			CSS_WIDTH_SET) {
+		using_max_border_box = bs == CSS_BOX_SIZING_BORDER_BOX;
+		using_min_border_box = using_max_border_box;
+		max = item_width;
+		min = min(min, max);
 	}
 
 	/* fixed width takes priority */
@@ -1578,7 +1653,7 @@ static void layout_block_add_scrollbar(struct box *box, int which)
 		if (box->height != AUTO &&
 				(overflow_x == CSS_OVERFLOW_SCROLL ||
 				box_hscrollbar_present(box))) {
-			box->padding[BOTTOM] += SCROLLBAR_WIDTH;
+			box->padding[BOTTOM] += SCROLLBAR_SPACE;
 		}
 
 	} else if (which == RIGHT &&
@@ -1596,8 +1671,8 @@ static void layout_block_add_scrollbar(struct box *box, int which)
 				htype == CSS_HEIGHT_SET &&
 				(overflow_y == CSS_OVERFLOW_SCROLL ||
 				box_vscrollbar_present(box))) {
-			box->width -= SCROLLBAR_WIDTH;
-			box->padding[RIGHT] += SCROLLBAR_WIDTH;
+			box->width -= SCROLLBAR_SPACE;
+			box->padding[RIGHT] += SCROLLBAR_SPACE;
 		}
 	}
 }
@@ -1701,12 +1776,12 @@ bool layout_table(
 				if (overflow_x == CSS_OVERFLOW_SCROLL ||
 						overflow_x ==
 						CSS_OVERFLOW_AUTO) {
-					c->padding[BOTTOM] += SCROLLBAR_WIDTH;
+					c->padding[BOTTOM] += SCROLLBAR_SPACE;
 				}
 				if (overflow_y == CSS_OVERFLOW_SCROLL ||
 						overflow_y ==
 						CSS_OVERFLOW_AUTO) {
-					c->padding[RIGHT] += SCROLLBAR_WIDTH;
+					c->padding[RIGHT] += SCROLLBAR_SPACE;
 				}
 			}
 		}
@@ -2489,11 +2564,11 @@ layout_float_find_dimensions(
 	int scrollbar_width_x =
 			(overflow_x == CSS_OVERFLOW_SCROLL ||
 			 overflow_x == CSS_OVERFLOW_AUTO) ?
-			SCROLLBAR_WIDTH : 0;
+			SCROLLBAR_SPACE : 0;
 	int scrollbar_width_y =
 			(overflow_y == CSS_OVERFLOW_SCROLL ||
 			 overflow_y == CSS_OVERFLOW_AUTO) ?
-			SCROLLBAR_WIDTH : 0;
+			SCROLLBAR_SPACE : 0;
 
 	layout_find_dimensions(unit_len_ctx, available_width, -1, box, style,
 			&width, &height, &max_width, &min_width,
@@ -2842,11 +2917,7 @@ layout_line(struct box *first,
 
 		if (lh__box_is_float_box(b))
 			continue;
-		if (b->type == BOX_INLINE_BLOCK &&
-				(css_computed_position(b->style) ==
-						CSS_POSITION_ABSOLUTE ||
-				 css_computed_position(b->style) ==
-						CSS_POSITION_FIXED))
+		if (is_positioned_inline(b))
 			continue;
 
 		assert(b->style != NULL);
@@ -2869,7 +2940,8 @@ layout_line(struct box *first,
 					b->padding[RIGHT] +
 					b->border[RIGHT].width +
 					b->margin[RIGHT];
-			space_after = 0;
+			space_after = layout_space_behind(b, content,
+					font_func);
 			continue;
 		}
 
@@ -2946,7 +3018,7 @@ layout_line(struct box *first,
 					}
 					b->width = opt_maxwidth;
 					if (nsoption_bool(core_select_menu))
-						b->width += SCROLLBAR_WIDTH;
+						b->width += SCROLLBAR_SPACE;
 				} else {
 					font_func->width(&fstyle, b->text,
 							b->length, &b->width);
@@ -2975,7 +3047,7 @@ layout_line(struct box *first,
 			continue;
 		}
 
-		space_after = 0;
+		space_after = layout_space_behind(b, content, font_func);
 
 		/* inline replaced, 10.3.2 and 10.6.2 */
 		assert(b->style);
@@ -3061,11 +3133,7 @@ layout_line(struct box *first,
 
 		NSLOG(layout, DEBUG,  "pass 2: b %p, x %i", b, x);
 
-		if (b->type == BOX_INLINE_BLOCK &&
-				(css_computed_position(b->style) ==
-						CSS_POSITION_ABSOLUTE ||
-				 css_computed_position(b->style) ==
-						CSS_POSITION_FIXED)) {
+		if (is_positioned_inline(b)) {
 			b->x = x + space_after;
 
 		} else if (lh__box_is_inline_flow(b)) {
@@ -3098,7 +3166,8 @@ layout_line(struct box *first,
 			space_before = space_after;
 			if (b->object || b->flags & REPLACE_DIM ||
 					b->flags & IFRAME)
-				space_after = 0;
+				space_after = layout_space_behind(b, content,
+						font_func);
 			else if (b->text || b->type == BOX_INLINE_END) {
 				if (b->space == UNKNOWN_WIDTH) {
 					font_plot_style_from_css(
@@ -3110,7 +3179,8 @@ layout_line(struct box *first,
 				}
 				space_after = b->space;
 			} else {
-				space_after = 0;
+				space_after = layout_space_behind(b, content,
+						font_func);
 			}
 			split_box = b;
 			move_y = true;
@@ -3396,11 +3466,7 @@ layout_line(struct box *first,
 	for (d = first; d != b; d = d->next) {
 		d->flags &= ~NEW_LINE;
 
-		if (d->type == BOX_INLINE_BLOCK &&
-				(css_computed_position(d->style) ==
-						CSS_POSITION_ABSOLUTE ||
-				 css_computed_position(d->style) ==
-						CSS_POSITION_FIXED)) {
+		if (is_positioned_inline(d)) {
 			/* positioned inline-blocks:
 			 * set static position (x,y) only, rest of positioning
 			 * is handled later */
@@ -5000,6 +5066,73 @@ layout_absolute(struct box *box,
 
 
 /**
+ * Does a box stay in its place when the page is scrolled?
+ *
+ * It does not if something around it is transformed.
+ */
+static bool layout_is_fixed(const struct box *box)
+{
+	if (box->style == NULL || box->type == BOX_TEXT ||
+			box->type == BOX_INLINE ||
+			box->type == BOX_INLINE_END || box->type == BOX_BR ||
+			css_computed_position(box->style) !=
+			CSS_POSITION_FIXED)
+		return false;
+
+	for (box = box->parent; box != NULL; box = box->parent) {
+		if (html_box_transform(box, NULL, NULL, NULL))
+			return false;
+	}
+
+	return true;
+}
+
+
+/**
+ * Layout a box which is positioned in the window.
+ *
+ * \param  box      box to layout
+ * \param  cx       position of its parent in the containing block
+ * \param  cy       position of its parent in the containing block
+ * \param  content  content of the box
+ * \return  true on success, false on memory exhaustion
+ */
+static bool layout_fixed(struct box *box, int cx, int cy,
+		html_content *content)
+{
+	struct box window = *content->layout;
+	css_fixed length = 0;
+	css_unit unit = CSS_UNIT_PX;
+
+	window.parent = NULL;
+	window.x = window.y = 0;
+	window.width = content->window_width;
+	window.height = content->window_height;
+	for (int i = 0; i < 4; i++) {
+		window.padding[i] = window.margin[i] = 0;
+		window.border[i].width = 0;
+	}
+
+	if (!layout_absolute(box, &window, cx, cy, content))
+		return false;
+
+	/* The parent can still be moved, so the place is used after that */
+	box->fixed_x = box->x + cx;
+	box->fixed_y = box->y + cy;
+	if (css_computed_left(box->style, &length, &unit) == CSS_LEFT_AUTO &&
+			css_computed_right(box->style, &length, &unit) ==
+			CSS_RIGHT_AUTO)
+		box->fixed_x = AUTO;
+	if (css_computed_top(box->style, &length, &unit) == CSS_TOP_AUTO &&
+			css_computed_bottom(box->style, &length, &unit) ==
+			CSS_BOTTOM_AUTO)
+		box->fixed_y = AUTO;
+
+	return true;
+}
+
+
+/**
  * Recursively layout and position absolutely positioned boxes.
  *
  * \param  box               tree of boxes to layout
@@ -5026,9 +5159,13 @@ layout_position_absolute(struct box *box,
 						CSS_POSITION_ABSOLUTE ||
 				 css_computed_position(c->style) ==
 						CSS_POSITION_FIXED)) {
-			if (!layout_absolute(c, containing_block,
-					cx, cy, content))
+			if (layout_is_fixed(c)) {
+				if (!layout_fixed(c, cx, cy, content))
+					return false;
+			} else if (!layout_absolute(c, containing_block,
+					cx, cy, content)) {
 				return false;
+			}
 			if (!layout_position_absolute(c, c, 0, 0, content))
 				return false;
 		} else if ((c->style && css_computed_position(c->style) ==
@@ -5385,6 +5522,53 @@ static void layout_transform(const css_unit_ctx *unit_len_ctx,
 }
 
 /**
+ * Move fixed boxes to their places in the window and make a list of them.
+ *
+ * \param content  Content with the boxes
+ * \param root     Box whose descendants are moved
+ * \param inside   Is there a fixed box around the root?
+ * \param last     Last box of the list
+ * \return the last box of the list
+ */
+static struct box *layout_place_fixed(html_content *content,
+		struct box *root, bool inside, struct box *last)
+{
+	for (struct box *box = root->children; box != NULL; box = box->next) {
+		bool fixed = layout_is_fixed(box);
+
+		box->flags &= ~IS_FIXED;
+		box->next_fixed = NULL;
+		if (fixed) {
+			int x, y;
+			int move_x = 0, move_y = 0;
+
+			(void) html_box_transform(box, &content->unit_len_ctx,
+					&move_x, &move_y);
+			box_coords(box, &x, &y);
+			if (box->fixed_x == AUTO)
+				box->fixed_x = x;
+			else
+				box->fixed_x += move_x;
+			if (box->fixed_y == AUTO)
+				box->fixed_y = y;
+			else
+				box->fixed_y += move_y;
+			box->x += box->fixed_x - x;
+			box->y += box->fixed_y - y;
+			if (!inside) {
+				box->flags |= IS_FIXED;
+				last->next_fixed = box;
+				last = box;
+			}
+		}
+		last = layout_place_fixed(content, box, inside || fixed, last);
+	}
+
+	return last;
+}
+
+
+/**
  * Recursively calculate the descendant_[xy][01] values for a laid-out box tree
  * and inform iframe browser windows of their size and position.
  *
@@ -5462,6 +5646,10 @@ static void layout_calculate_descendant_bboxes(
 				CSS_OVERFLOW_HIDDEN)
 			continue;
 
+		/* It is not a part of the page under it */
+		if (child->flags & IS_FIXED)
+			continue;
+
 		layout_update_descendant_bbox(unit_len_ctx, box, child, 0, 0);
 	}
 
@@ -5533,6 +5721,9 @@ bool layout_document(html_content *content, int width, int height)
 	layout_position_relative(&content->unit_len_ctx, doc, doc, 0, 0);
 
 	layout_transform(&content->unit_len_ctx, doc);
+
+	doc->next_fixed = NULL;
+	(void) layout_place_fixed(content, doc, false, doc);
 
 	layout_calculate_descendant_bboxes(&content->unit_len_ctx, doc);
 

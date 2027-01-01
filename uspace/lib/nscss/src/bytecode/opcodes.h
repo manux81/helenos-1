@@ -79,6 +79,12 @@ enum op_transform {
 	TRANSFORM_SET			= 0x0002
 };
 
+/** Box shadow and corners, see enum css_paint_e */
+enum op_paint {
+	PAINT_NONE			= 0x0000,
+	PAINT_TEXT			= 0x0080
+};
+
 /** The same as enum css_pointer_events_e */
 enum op_pointer_events {
 	POINTER_EVENTS_AUTO		= 0x0001,

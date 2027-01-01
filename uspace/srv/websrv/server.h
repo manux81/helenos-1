@@ -102,6 +102,8 @@ typedef struct {
 	int status;
 	/** Used a connection which was open */
 	bool reused;
+	/** The answer was in the cache */
+	bool kept;
 	usec_t start;
 	usec_t connected;
 	usec_t headers;
@@ -131,6 +133,10 @@ struct gui_window {
 	int scroll_y;
 	/** What has to be drawn, relative to the view, empty if x0 >= x1 */
 	struct rect dirty;
+	/** Position of the pointer in the view */
+	bool pointed;
+	int pointer_x;
+	int pointer_y;
 	/** Pixels in the memory are at this position of the page */
 	bool drawn;
 	int drawn_x;
@@ -246,11 +252,14 @@ typedef struct {
 } plot_target_t;
 
 extern void plot_init(void);
+extern void paint_init(void);
 extern const struct plotter_table plot_table;
 extern struct gui_layout_table font_table;
 extern errno_t plot_begin_bitmap(plot_target_t *, uint32_t *, int, int);
 extern void plot_begin_context(plot_target_t *, vgfx_context_t *);
 extern void plot_end(plot_target_t *);
+/** Get a font of the system: bold, with letters of the same width */
+extern vgfx_font_t *plot_font(bool, bool);
 
 /* picture.c */
 struct bitmap {
@@ -266,6 +275,11 @@ struct bitmap {
 	bool opaque;
 	/** File which can be decoded again or @c NULL */
 	struct content *source;
+	/** Picture which is drawn for every size or @c NULL */
+	struct svg *svg;
+	/** Size for which it was drawn */
+	int asked_width;
+	int asked_height;
 	bool failed;
 };
 extern bool picture_prepare(struct bitmap *, int, int);
@@ -283,6 +297,11 @@ extern nserror file_register(void);
 
 /* trace.c */
 extern void trace_init(void);
+
+extern void cache_init(void);
+extern bool cache_find(const char *, strbuf_t *, uint8_t **, size_t *);
+extern void cache_store(const char *, const strbuf_t *, const uint8_t *,
+    size_t);
 extern usec_t trace_now(void);
 extern void trace_begin(port_work_t, const char *);
 extern void trace_end(void);

@@ -13,6 +13,7 @@ local BAR = 40
 local WORK = {
 	{ "html", "HTML", "#4a90e2" },
 	{ "css", "Style sheets", "#a878dc" },
+	{ "compile", "Script reading", "#b98a2a" },
 	{ "scripts", "Scripts", "#dcae34" },
 	{ "boxes", "Style and boxes", "#e07296" },
 	{ "layout", "Layout", "#e07a3c" },
@@ -135,7 +136,8 @@ function devtools.open(kind, get_view, reload)
 			r.error and colors.bad)
 		put("Size", size_text(r.received) .. " transferred, " ..
 			size_text(r.size) .. " after unpacking")
-		put("Connection", r.reused and "Used again" or r.connected and
+		put("Connection", r.kept and "Not needed, the answer was in the cache" or
+			r.reused and "Used again" or r.connected and
 			"New, " .. time_text(r.connected - r.start) or "Not made yet")
 		put("Waiting", r.headers and time_text(r.headers -
 			(r.connected or r.start)) .. " for the server" or "-")
@@ -192,7 +194,7 @@ function devtools.open(kind, get_view, reload)
 			end
 			rows:text(graph - 210, y + 5, short_type(r), colors.dim, 12,
 				nil, 60)
-			right(rows, graph - 84, y + 5, size_text(r.received),
+			right(rows, graph - 84, y + 5, r.kept and "cache" or size_text(r.received),
 				colors.dim, 12)
 			right(rows, graph - 12, y + 5, time_text(stop - r.start),
 				colors.text, 12)
@@ -206,7 +208,7 @@ function devtools.open(kind, get_view, reload)
 				rows:rect(x0, y + 7, math.max(x1 - x0, 2), ROW - 14, color)
 				from = to
 			end
-			if not r.reused then
+			if not r.reused and not r.kept then
 				part(r.connected or stop, "#dcae34")
 			end
 			if r.connected or r.reused then
@@ -332,6 +334,11 @@ function devtools.open(kind, get_view, reload)
 	local function take()
 		local view = get_view()
 		if not view or not view.view then return end
+		-- The window with the page was closed
+		if view.view.closed then
+			win:close()
+			return
+		end
 		local what, text = view.view.handle:answer()
 		if text and text ~= texts[what] then
 			local data = json.decode(text)
@@ -355,7 +362,7 @@ function devtools.open(kind, get_view, reload)
 	choose(kind)
 	local timer = ui.timer(0.5, function()
 		take()
-		ask()
+		if not tool.closed then ask() end
 	end)
 	-- Other windows do not change
 	timer.quiet = true

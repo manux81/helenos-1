@@ -1,0 +1,5503 @@
+diff --git a/lib/netsurf/content/handlers/css/utils.h b/lib/netsurf/content/handlers/css/utils.h
+index ee241e2cc..467ab5f15 100644
+--- a/lib/netsurf/content/handlers/css/utils.h
++++ b/lib/netsurf/content/handlers/css/utils.h
+@@ -27,8 +27,8 @@
+ extern css_fixed nscss_screen_dpi;
+ 
+ /**
+- * Temporary helper wrappers for for libcss computed style getter, while
+- * we don't support all values of display.
++ * Helper wrappers for libcss computed style getter. Boxes of grids are made
++ * like those of flex, see layout_grid().
+  */
+ static inline uint8_t ns_computed_display(
+ 		const css_computed_style *style, bool root)
+@@ -37,10 +37,10 @@ static inline uint8_t ns_computed_display(
+ 
+ 	switch (value) {
+ 	case CSS_DISPLAY_GRID:
+-		return CSS_DISPLAY_BLOCK;
++		return CSS_DISPLAY_FLEX;
+ 
+ 	case CSS_DISPLAY_INLINE_GRID:
+-		return CSS_DISPLAY_INLINE_BLOCK;
++		return CSS_DISPLAY_INLINE_FLEX;
+ 
+ 	default:
+ 		break;
+@@ -50,8 +50,8 @@ static inline uint8_t ns_computed_display(
+ }
+ 
+ /**
+- * Temporary helper wrappers for for libcss computed style getter, while
+- * we don't support all values of display.
++ * Helper wrappers for libcss computed style getter. Boxes of grids are made
++ * like those of flex, see layout_grid().
+  */
+ static inline uint8_t ns_computed_display_static(
+ 		const css_computed_style *style)
+@@ -60,10 +60,10 @@ static inline uint8_t ns_computed_display_static(
+ 
+ 	switch (value) {
+ 	case CSS_DISPLAY_GRID:
+-		return CSS_DISPLAY_BLOCK;
++		return CSS_DISPLAY_FLEX;
+ 
+ 	case CSS_DISPLAY_INLINE_GRID:
+-		return CSS_DISPLAY_INLINE_BLOCK;
++		return CSS_DISPLAY_INLINE_FLEX;
+ 
+ 	default:
+ 		break;
+diff --git a/lib/netsurf/content/handlers/html/box_construct.c b/lib/netsurf/content/handlers/html/box_construct.c
+index 3687fce64..97c930743 100644
+--- a/lib/netsurf/content/handlers/html/box_construct.c
++++ b/lib/netsurf/content/handlers/html/box_construct.c
+@@ -46,6 +46,7 @@
+ #include "html/box.h"
+ #include "html/box_manipulate.h"
+ #include "html/box_construct.h"
++#include "html/paint.h"
+ #include "html/box_special.h"
+ #include "html/box_normalise.h"
+ #include "html/form_internal.h"
+@@ -113,8 +114,8 @@ static const box_type box_map[] = {
+ 	BOX_NONE,            /* CSS_DISPLAY_NONE */
+ 	BOX_FLEX,            /* CSS_DISPLAY_FLEX */
+ 	BOX_INLINE_FLEX,     /* CSS_DISPLAY_INLINE_FLEX */
+-	BOX_BLOCK,           /* CSS_DISPLAY_GRID */
+-	BOX_INLINE_BLOCK,    /* CSS_DISPLAY_INLINE_GRID */
++	BOX_FLEX,            /* CSS_DISPLAY_GRID, see layout_grid() */
++	BOX_INLINE_FLEX,     /* CSS_DISPLAY_INLINE_GRID */
+ };
+ 
+ 
+@@ -473,6 +474,7 @@ box_construct_generate(dom_node *n,
+ 		if (css_computed_background_image(style, &bgimage_uri) ==
+ 				CSS_BACKGROUND_IMAGE_IMAGE &&
+ 				bgimage_uri != NULL &&
++				!html_paint_is_gradient(bgimage_uri) &&
+ 				nsoption_bool(background_images)) {
+ 			nsurl *url;
+ 
+@@ -629,6 +631,7 @@ static inline bool box__containing_block_is_flex(
+ static bool
+ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ {
++	void *old_node_data;
+ 	dom_string *title0, *s;
+ 	lwc_string *id = NULL;
+ 	enum css_display_e css_display;
+@@ -650,6 +653,12 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 		props.containing_block->flags &= ~PRE_STRIP;
+ 	}
+ 
++	/* It can have a box from before a change of the page, which is wrong
++	 * if there will be no new one */
++	(void) dom_node_set_user_data(ctx->n,
++			corestring_dom___ns_key_box_node_data, NULL, NULL,
++			&old_node_data);
++
+ 	if (props.node_is_root == false) {
+ 		root_style = ctx->root_box->style;
+ 	}
+@@ -740,6 +749,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 			(css_display == CSS_DISPLAY_INLINE ||
+ 			 css_display == CSS_DISPLAY_INLINE_BLOCK ||
+ 			 css_display == CSS_DISPLAY_INLINE_TABLE ||
++			 css_display == CSS_DISPLAY_INLINE_GRID ||
+ 			 css_display == CSS_DISPLAY_INLINE_FLEX)) {
+ 		/* Special case for absolute positioning: make absolute inlines
+ 		 * into inline block so that the boxes are constructed in an
+@@ -762,6 +772,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 			case BOX_INLINE_FLEX:
+ 				box->type = BOX_FLEX;
+ 				break;
++			case BOX_INLINE:
+ 			case BOX_INLINE_BLOCK:
+ 				box->type = BOX_BLOCK;
+ 				break;
+@@ -838,6 +849,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 	/* Kick off fetch for any background image */
+ 	if (css_computed_background_image(box->style, &bgimage_uri) ==
+ 			CSS_BACKGROUND_IMAGE_IMAGE && bgimage_uri != NULL &&
++			!html_paint_is_gradient(bgimage_uri) &&
+ 			nsoption_bool(background_images) == true) {
+ 		nsurl *url;
+ 		nserror error;
+diff --git a/lib/netsurf/content/handlers/html/html.c b/lib/netsurf/content/handlers/html/html.c
+index 0d267fdf0..347caa41b 100644
+--- a/lib/netsurf/content/handlers/html/html.c
++++ b/lib/netsurf/content/handlers/html/html.c
+@@ -1576,72 +1576,90 @@ html_get_contextual_content(struct content *c, int x, int y,
+ 
+ 
+ /**
+- * Scroll deepest thing within the content which can be scrolled at given point
++ * Scroll the innermost box at a point which can be moved.
+  *
+- * \param c	html content to look inside
+- * \param x	x-coordinate of point of interest
+- * \param y	y-coordinate of point of interest
+- * \param scrx	number of px try to scroll something in x direction
+- * \param scry	number of px try to scroll something in y direction
+- * \return true iff scroll was consumed by something in the content
++ * \param html   HTML content
++ * \param box    Box to look into
++ * \param box_x  Position of this box
++ * \param box_y  Position of this box
++ * \param x      Position of the point
++ * \param y      Position of the point
++ * \param scrx   Pixels to move right, or one of SCROLL_*
++ * \param scry   Pixels to move down, or one of SCROLL_*
++ * \return true if something was moved
+  */
+-static bool
+-html_scroll_at_point(struct content *c, int x, int y, int scrx, int scry)
++static bool html__scroll_box(html_content *html, struct box *box,
++		int box_x, int box_y, int x, int y, int scrx, int scry)
+ {
+-	html_content *html = (html_content *) c;
+-
+-	struct box *box = html->layout;
+-	struct box *next;
+-	int box_x = 0, box_y = 0;
+ 	bool handled_scroll = false;
+ 
+-	/* TODO: invert order; visit deepest box first */
+-
+-	while ((next = box_at_point(&html->unit_len_ctx, box, x, y,
+-			&box_x, &box_y)) != NULL) {
+-		box = next;
+-
+-		if (box->style && css_computed_visibility(box->style) ==
+-				CSS_VISIBILITY_HIDDEN)
+-			continue;
++	do {
++		box = box_at_point(&html->unit_len_ctx, box, x, y,
++				&box_x, &box_y);
++		if (box == NULL) {
++			return false;
++		}
++	} while (box->style != NULL && css_computed_visibility(box->style) ==
++			CSS_VISIBILITY_HIDDEN);
+ 
+-		/* Pass into iframe */
+-		if (box->iframe) {
+-			float scale = browser_window_get_scale(box->iframe);
++	if (html__scroll_box(html, box, box_x, box_y, x, y, scrx, scry)) {
++		return true;
++	}
+ 
+-			if (browser_window_scroll_at_point(box->iframe,
+-							   (x - box_x) * scale,
+-							   (y - box_y) * scale,
+-							   scrx, scry) == true)
+-				return true;
+-		}
++	/* Pass into iframe */
++	if (box->iframe != NULL) {
++		float scale = browser_window_get_scale(box->iframe);
+ 
+-		/* Pass into textarea widget */
+-		if (box->gadget && (box->gadget->type == GADGET_TEXTAREA ||
+-				box->gadget->type == GADGET_PASSWORD ||
+-				box->gadget->type == GADGET_TEXTBOX) &&
+-				textarea_scroll(box->gadget->data.text.ta,
+-						scrx, scry) == true)
++		if (browser_window_scroll_at_point(box->iframe,
++				(x - box_x) * scale, (y - box_y) * scale,
++				scrx, scry)) {
+ 			return true;
++		}
++	}
+ 
+-		/* Pass into object */
+-		if (box->object != NULL && content_scroll_at_point(
+-				box->object, x - box_x, y - box_y,
+-				scrx, scry) == true)
+-			return true;
++	/* Pass into textarea widget */
++	if (box->gadget != NULL && (box->gadget->type == GADGET_TEXTAREA ||
++			box->gadget->type == GADGET_PASSWORD ||
++			box->gadget->type == GADGET_TEXTBOX) &&
++			textarea_scroll(box->gadget->data.text.ta,
++					scrx, scry)) {
++		return true;
++	}
+ 
+-		/* Handle box scrollbars */
+-		if (box->scroll_y && scrollbar_scroll(box->scroll_y, scry))
+-			handled_scroll = true;
++	/* Pass into object */
++	if (box->object != NULL && content_scroll_at_point(box->object,
++			x - box_x, y - box_y, scrx, scry)) {
++		return true;
++	}
+ 
+-		if (box->scroll_x && scrollbar_scroll(box->scroll_x, scrx))
+-			handled_scroll = true;
++	/* Handle box scrollbars */
++	if (box->scroll_y != NULL && scrollbar_scroll(box->scroll_y, scry)) {
++		handled_scroll = true;
++	}
+ 
+-		if (handled_scroll == true)
+-			return true;
++	if (box->scroll_x != NULL && scrollbar_scroll(box->scroll_x, scrx)) {
++		handled_scroll = true;
+ 	}
+ 
+-	return false;
++	return handled_scroll;
++}
++
++/**
++ * Scroll the content at coordinate
++ *
++ * \param c     html content to look inside
++ * \param x     x-coordinate of point of interest
++ * \param y     y-coordinate of point of interest
++ * \param scrx  number of px try to scroll something in x direction
++ * \param scry  number of px try to scroll something in y direction
++ * \return true iff scroll was consumed by something in the content
++ */
++static bool
++html_scroll_at_point(struct content *c, int x, int y, int scrx, int scry)
++{
++	html_content *html = (html_content *) c;
++
++	return html__scroll_box(html, html->layout, 0, 0, x, y, scrx, scry);
+ }
+ 
+ /** Helper for file gadgets to store their filename unencoded on the
+diff --git a/lib/netsurf/content/handlers/html/layout.c b/lib/netsurf/content/handlers/html/layout.c
+index 3871eea45..79a3c3de1 100644
+--- a/lib/netsurf/content/handlers/html/layout.c
++++ b/lib/netsurf/content/handlers/html/layout.c
+@@ -886,6 +886,7 @@ static void layout_minmax_block(
+ 	enum css_box_sizing_e bs = CSS_BOX_SIZING_CONTENT_BOX;
+ 	bool using_min_border_box = false;
+ 	bool using_max_border_box = false;
++	int item_width;
+ 	bool child_has_height = false;
+ 
+ 	assert(block->type == BOX_BLOCK ||
+@@ -1054,11 +1055,41 @@ static void layout_minmax_block(
+ 		}
+ 	}
+ 
++	if (lh__box_is_grid(block)) {
++		layout_grid_minmax(block, content, &min, &max);
++	} else if (lh__box_is_flex_container(block) && block->children !=
++			NULL && lh__flex_main_is_horizontal(block)) {
++		int gaps = -layout_flex_gap(content, block,
++				css_computed_column_gap, AUTO);
++
++		for (child = block->children; child; child = child->next) {
++			if (child->style == NULL || !lh__box_is_absolute(child))
++				gaps += layout_flex_gap(content, block,
++						css_computed_column_gap, AUTO);
++		}
++		if (gaps > 0) {
++			max += gaps;
++			if (css_computed_flex_wrap(block->style) ==
++					CSS_FLEX_WRAP_NOWRAP)
++				min += gaps;
++		}
++	}
++
+ 	if (max < min) {
+ 		box_dump(stderr, block, 0, true);
+ 		assert(0);
+ 	}
+ 
++	/* an item asks for its width, it can still be made smaller */
++	if (lh__box_is_flex_item(block) && css_computed_width_px(block->style,
++			&content->unit_len_ctx, -1, &item_width) ==
++			CSS_WIDTH_SET) {
++		using_max_border_box = bs == CSS_BOX_SIZING_BORDER_BOX;
++		using_min_border_box = using_max_border_box;
++		max = item_width;
++		min = min(min, max);
++	}
++
+ 	/* fixed width takes priority */
+ 	if (block->type != BOX_TABLE_CELL && !lh__box_is_flex_item(block)) {
+ 		bool border_box = bs == CSS_BOX_SIZING_BORDER_BOX;
+diff --git a/lib/netsurf/content/handlers/html/layout_flex.c b/lib/netsurf/content/handlers/html/layout_flex.c
+index 05c25d67a..3579bb86e 100644
+--- a/lib/netsurf/content/handlers/html/layout_flex.c
++++ b/lib/netsurf/content/handlers/html/layout_flex.c
+@@ -59,8 +59,8 @@ struct flex_item_data {
+ 	int min_cross;
+ 	int max_cross;
+ 
+-	/** Outer width which the content needs, if it matters */
+-	int content_min_width;
++	/** Outer main size which the content needs, if it matters */
++	int content_min_main;
+ 
+ 	/** Height given by a column or 0 */
+ 	int column_height;
+@@ -144,16 +144,8 @@ static void layout_flex_ctx__destroy(struct flex_ctx *ctx)
+ 	}
+ }
+ 
+-/**
+- * Get size of a gap
+- *
+- * \param[in] content    HTML content containing flex box
+- * \param[in] flex       Flex container
+- * \param[in] get        Function to read the gap
+- * \param[in] available  Size for percentages
+- * \return the size in pixels
+- */
+-static int layout_flex__gap(
++/* documented in layout_internal.h */
++int layout_flex_gap(
+ 		const html_content *content,
+ 		const struct box *flex,
+ 		uint8_t (*get)(const css_computed_style *, css_fixed *,
+@@ -333,6 +325,36 @@ static int layout_flex__content_min_width(const struct flex_ctx *ctx,
+ 	return b->min_width;
+ }
+ 
++/**
++ * Get the least outer height of an item of a column.
++ *
++ * It is laid out already.
++ *
++ * \param[in] ctx             Flex layout context
++ * \param[in] b               Box of the item
++ * \param[in] height_is_auto  Its height is that of the content
++ * \return height in pixels
++ */
++static int layout_flex__content_min_height(const struct flex_ctx *ctx,
++		const struct box *b, bool height_is_auto)
++{
++	css_fixed length = 0;
++	css_unit unit = CSS_UNIT_PX;
++
++	if (!height_is_auto) {
++		return 0;
++	}
++
++	if (b->type != BOX_TABLE &&
++	    (css_computed_min_height(b->style, &length, &unit) ==
++			CSS_MIN_HEIGHT_SET ||
++	     css_computed_overflow_y(b->style) != CSS_OVERFLOW_VISIBLE)) {
++		return 0;
++	}
++
++	return b->height + lh__delta_outer_main(ctx->flex, b);
++}
++
+ /**
+  * Calculate an item's base and target main sizes.
+  *
+@@ -373,6 +395,8 @@ static inline bool layout_flex__base_and_main_sizes(
+ 	}
+ 
+ 	if (ctx->horizontal == false) {
++		bool height_is_auto = b->height == AUTO;
++
+ 		if (b->width == AUTO) {
+ 			b->width = lh__box_align_self(ctx->flex, b) ==
+ 					CSS_ALIGN_SELF_STRETCH ?
+@@ -391,6 +415,8 @@ static inline bool layout_flex__base_and_main_sizes(
+ 		if (!layout_flex_item(ctx, item, b->width)) {
+ 			return false;
+ 		}
++		item->content_min_main = layout_flex__content_min_height(ctx,
++				b, height_is_auto);
+ 	}
+ 
+ 	if (item->base_size == AUTO) {
+@@ -405,10 +431,10 @@ static inline bool layout_flex__base_and_main_sizes(
+ 
+ 	if (ctx->horizontal) {
+ 		item->base_size = min(item->base_size, available_width);
+-		item->content_min_width =
++		item->content_min_main =
+ 				layout_flex__content_min_width(ctx, b);
+ 		item->base_size = max(item->base_size,
+-				item->content_min_width);
++				item->content_min_main);
+ 	}
+ 
+ 	item->target_main_size = item->base_size;
+@@ -423,6 +449,10 @@ static inline bool layout_flex__base_and_main_sizes(
+ 		item->main_size = item->min_main + delta_outer_main;
+ 	}
+ 
++	if (item->main_size < item->content_min_main) {
++		item->main_size = item->content_min_main;
++	}
++
+ 	NSLOG(flex, DEEPDEBUG, "flex-item box: %p: base_size: %i, main_size %i",
+ 			b, item->base_size, item->main_size);
+ 
+@@ -696,12 +726,11 @@ static inline int layout_flex__get_min_max_violations(
+ 					item->min_main);
+ 		}
+ 
+-		if (ctx->horizontal &&
+-		    target_main_size < item->content_min_width) {
+-			target_main_size = item->content_min_width;
++		if (target_main_size < item->content_min_main) {
++			target_main_size = item->content_min_main;
+ 			item->min_violation = true;
+-			NSLOG(flex, DEEPDEBUG, "Violation: box min_width: %i",
+-					item->content_min_width);
++			NSLOG(flex, DEEPDEBUG, "Violation: content: %i",
++					item->content_min_main);
+ 		}
+ 
+ 		if (target_main_size < 0) {
+@@ -1191,6 +1220,15 @@ static void layout_flex__place_lines(struct flex_ctx *ctx)
+ 	int extra_remainder = 0;
+ 	int extra = 0;
+ 
++	if (ctx->wrap == CSS_FLEX_WRAP_NOWRAP && ctx->line.count == 1 &&
++	    ctx->available_cross != AUTO &&
++	    ctx->available_cross != UNKNOWN_WIDTH) {
++		/* The only line is as large as its container, items which
++		 * do not fit are cut or scrolled */
++		ctx->line.data[0].cross_size = ctx->available_cross;
++		ctx->cross_size = ctx->available_cross;
++	}
++
+ 	if (ctx->available_cross != AUTO &&
+ 	    ctx->available_cross > ctx->cross_size &&
+ 	    ctx->line.count > 0) {
+@@ -1235,6 +1273,10 @@ bool layout_flex(struct box *flex, int available_width,
+ 	bool height_is_auto = false;
+ 	bool success = false;
+ 
++	if (lh__box_is_grid(flex)) {
++		return layout_grid(flex, available_width, content);
++	}
++
+ 	ctx = layout_flex_ctx__create(content, flex);
+ 	if (ctx == NULL) {
+ 		return false;
+@@ -1271,10 +1313,10 @@ bool layout_flex(struct box *flex, int available_width,
+ 		ctx->available_cross = available_width;
+ 	}
+ 
+-	ctx->gap_main = layout_flex__gap(content, flex, ctx->horizontal ?
++	ctx->gap_main = layout_flex_gap(content, flex, ctx->horizontal ?
+ 			css_computed_column_gap : css_computed_row_gap,
+ 			ctx->available_main);
+-	ctx->gap_cross = layout_flex__gap(content, flex, ctx->horizontal ?
++	ctx->gap_cross = layout_flex_gap(content, flex, ctx->horizontal ?
+ 			css_computed_row_gap : css_computed_column_gap,
+ 			ctx->available_cross);
+ 
+@@ -1302,6 +1344,14 @@ bool layout_flex(struct box *flex, int available_width,
+ 	if (flex->height != AUTO) {
+ 		if (max_height >= 0 && flex->height > max_height) {
+ 			flex->height = max_height;
++
++			if (height_is_auto && max_height > 0) {
++				/* Items have less space than they need */
++				layout_flex_ctx__destroy(ctx);
++				flex->flex_height = max_height;
++				return layout_flex(flex, original_width,
++						content);
++			}
+ 		}
+ 		if (min_height >  0 && flex->height < min_height) {
+ 			flex->height = min_height;
+diff --git a/lib/netsurf/content/handlers/html/layout_grid.c b/lib/netsurf/content/handlers/html/layout_grid.c
+new file mode 100644
+index 000000000..a5af01872
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/layout_grid.c
+@@ -0,0 +1,934 @@
++/*
++ * Copyright 2026 Manuele Conti <conti.manuele@gmail.com>
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Layout of grids.
++ *
++ * Items are placed to cells first, then sizes of columns are found, items are
++ * laid out with the width of their columns, and their heights say how high rows
++ * are. Named lines, areas and subgrids are not supported.
++ *
++ * Boxes of grids have the type of flex boxes, because their children are made
++ * in the same way.
++ */
++
++#include <stdlib.h>
++#include <string.h>
++
++#include "utils/utils.h"
++#include "utils/log.h"
++
++#include "html/box.h"
++#include "html/html.h"
++#include "html/private.h"
++#include "html/box_inspect.h"
++#include "html/layout_internal.h"
++
++/** Most columns, a row is a bit mask of them */
++#define MAX_COLUMNS 64
++/** Most rows, wrong pages could need all the memory otherwise */
++#define MAX_ROWS 2000
++
++/** Row or column */
++struct track {
++	/** The smallest size, it depends on contents if min_auto */
++	int min;
++	bool min_auto;
++	/** The largest size, it depends on contents if max_auto */
++	int max;
++	bool max_auto;
++	/** Share of the space which is left, or 0 */
++	float fr;
++
++	/** Size which contents need, and which they would like to have */
++	int base;
++	int limit;
++	/** The final size and position */
++	int size;
++	int pos;
++};
++
++struct item {
++	struct box *box;
++	/** Position from 0, or -1 if it is found automatically */
++	int column, row;
++	int columns, rows;
++	int max_width, min_width, max_height, min_height;
++};
++
++struct grid {
++	html_content *content;
++	struct box *box;
++	struct track columns[MAX_COLUMNS];
++	int ncolumns;
++	/** Empty columns at the end are removed */
++	bool fit;
++	struct track *rows;
++	int nrows;
++	/** Columns which are used, for each row */
++	uint64_t *used;
++	struct item *items;
++	int nitems;
++	int column_gap;
++	int row_gap;
++};
++
++static const struct track auto_track = {
++	.min_auto = true, .max_auto = true
++};
++
++static const char *get_text(const struct box *box, enum css_grid_e what)
++{
++	lwc_string *text;
++
++	if (box->style == NULL || css_computed_grid(box->style, what, &text) !=
++			CSS_PAINT_SET || text == NULL)
++		return NULL;
++
++	return lwc_string_data(text);
++}
++
++/** Read a size of a track, false if it depends on contents */
++static bool read_size(const char **text, const struct box *box,
++		const html_content *content, int available, int *size,
++		float *fr)
++{
++	char *end;
++	float value;
++	char unit;
++
++	*fr = 0;
++	if (**text == 'a' || **text == 'm' || **text == 'M') {
++		(*text)++;
++		return false;
++	}
++	value = strtod(*text, &end);
++	unit = *end;
++	*text = unit != '\0' ? end + 1 : end;
++	switch (unit) {
++	case 'f':
++		*fr = value;
++		return false;
++	case '%':
++		if (available == AUTO)
++			return false;
++		*size = value * available / 100;
++		return true;
++	case 'e':
++	case 'r':
++		value *= FIXTOFLT(css_unit_len2device_px(box->style,
++				&content->unit_len_ctx, INTTOFIX(1),
++				unit == 'e' ? CSS_UNIT_EM : CSS_UNIT_REM));
++		break;
++	default:
++		break;
++	}
++	*size = value + 0.5f;
++
++	return true;
++}
++
++/** Read one track and move behind the space after it */
++static struct track read_track(const char **text, const struct box *box,
++		const html_content *content, int available)
++{
++	struct track track = { .min = 0 };
++	const char *t = *text;
++	float ignored;
++
++	track.min_auto = !read_size(&t, box, content, available, &track.min,
++			&ignored);
++	if (*t == '/')
++		t++;
++	track.max_auto = !read_size(&t, box, content, available, &track.max,
++			&track.fr);
++	if (available != AUTO && !track.min_auto)
++		track.min = min(track.min, available);
++	while (*t == ' ')
++		t++;
++	*text = t;
++
++	return track;
++}
++
++/**
++ * Read a template.
++ *
++ * \param box        Container
++ * \param content    Its content
++ * \param text       Template or NULL
++ * \param available  Size of the container or AUTO
++ * \param gap        Space between tracks
++ * \param tracks     Place for tracks
++ * \param most       Size of the array
++ * \param fit        Set to true if empty tracks are removed
++ * \return Number of tracks
++ */
++static int read_template(const struct box *box, const html_content *content,
++		const char *text, int available, int gap, struct track *tracks,
++		int most, bool *fit)
++{
++	int count = 0;
++
++	while (text != NULL && *text != '\0' && count < most) {
++		int first = count;
++		int size = 0;
++		int times;
++
++		if (*text != 'F' && *text != 'f') {
++			tracks[count++] = read_track(&text, box, content,
++					available);
++			continue;
++		}
++
++		/* As many times as it fits there */
++		*fit = *text == 'f';
++		text += 2;
++		while (*text != '.' && *text != '\0' && count < most) {
++			struct track *track = &tracks[count++];
++
++			*track = read_track(&text, box, content, available);
++			size += max(track->min_auto ? 0 : track->min,
++					track->max_auto ? 0 : track->max) +
++					gap;
++		}
++		while (*text != '\0' && *text != ' ')
++			text++;
++		while (*text == ' ')
++			text++;
++		times = available == AUTO || size <= 0 ? 1 :
++				max((available + gap) / size, 1);
++		size = count - first;
++		for (int i = size; i < times * size && count < most; i++)
++			tracks[count++] = tracks[first + i % size];
++	}
++
++	return count;
++}
++
++/** Read a line, a number of tracks is negative, 0 is not given */
++static int read_line(const char **text, int tracks, int *span)
++{
++	char *end;
++	int line = 0;
++
++	while (**text == ' ')
++		(*text)++;
++	if (**text == 's') {
++		*span = max((int) strtol(*text + 1, &end, 10), 1);
++		*text = end;
++	} else if (**text == 'a') {
++		(*text)++;
++	} else {
++		line = strtol(*text, &end, 10);
++		*text = end;
++		/* Negative ones are from the end */
++		if (line < 0)
++			line = max(tracks + 2 + line, 1);
++	}
++
++	return line;
++}
++
++/** Read a position, -1 is found automatically */
++static int read_position(const char *text, int tracks, int *span)
++{
++	int start, end;
++
++	*span = 1;
++	if (text == NULL)
++		return -1;
++	start = read_line(&text, tracks, span);
++	end = read_line(&text, tracks, span);
++	if (start != 0 && end != 0) {
++		if (end < start) {
++			int line = start;
++
++			start = end;
++			end = line;
++		}
++		*span = max(end - start, 1);
++	} else if (end != 0) {
++		start = max(end - *span, 1);
++	}
++
++	return start - 1;
++}
++
++/** Make place for more rows, false if there is no memory */
++static bool need_rows(struct grid *g, int count)
++{
++	struct track *rows;
++	uint64_t *used;
++
++	if (count <= g->nrows)
++		return true;
++	if (count > MAX_ROWS)
++		return false;
++	rows = realloc(g->rows, count * sizeof(*rows));
++	if (rows == NULL)
++		return false;
++	g->rows = rows;
++	used = realloc(g->used, count * sizeof(*used));
++	if (used == NULL)
++		return false;
++	g->used = used;
++	for (int i = g->nrows; i < count; i++) {
++		rows[i] = auto_track;
++		used[i] = 0;
++	}
++	g->nrows = count;
++
++	return true;
++}
++
++static uint64_t column_mask(int column, int span)
++{
++	return (span >= 64 ? ~(uint64_t) 0 : ((uint64_t) 1 << span) - 1) <<
++			column;
++}
++
++/** Is the place for an item empty? Rows which do not exist yet are. */
++static bool is_empty(const struct grid *g, const struct item *item, int column,
++		int row)
++{
++	uint64_t mask = column_mask(column, item->columns);
++
++	for (int i = row; i < row + item->rows && i < g->nrows; i++) {
++		if ((g->used[i] & mask) != 0)
++			return false;
++	}
++
++	return true;
++}
++
++static bool put_item(struct grid *g, struct item *item, int column, int row)
++{
++	if (!need_rows(g, row + item->rows))
++		return false;
++	item->column = column;
++	item->row = row;
++	for (int i = row; i < row + item->rows; i++)
++		g->used[i] |= column_mask(column, item->columns);
++
++	return true;
++}
++
++/** Find cells for all items */
++static bool place_items(struct grid *g)
++{
++	int column = 0;
++	int row = 0;
++
++	/* Those which know their row do not wait for others */
++	for (int i = 0; i < g->nitems; i++) {
++		struct item *item = &g->items[i];
++		int c = item->column;
++
++		if (item->row < 0)
++			continue;
++		if (c < 0) {
++			c = 0;
++			while (c + item->columns < g->ncolumns &&
++					!is_empty(g, item, c, item->row))
++				c++;
++		}
++		if (!put_item(g, item, c, item->row))
++			return false;
++	}
++
++	for (int i = 0; i < g->nitems; i++) {
++		struct item *item = &g->items[i];
++
++		if (item->row >= 0)
++			continue;
++		if (item->column >= 0) {
++			if (item->column < column)
++				row++;
++			column = item->column;
++			while (!is_empty(g, item, column, row))
++				row++;
++		} else {
++			while (column + item->columns > g->ncolumns ||
++					!is_empty(g, item, column, row)) {
++				column++;
++				if (column + item->columns > g->ncolumns) {
++					column = 0;
++					row++;
++				}
++			}
++		}
++		if (!put_item(g, item, column, row))
++			return false;
++		column += item->columns;
++	}
++
++	return true;
++}
++
++/** Add what an item needs to its tracks */
++static void add_need(struct track *tracks, int first, int count, int gap,
++		int least, int wanted)
++{
++	int flexible = 0;
++
++	if (count == 1) {
++		tracks[first].base = max(tracks[first].base, least);
++		tracks[first].limit = max(tracks[first].limit, wanted);
++		return;
++	}
++
++	/* Tracks which depend on contents share the rest */
++	for (int i = first; i < first + count; i++) {
++		const struct track *t = &tracks[i];
++
++		least -= t->min_auto ? t->base : t->min;
++		wanted -= t->max_auto ? t->limit : t->max;
++		flexible += t->min_auto || t->max_auto;
++	}
++	least -= gap * (count - 1);
++	wanted -= gap * (count - 1);
++	for (int i = first; i < first + count && flexible > 0; i++) {
++		struct track *t = &tracks[i];
++
++		if (!t->min_auto && !t->max_auto)
++			continue;
++		if (least > 0 && t->min_auto)
++			t->base += (least + flexible - 1) / flexible;
++		if (wanted > 0)
++			t->limit += (wanted + flexible - 1) / flexible;
++	}
++}
++
++/**
++ * Find sizes and positions of tracks.
++ *
++ * \param tracks     Tracks, contents are in their base and limit
++ * \param count      Number of them
++ * \param gap        Space between them
++ * \param available  Space for all of them or AUTO
++ * \param stretch    Tracks without a size use all the space
++ * \return Size of all tracks with gaps
++ */
++static int size_tracks(struct track *tracks, int count, int gap, int available,
++		bool stretch)
++{
++	int gaps = gap * max(count - 1, 0);
++	int autos = 0;
++	float frs = 0;
++	int left;
++	int pos = 0;
++
++	for (int i = 0; i < count; i++) {
++		struct track *t = &tracks[i];
++
++		t->size = t->min_auto ? t->base : t->min;
++		t->limit = max(t->max_auto ? t->limit : t->max, t->size);
++		frs += t->fr;
++		autos += t->max_auto && t->fr == 0;
++	}
++
++	if (available == AUTO) {
++		/* Everything gets what it wants, shares are kept */
++		float share = 0;
++
++		for (int i = 0; i < count; i++) {
++			if (tracks[i].fr > 0)
++				share = max(share, tracks[i].limit /
++						max(tracks[i].fr, 1));
++			else
++				tracks[i].size = tracks[i].limit;
++		}
++		for (int i = 0; i < count; i++) {
++			if (tracks[i].fr > 0)
++				tracks[i].size = max(tracks[i].size, (int)
++						(share * tracks[i].fr));
++		}
++	} else {
++		left = available - gaps;
++		for (int i = 0; i < count; i++)
++			left -= tracks[i].size;
++
++		/* Grow up to the limits, all of them at the same speed */
++		while (left > 0) {
++			int growing = 0;
++			int step = left;
++
++			for (int i = 0; i < count; i++) {
++				struct track *t = &tracks[i];
++
++				if (t->fr == 0 && t->size < t->limit) {
++					growing++;
++					step = min(step, t->limit - t->size);
++				}
++			}
++			if (growing == 0)
++				break;
++			step = max(min(step, left / growing), 1);
++			for (int i = 0; i < count && left > 0; i++) {
++				struct track *t = &tracks[i];
++
++				if (t->fr == 0 && t->size < t->limit) {
++					t->size += step;
++					left -= step;
++				}
++			}
++		}
++
++		if (frs > 0) {
++			/* Those which need more than their share get it */
++			bool fixed[MAX_COLUMNS] = { false };
++			bool again = true;
++			float share = 0;
++
++			left = available - gaps;
++			for (int i = 0; i < count; i++)
++				left -= tracks[i].fr > 0 ? 0 : tracks[i].size;
++			while (again) {
++				again = false;
++				share = max(left, 0) / max(frs, 1);
++				for (int i = 0; i < count && i < MAX_COLUMNS &&
++						!again; i++) {
++					struct track *t = &tracks[i];
++
++					if (t->fr == 0 || fixed[i] || t->size <=
++							share * t->fr)
++						continue;
++					fixed[i] = true;
++					left -= t->size;
++					frs -= t->fr;
++					again = true;
++				}
++			}
++			for (int i = 0; i < count; i++) {
++				if (tracks[i].fr > 0 && (i >= MAX_COLUMNS ||
++						!fixed[i]))
++					tracks[i].size = share * tracks[i].fr;
++			}
++		} else if (stretch && autos > 0 && left > 0) {
++			for (int i = 0; i < count; i++) {
++				struct track *t = &tracks[i];
++
++				if (t->max_auto) {
++					int more = left / autos;
++
++					t->size += more;
++					left -= more;
++					autos--;
++				}
++			}
++		}
++	}
++
++	for (int i = 0; i < count; i++) {
++		tracks[i].pos = pos;
++		pos += tracks[i].size + gap;
++	}
++
++	return max(pos - gap, 0);
++}
++
++/** Get size of tracks from the first one with gaps between them */
++static int span_size(const struct track *tracks, int first, int count)
++{
++	const struct track *last = &tracks[first + count - 1];
++
++	return last->pos + last->size - tracks[first].pos;
++}
++
++/** Find how an item is placed in its columns: c, s, e or t */
++static char get_justify(const struct box *grid, const struct box *b)
++{
++	const char *text = get_text(b, CSS_GRID_JUSTIFY_SELF);
++
++	if (text == NULL)
++		text = get_text(grid, CSS_GRID_JUSTIFY_ITEMS);
++
++	return text != NULL ? *text : 't';
++}
++
++static bool layout_item(struct box *b, html_content *content)
++{
++	bool ok;
++
++	switch (b->type) {
++	case BOX_TABLE:
++		b->float_container = b->parent;
++		ok = layout_table(b, b->width, content);
++		b->float_container = NULL;
++		return ok;
++	case BOX_FLEX:
++		b->float_container = b->parent;
++		ok = layout_flex(b, b->width, content);
++		b->float_container = NULL;
++		return ok;
++	default:
++		return layout_block_context(b, -1, content);
++	}
++}
++
++/** Lay out an item in a width */
++static bool measure_item(struct grid *g, struct item *item, int width)
++{
++	struct box *b = item->box;
++
++	b->float_container = b->parent;
++	layout_find_dimensions(&g->content->unit_len_ctx, width, -1, b,
++			b->style, &b->width, &b->height, &item->max_width,
++			&item->min_width, &item->max_height, &item->min_height,
++			b->margin, b->padding, b->border);
++	b->float_container = NULL;
++
++	if (b->width == AUTO) {
++		bool whole = get_justify(g->box, b) == 't' &&
++				b->margin[LEFT] != AUTO &&
++				b->margin[RIGHT] != AUTO;
++
++		b->width = (whole ? width : min(b->max_width, width)) -
++				lh__delta_outer_width(b);
++	}
++	if (item->max_width >= 0 && b->width > item->max_width)
++		b->width = item->max_width;
++	if (item->min_width > 0 && b->width < item->min_width)
++		b->width = item->min_width;
++	b->width = max(b->width, 0);
++
++	if (!layout_item(b, g->content))
++		return false;
++	if (b->height == AUTO)
++		b->height = 0;
++	if (item->max_height >= 0 && b->height > item->max_height)
++		b->height = item->max_height;
++	if (item->min_height > 0 && b->height < item->min_height) {
++		b->flex_height = item->min_height;
++		b->height = item->min_height;
++		if (!layout_item(b, g->content))
++			return false;
++		b->flex_height = 0;
++	}
++
++	return true;
++}
++
++/** Put an item to its place in the grid */
++static bool finish_item(struct grid *g, struct item *item)
++{
++	struct box *b = item->box;
++	int width = span_size(g->columns, item->column, item->columns);
++	int height = span_size(g->rows, item->row, item->rows);
++	int spare;
++	int x = g->box->padding[LEFT] + g->columns[item->column].pos;
++	int y = g->box->padding[TOP] + g->rows[item->row].pos;
++	char justify = get_justify(g->box, b);
++
++	spare = height - b->height - lh__delta_outer_height(b);
++	if (b->margin[TOP] == AUTO || b->margin[BOTTOM] == AUTO) {
++		if (b->margin[TOP] == AUTO)
++			y += b->margin[BOTTOM] == AUTO ? spare / 2 : spare;
++	} else {
++		switch (lh__box_align_self(g->box, b)) {
++		case CSS_ALIGN_SELF_CENTER:
++			y += spare / 2;
++			break;
++		case CSS_ALIGN_SELF_FLEX_END:
++			y += spare;
++			break;
++		case CSS_ALIGN_SELF_FLEX_START:
++		case CSS_ALIGN_SELF_BASELINE:
++			break;
++		default:
++			if (spare <= 0 || !lh__box_size_cross_is_auto(true, b))
++				break;
++			if (item->max_height >= 0)
++				spare = min(spare, max(item->max_height -
++						b->height, 0));
++			b->height += spare;
++			b->flex_height = b->height;
++			if (!layout_item(b, g->content))
++				return false;
++			b->flex_height = 0;
++			break;
++		}
++	}
++
++	spare = width - b->width - lh__delta_outer_width(b);
++	if (b->margin[LEFT] == AUTO)
++		x += b->margin[RIGHT] == AUTO ? spare / 2 : spare;
++	else if (b->margin[RIGHT] != AUTO && justify == 'c')
++		x += spare / 2;
++	else if (b->margin[RIGHT] != AUTO && justify == 'e')
++		x += spare;
++
++	b->x = x + lh__non_auto_margin(b, LEFT) + b->border[LEFT].width;
++	b->y = y + lh__non_auto_margin(b, TOP) + b->border[TOP].width;
++
++	return true;
++}
++
++/** Read positions of items and find their cells */
++static bool prepare(struct grid *g, struct box *box, html_content *content,
++		int width, int height)
++{
++	bool ignored;
++
++	g->content = content;
++	g->box = box;
++	g->column_gap = layout_flex_gap(content, box, css_computed_column_gap,
++			width);
++	g->row_gap = layout_flex_gap(content, box, css_computed_row_gap,
++			height);
++	g->ncolumns = read_template(box, content, get_text(box,
++			CSS_GRID_TEMPLATE_COLUMNS), width, g->column_gap,
++			g->columns, MAX_COLUMNS, &g->fit);
++	if (g->ncolumns == 0)
++		g->columns[g->ncolumns++] = auto_track;
++
++	if (get_text(box, CSS_GRID_TEMPLATE_ROWS) != NULL) {
++		struct track *rows = calloc(MAX_COLUMNS, sizeof(*rows));
++		int count;
++
++		if (rows == NULL)
++			return false;
++		count = read_template(box, content, get_text(box,
++				CSS_GRID_TEMPLATE_ROWS), height, g->row_gap,
++				rows, MAX_COLUMNS, &ignored);
++		if (!need_rows(g, count)) {
++			free(rows);
++			return false;
++		}
++		memcpy(g->rows, rows, count * sizeof(*rows));
++		free(rows);
++	}
++
++	g->items = calloc(box_count_children(box) + 1, sizeof(*g->items));
++	if (g->items == NULL)
++		return false;
++	for (struct box *b = box->children; b != NULL; b = b->next) {
++		struct item *item = &g->items[g->nitems];
++
++		if (b->style != NULL && lh__box_is_absolute(b))
++			continue;
++		item->box = b;
++		item->column = read_position(get_text(b, CSS_GRID_COLUMN),
++				g->ncolumns, &item->columns);
++		item->row = read_position(get_text(b, CSS_GRID_ROW),
++				g->nrows, &item->rows);
++		item->columns = min(item->columns, MAX_COLUMNS);
++		item->column = min(item->column, MAX_COLUMNS - item->columns);
++		/* Columns which are not in the template */
++		while (g->ncolumns < max(item->column, 0) + item->columns)
++			g->columns[g->ncolumns++] = auto_track;
++		g->nitems++;
++	}
++	if (!place_items(g))
++		return false;
++
++	if (g->fit) {
++		uint64_t all = 0;
++
++		for (int i = 0; i < g->nrows; i++)
++			all |= g->used[i];
++		while (g->ncolumns > 1 && (all >> (g->ncolumns - 1) & 1) == 0)
++			g->ncolumns--;
++	}
++
++	return true;
++}
++
++static void release(struct grid *g)
++{
++	if (g == NULL)
++		return;
++	free(g->rows);
++	free(g->used);
++	free(g->items);
++	free(g);
++}
++
++/** Tell columns what contents need. Items which span more are the last. */
++static void need_columns(struct grid *g)
++{
++	for (int pass = 0; pass < 2; pass++) {
++		for (int i = 0; i < g->nitems; i++) {
++			const struct item *item = &g->items[i];
++			const struct box *b = item->box;
++			bool scrolls = b->style != NULL &&
++					css_computed_overflow_x(b->style) !=
++					CSS_OVERFLOW_VISIBLE;
++
++			if ((item->columns > 1) != (pass == 1))
++				continue;
++			add_need(g->columns, item->column, item->columns,
++					g->column_gap, scrolls ? 0 :
++					b->min_width, b->max_width);
++		}
++	}
++}
++
++/* documented in layout_internal.h */
++void layout_grid_minmax(const struct box *box, const html_content *content,
++		int *min_width, int *max_width)
++{
++	struct grid *g = calloc(1, sizeof(*g));
++
++	/* Children are only read here */
++	if (g != NULL && prepare(g, (struct box *) box,
++			(html_content *) content, AUTO, AUTO)) {
++		int gaps = g->column_gap * (g->ncolumns - 1);
++
++		need_columns(g);
++		*max_width = max(size_tracks(g->columns, g->ncolumns,
++				g->column_gap, AUTO, false), 0);
++		*min_width = gaps;
++		for (int i = 0; i < g->ncolumns; i++) {
++			const struct track *t = &g->columns[i];
++
++			*min_width += t->min_auto ? t->base : t->min;
++		}
++		*min_width = min(*min_width, *max_width);
++	}
++	release(g);
++}
++
++/* documented in layout_internal.h */
++bool layout_grid(struct box *box, int available_width, html_content *content)
++{
++	int original_width = available_width;
++	int max_height, min_height;
++	bool height_is_auto = false;
++	bool success = false;
++	int height;
++	struct grid *g = calloc(1, sizeof(*g));
++
++	if (g == NULL)
++		return false;
++
++	/* This is the same as for flex boxes */
++	layout_find_dimensions(&content->unit_len_ctx,
++			lh__box_is_flex_item(box) && box->parent->width >= 0 ?
++			box->parent->width : available_width, -1, box,
++			box->style, NULL, &box->height, NULL, NULL,
++			&max_height, &min_height, box->margin, box->padding,
++			box->border);
++	if (box->flex_height > 0) {
++		box->height = box->flex_height;
++		box->flex_height = 0;
++	} else {
++		height_is_auto = box->height == AUTO;
++	}
++	available_width = max(min(available_width, box->width), 0);
++
++	if (!prepare(g, box, content, available_width, box->height))
++		goto cleanup;
++	need_columns(g);
++	(void) size_tracks(g->columns, g->ncolumns, g->column_gap,
++			available_width, css_computed_justify_content(
++			box->style) == CSS_JUSTIFY_CONTENT_FLEX_START);
++
++	for (int pass = 0; pass < 2; pass++) {
++		for (int i = 0; i < g->nitems; i++) {
++			struct item *item = &g->items[i];
++			int outer;
++
++			if ((item->rows > 1) != (pass == 1))
++				continue;
++			if (!measure_item(g, item, span_size(g->columns,
++					item->column, item->columns)))
++				goto cleanup;
++			outer = item->box->height +
++					lh__delta_outer_height(item->box);
++			add_need(g->rows, item->row, item->rows, g->row_gap,
++					outer, outer);
++		}
++	}
++	height = size_tracks(g->rows, g->nrows, g->row_gap, box->height,
++			css_computed_align_content(box->style) ==
++			CSS_ALIGN_CONTENT_STRETCH);
++
++	/* Space around all of them */
++	if (box->height != AUTO && box->height > height) {
++		int spare = box->height - height;
++
++		switch (css_computed_align_content(box->style)) {
++		case CSS_ALIGN_CONTENT_CENTER:
++			spare /= 2;
++			break;
++		case CSS_ALIGN_CONTENT_FLEX_END:
++			break;
++		default:
++			spare = 0;
++			break;
++		}
++		for (int i = 0; i < g->nrows; i++)
++			g->rows[i].pos += spare;
++	}
++	if (g->ncolumns > 0) {
++		int spare = available_width - span_size(g->columns, 0,
++				g->ncolumns);
++
++		switch (css_computed_justify_content(box->style)) {
++		case CSS_JUSTIFY_CONTENT_CENTER:
++			spare /= 2;
++			break;
++		case CSS_JUSTIFY_CONTENT_FLEX_END:
++			break;
++		default:
++			spare = 0;
++			break;
++		}
++		for (int i = 0; i < g->ncolumns; i++)
++			g->columns[i].pos += max(spare, 0);
++	}
++
++	for (int i = 0; i < g->nitems; i++) {
++		if (!finish_item(g, &g->items[i]))
++			goto cleanup;
++	}
++	/* Absolute ones are moved later */
++	for (struct box *b = box->children; b != NULL; b = b->next) {
++		struct item item = { .box = b };
++
++		if (b->style == NULL || !lh__box_is_absolute(b))
++			continue;
++		if (!measure_item(g, &item, available_width))
++			goto cleanup;
++		b->x = box->padding[LEFT];
++		b->y = box->padding[TOP];
++	}
++
++	if (box->height == AUTO)
++		box->height = height;
++	if (max_height >= 0 && box->height > max_height)
++		box->height = max_height;
++	if (min_height > 0 && box->height < min_height) {
++		box->height = min_height;
++		if (height_is_auto) {
++			/* Rows have more space than they need */
++			release(g);
++			box->flex_height = min_height;
++			return layout_grid(box, original_width, content);
++		}
++	}
++	success = true;
++
++cleanup:
++	release(g);
++
++	return success;
++}
+diff --git a/lib/netsurf/content/handlers/html/layout_internal.h b/lib/netsurf/content/handlers/html/layout_internal.h
+index 29ba5a7ae..7b0ab87c1 100644
+--- a/lib/netsurf/content/handlers/html/layout_internal.h
++++ b/lib/netsurf/content/handlers/html/layout_internal.h
+@@ -68,6 +68,46 @@ bool layout_flex(
+ 		int available_width,
+ 		html_content *content);
+ 
++/**
++ * Layout a grid container.
++ *
++ * \param[in] grid             box to lay out
++ * \param[in] available_width  width of containing block
++ * \param[in] content          content of the box
++ * \return  true on success, false on memory exhaustion
++ */
++bool layout_grid(
++		struct box *grid,
++		int available_width,
++		html_content *content);
++
++/**
++ * Get the least and the largest useful width of contents of a grid.
++ *
++ * Widths of its children have to be known.
++ */
++void layout_grid_minmax(
++		const struct box *grid,
++		const html_content *content,
++		int *min_width,
++		int *max_width);
++
++/**
++ * Get size of a gap between items
++ *
++ * \param[in] content    HTML content containing the box
++ * \param[in] flex       Container
++ * \param[in] get        Function to read the gap
++ * \param[in] available  Size for percentages or AUTO
++ * \return the size in pixels
++ */
++int layout_flex_gap(
++		const html_content *content,
++		const struct box *flex,
++		uint8_t (*get)(const css_computed_style *, css_fixed *,
++				css_unit *),
++		int available);
++
+ typedef uint8_t (*css_len_func)(
+ 		const css_computed_style *style,
+ 		css_fixed *length, css_unit *unit);
+@@ -120,6 +160,20 @@ static inline bool lh__box_is_flex_container(const struct box *b)
+ 	       b->type == BOX_INLINE_FLEX;
+ }
+ 
++/** Layout helper: Check whether box is a grid, its type is that of flex. */
++static inline bool lh__box_is_grid(const struct box *b)
++{
++	uint8_t display;
++
++	if (!lh__box_is_flex_container(b) || b->style == NULL) {
++		return false;
++	}
++	display = css_computed_display_static(b->style);
++
++	return display == CSS_DISPLAY_GRID ||
++	       display == CSS_DISPLAY_INLINE_GRID;
++}
++
+ /** Layout helper: Check whether box takes part in inline flow. */
+ static inline bool lh__box_is_flex_item(const struct box *b)
+ {
+diff --git a/lib/netsurf/content/handlers/html/paint.c b/lib/netsurf/content/handlers/html/paint.c
+new file mode 100644
+index 000000000..20f27b74d
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/paint.c
+@@ -0,0 +1,411 @@
++/*
++ * Copyright 2026 Manuele Conti <conti.manuele@gmail.com>
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Round corners, shadows and gradients of boxes
++ *
++ * Texts from libcss are changed to numbers in pixels here, the application
++ * draws them. Everything is drawn as before if it cannot do it.
++ */
++
++#include <math.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "utils/utils.h"
++#include "css/utils.h"
++#include "utils/errors.h"
++#include "netsurf/plotters.h"
++#include "netsurf_port.h"
++
++#include "html/box.h"
++#include "html/paint.h"
++#include "html/private.h"
++
++static const char start[] = "gradient:";
++
++/** What lengths depend on */
++struct units {
++	/** Size of the font of the element and of the root element */
++	float em;
++	float rem;
++	float scale;
++	/** Color of the text */
++	uint32_t color;
++};
++
++/* documented in paint.h */
++bool html_paint_is_gradient(lwc_string *uri)
++{
++	return uri != NULL && lwc_string_length(uri) >= sizeof(start) - 1 &&
++			memcmp(lwc_string_data(uri), start,
++			sizeof(start) - 1) == 0;
++}
++
++/* documented in paint.h */
++const char *html_paint_gradient(const css_computed_style *style)
++{
++	lwc_string *uri;
++
++	if (port_paint.fill == NULL || css_computed_background_image(style,
++			&uri) != CSS_BACKGROUND_IMAGE_IMAGE ||
++			!html_paint_is_gradient(uri))
++		return NULL;
++
++	return lwc_string_data(uri) + sizeof(start) - 1;
++}
++
++static struct units get_units(const css_computed_style *style,
++		const css_unit_ctx *u, float scale)
++{
++	css_color color;
++	struct units units = {
++		.em = FIXTOFLT(css_unit_len2device_px(style, u, INTTOFIX(1),
++				CSS_UNIT_EM)),
++		.rem = FIXTOFLT(css_unit_len2device_px(style, u, INTTOFIX(1),
++				CSS_UNIT_REM)),
++		.scale = scale
++	};
++
++	css_computed_color(style, &color);
++	units.color = color;
++
++	return units;
++}
++
++/** Read a length and move behind it, percents are of a size in pixels */
++static float get_length(const char **text, const struct units *u, float all)
++{
++	char *end;
++	float value = strtod(*text, &end);
++	char unit = *end;
++
++	*text = unit != '\0' ? end + 1 : end;
++	switch (unit) {
++	case 'e':
++		return value * u->em * u->scale;
++	case 'r':
++		return value * u->rem * u->scale;
++	case '%':
++		return value * all / 100;
++	default:
++		return value * u->scale;
++	}
++}
++
++static uint32_t get_color(const char **text, const struct units *u)
++{
++	char digits[9] = "";
++
++	if (**text == 'x') {
++		(*text)++;
++		return u->color;
++	}
++	for (int i = 0; i < 8 && **text != '\0'; i++)
++		digits[i] = *(*text)++;
++
++	return strtoul(digits, NULL, 16);
++}
++
++/* documented in paint.h */
++bool html_paint_radii(const css_computed_style *style, const css_unit_ctx *u,
++		int width, int height, float scale, float radii[8])
++{
++	struct units units;
++	bool found = false;
++	float most = 1;
++
++	for (int i = 0; i < 8; i++)
++		radii[i] = 0;
++	if (port_paint.fill == NULL || style == NULL || width <= 0 ||
++			height <= 0)
++		return false;
++
++	for (int i = 0; i < 4; i++) {
++		lwc_string *value;
++		const char *text;
++
++		if (css_computed_corner(style, i, &value) != CSS_PAINT_SET ||
++				value == NULL)
++			continue;
++		if (!found)
++			units = get_units(style, u, scale);
++		found = true;
++		text = lwc_string_data(value);
++		radii[2 * i] = get_length(&text, &units, width);
++		if (*text == ' ')
++			text++;
++		radii[2 * i + 1] = get_length(&text, &units, height);
++	}
++	if (!found)
++		return false;
++
++	/* All of them get smaller if they do not fit next to each other */
++	most = max(most, (radii[0] + radii[2]) / width);
++	most = max(most, (radii[4] + radii[6]) / width);
++	most = max(most, (radii[1] + radii[7]) / height);
++	most = max(most, (radii[3] + radii[5]) / height);
++	for (int i = 0; i < 8; i++)
++		radii[i] /= most;
++
++	return true;
++}
++
++/** Read a shadow and move to the next one, false if there is none */
++static bool next_shadow(const char **text, const struct units *u,
++		port_shadow_t *shadow)
++{
++	const char *t = *text;
++
++	if (t == NULL || *t == '\0')
++		return false;
++	shadow->inside = *t == 'i';
++	t += 2;
++	shadow->color = get_color(&t, u);
++	t++;
++	shadow->x = get_length(&t, u, 0);
++	t++;
++	shadow->y = get_length(&t, u, 0);
++	t++;
++	shadow->blur = get_length(&t, u, 0);
++	t++;
++	shadow->spread = get_length(&t, u, 0);
++	*text = *t == ';' ? t + 1 : NULL;
++
++	return true;
++}
++
++static const char *get_shadows(const css_computed_style *style)
++{
++	lwc_string *text;
++
++	if (port_paint.shadow == NULL || style == NULL ||
++			css_computed_box_shadow(style, &text) !=
++			CSS_PAINT_SET || text == NULL)
++		return NULL;
++
++	return lwc_string_data(text);
++}
++
++/* documented in paint.h */
++int html_paint_shadow_extent(const css_computed_style *style,
++		const css_unit_ctx *u, float scale)
++{
++	const char *text = get_shadows(style);
++	port_shadow_t shadow;
++	struct units units;
++	float extent = 0;
++
++	if (text == NULL)
++		return 0;
++	units = get_units(style, u, scale);
++	while (next_shadow(&text, &units, &shadow)) {
++		float far = max(fabsf(shadow.x), fabsf(shadow.y)) +
++				shadow.blur + shadow.spread + 1;
++
++		if (!shadow.inside && far > extent)
++			extent = far;
++	}
++
++	return extent;
++}
++
++/* documented in paint.h */
++void html_paint_shadows(const css_computed_style *style, const css_unit_ctx *u,
++		const struct rect *r, const float radii[8], float scale,
++		bool inside, const struct redraw_context *ctx)
++{
++	const char *text = get_shadows(style);
++	port_shadow_t shadows[8];
++	struct units units;
++	int count = 0;
++
++	if (text == NULL)
++		return;
++	units = get_units(style, u, scale);
++	while (count < 8 && next_shadow(&text, &units, &shadows[count]))
++		count++;
++	/* The first one is on the top */
++	while (count-- > 0) {
++		if (shadows[count].inside == inside &&
++				shadows[count].color >> 24 != 0)
++			port_paint.shadow(ctx, r, radii, &shadows[count]);
++	}
++}
++
++/** Read colors of a gradient, positions are parts of its length */
++static void get_stops(const char *text, const struct units *u, float length,
++		port_gradient_t *g)
++{
++	port_stop_t *stops = g->stops;
++
++	while (*text == ';' && g->count < PORT_STOPS) {
++		port_stop_t *stop = &stops[g->count++];
++
++		text++;
++		stop->color = get_color(&text, u);
++		text++;
++		if (*text == '-') {
++			stop->position = -1;
++			text++;
++		} else {
++			float position = get_length(&text, u, length);
++
++			stop->position = length > 0 ? max(position / length,
++					0) : 0;
++		}
++	}
++	if (g->count == 0)
++		return;
++
++	/* Those without a position are in the same distance */
++	if (stops[0].position < 0)
++		stops[0].position = 0;
++	if (stops[g->count - 1].position < 0)
++		stops[g->count - 1].position = 1;
++	for (int i = 1; i < g->count; i++) {
++		int next = i;
++
++		while (stops[next].position < 0)
++			next++;
++		if (next > i)
++			stops[i].position = stops[i - 1].position +
++					(stops[next].position -
++					stops[i - 1].position) /
++					(next - i + 1);
++		stops[i].position = max(stops[i].position,
++				stops[i - 1].position);
++	}
++}
++
++/** Change a layer to a gradient for a rectangle */
++static void get_gradient(const char *text, const struct units *u,
++		const struct rect *r, port_gradient_t *g)
++{
++	float w = r->x1 - r->x0;
++	float h = r->y1 - r->y0;
++	const char *stops = strchr(text, ';');
++	float length;
++	float dx, dy;
++
++	g->count = 0;
++	g->radial = *text == 'r';
++	if (g->radial) {
++		bool circle = text[2] == '1';
++		const char *t = text + 4;
++		float x = get_length(&t, u, w);
++		float y;
++
++		t++;
++		y = get_length(&t, u, h);
++		g->x0 = r->x0 + x;
++		g->y0 = r->y0 + y;
++		/* The farthest corner is at the end of it */
++		dx = max(max(x, w - x), 1);
++		dy = max(max(y, h - y), 1);
++		if (circle) {
++			length = sqrtf(dx * dx + dy * dy);
++			g->x1 = length;
++			g->y1 = length;
++		} else {
++			length = dx * 1.41421f;
++			g->x1 = length;
++			g->y1 = dy * 1.41421f;
++		}
++	} else {
++		if (*text == 't') {
++			char *end;
++
++			dx = strtol(text + 1, &end, 10) * h;
++			dy = strtol(end, NULL, 10) * w;
++			length = max(sqrtf(dx * dx + dy * dy), 0.001f);
++			dx /= length;
++			dy /= length;
++		} else {
++			float angle = strtod(text + 1, NULL) * 0.01745329f;
++
++			dx = sinf(angle);
++			dy = -cosf(angle);
++		}
++		length = fabsf(dx) * w + fabsf(dy) * h;
++		g->x0 = r->x0 + (w - dx * length) / 2;
++		g->y0 = r->y0 + (h - dy * length) / 2;
++		g->x1 = g->x0 + dx * length;
++		g->y1 = g->y0 + dy * length;
++	}
++	if (stops != NULL)
++		get_stops(stops, u, length, g);
++}
++
++/* documented in paint.h */
++void html_paint_background(const css_computed_style *style,
++		const css_unit_ctx *u, const struct rect *r,
++		const float radii[8], float scale, colour color,
++		const struct redraw_context *ctx)
++{
++	const char *text = html_paint_gradient(style);
++	const char *layers[8];
++	struct units units;
++	int count = 0;
++
++	if (color != NS_TRANSPARENT)
++		port_paint.fill(ctx, r, radii, color, NULL);
++	if (text == NULL)
++		return;
++	units = get_units(style, u, scale);
++	while (text != NULL && count < 8) {
++		layers[count++] = text;
++		text = strchr(text, '|');
++		if (text != NULL)
++			text++;
++	}
++	while (count-- > 0) {
++		port_gradient_t g;
++
++		get_gradient(layers[count], &units, r, &g);
++		if (g.count > 0)
++			port_paint.fill(ctx, r, radii, 0, &g);
++	}
++}
++
++/* documented in paint.h */
++bool html_paint_borders(const struct box *box, const css_unit_ctx *u,
++		const struct rect *r, float scale,
++		const struct redraw_context *ctx)
++{
++	static const int sides[4] = { TOP, RIGHT, BOTTOM, LEFT };
++	float radii[8];
++	int widths[4];
++	uint32_t colors[4];
++
++	if (port_paint.border == NULL || !html_paint_radii(box->style, u,
++			r->x1 - r->x0, r->y1 - r->y0, scale, radii))
++		return false;
++	for (int i = 0; i < 4; i++) {
++		const struct box_border *b = &box->border[sides[i]];
++
++		widths[i] = b->width * scale;
++		colors[i] = widths[i] > 0 ? b->c : 0;
++		if (widths[i] > 0 && b->style != CSS_BORDER_STYLE_SOLID)
++			return false;
++	}
++	port_paint.border(ctx, r, radii, widths, colors);
++
++	return true;
++}
+diff --git a/lib/netsurf/content/handlers/html/paint.h b/lib/netsurf/content/handlers/html/paint.h
+new file mode 100644
+index 000000000..810480998
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/paint.h
+@@ -0,0 +1,77 @@
++/*
++ * Copyright 2026 Manuele Conti <conti.manuele@gmail.com>
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Round corners, shadows and gradients of boxes
++ */
++
++#ifndef NETSURF_HTML_PAINT_H
++#define NETSURF_HTML_PAINT_H
++
++#include <stdbool.h>
++
++#include <libcss/libcss.h>
++#include <libwapcaplet/libwapcaplet.h>
++
++#include "netsurf/types.h"
++
++struct box;
++struct redraw_context;
++
++/** Is the background image a gradient, which is not loaded? */
++bool html_paint_is_gradient(lwc_string *uri);
++
++/** Get gradients of the background or NULL */
++const char *html_paint_gradient(const css_computed_style *style);
++
++/**
++ * Get radii of corners in pixels
++ *
++ * \param style   Style of the box
++ * \param u       Units
++ * \param width   Width with borders, already scaled
++ * \param height  Height with borders, already scaled
++ * \param scale   Scale
++ * \param radii   Place for x and y of corners, clockwise from the top left one
++ * \return false if all corners are square
++ */
++bool html_paint_radii(const css_computed_style *style, const css_unit_ctx *u,
++		int width, int height, float scale, float radii[8]);
++
++/** How far from the box shadows can be, 0 if there are none */
++int html_paint_shadow_extent(const css_computed_style *style,
++		const css_unit_ctx *u, float scale);
++
++/** Draw shadows outside of a box or inside of it */
++void html_paint_shadows(const css_computed_style *style, const css_unit_ctx *u,
++		const struct rect *r, const float radii[8], float scale,
++		bool inside, const struct redraw_context *ctx);
++
++/** Draw a color and gradients of the background */
++void html_paint_background(const css_computed_style *style,
++		const css_unit_ctx *u, const struct rect *r,
++		const float radii[8], float scale, colour color,
++		const struct redraw_context *ctx);
++
++/** Draw borders with round corners, false if it has to be done as usual */
++bool html_paint_borders(const struct box *box, const css_unit_ctx *u,
++		const struct rect *r, float scale,
++		const struct redraw_context *ctx);
++
++#endif
+diff --git a/lib/netsurf/content/handlers/html/redraw.c b/lib/netsurf/content/handlers/html/redraw.c
+index ca5efea11..26f61e2cc 100644
+--- a/lib/netsurf/content/handlers/html/redraw.c
++++ b/lib/netsurf/content/handlers/html/redraw.c
+@@ -62,6 +62,7 @@
+ #include "html/box_manipulate.h"
+ #include "html/font.h"
+ #include "html/form_internal.h"
++#include "html/paint.h"
+ #include "html/private.h"
+ #include "html/layout.h"
+ #include "html/object.h"
+@@ -80,6 +81,9 @@ static bool html_redraw_box_has_background(struct box *box)
+ 	if (box->background != NULL)
+ 		return true;
+ 
++	if (box->style != NULL && html_paint_gradient(box->style) != NULL)
++		return true;
++
+ 	if (box->style != NULL) {
+ 		css_color colour;
+ 
+@@ -166,6 +170,7 @@ text_redraw(const char *utf8_text,
+ 	    int y,
+ 	    const struct rect *clip,
+ 	    int height,
++	    float font_height,
+ 	    float scale,
+ 	    bool excluded,
+ 	    struct content *c,
+@@ -175,6 +180,9 @@ text_redraw(const char *utf8_text,
+ 	bool highlighted = false;
+ 	plot_font_style_t plot_fstyle = *fstyle;
+ 	nserror res;
++	/* Letters are in the middle of the line */
++	int baseline = y + (int) ((height * 0.5f + font_height * 0.345f) *
++			scale + 0.5f);
+ 
+ 	/* Need scaled text size to pass to plotters */
+ 	plot_fstyle.size *= scale;
+@@ -252,7 +260,7 @@ text_redraw(const char *utf8_text,
+ 			    (ctx->plot->text(ctx,
+ 					     &plot_fstyle,
+ 					     x,
+-					     y + (int)(height * 0.75 * scale),
++					     baseline,
+ 					     utf8_text,
+ 					     start_idx) != NSERROR_OK))
+ 				return false;
+@@ -298,7 +306,7 @@ text_redraw(const char *utf8_text,
+ 			    (ctx->plot->text(ctx,
+ 					     &fstyle_hback,
+ 					     x,
+-					     y + (int)(height * 0.75 * scale),
++					     baseline,
+ 					     utf8_text,
+ 					     endtxt_idx) != NSERROR_OK)) {
+ 				return false;
+@@ -323,7 +331,7 @@ text_redraw(const char *utf8_text,
+ 					res = ctx->plot->text(ctx,
+ 							      &plot_fstyle,
+ 							      x,
+-							      y + (int)(height * 0.75 * scale),
++							      baseline,
+ 							      utf8_text,
+ 							      utf8_len);
+ 					if (res != NSERROR_OK) {
+@@ -343,7 +351,7 @@ text_redraw(const char *utf8_text,
+ 		res = ctx->plot->text(ctx,
+ 				      &plot_fstyle,
+ 				      x,
+-				      y + (int) (height * 0.75 * scale),
++				      baseline,
+ 				      utf8_text,
+ 				      utf8_len);
+ 		if (res != NSERROR_OK) {
+@@ -688,6 +696,21 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 		.fill_colour = *background_colour,
+ 	};
+ 	nserror res;
++	const char *gradient = html_paint_gradient(background->style);
++	struct rect whole = {
++		.x0 = x - (int) (box->border[LEFT].width * scale),
++		.y0 = y - (int) (box->border[TOP].width * scale),
++		.x1 = x + (int) ((box->padding[LEFT] + box->width +
++				box->padding[RIGHT]) * scale) +
++				(int) (box->border[RIGHT].width * scale),
++		.y1 = y + (int) ((box->padding[TOP] + box->height +
++				box->padding[BOTTOM]) * scale) +
++				(int) (box->border[BOTTOM].width * scale)
++	};
++	float radii[8];
++	bool round = html_paint_radii(box->style, unit_len_ctx,
++			whole.x1 - whole.x0, whole.y1 - whole.y0, scale, radii);
++	void *corners = NULL;
+ 
+ 	if (ctx->background_images == false)
+ 		return true;
+@@ -824,13 +847,27 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 		if (nscss_color_is_transparent(bgcol) == false) {
+ 			*background_colour = nscss_color_to_ns(bgcol);
+ 			pstyle_fill_bg.fill_colour = *background_colour;
+-			if (plot_colour) {
++			if (plot_colour && !round && gradient == NULL) {
+ 				res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
+ 				if (res != NSERROR_OK) {
+ 					return false;
+ 				}
+ 			}
+ 		}
++		if (round || gradient != NULL) {
++			/* The page is covered by the root element */
++			html_paint_background(background->style, unit_len_ctx,
++					box->parent == NULL ? &r : &whole,
++					radii, scale, plot_colour &&
++					!nscss_color_is_transparent(bgcol) ?
++					*background_colour : NS_TRANSPARENT,
++					ctx);
++			if (round && plot_content &&
++					port_paint.corners_start != NULL) {
++				corners = port_paint.corners_start(ctx,
++						&whole, radii);
++			}
++		}
+ 		/* and plot the image */
+ 		if (plot_content) {
+ 			width = image_width;
+@@ -872,6 +909,10 @@ static bool html_redraw_background(int x, int y, struct box *box, float scale,
+ 						&bg_data, &r, ctx);
+ 			}
+ 		}
++		if (corners != NULL) {
++			port_paint.corners_end(ctx, corners);
++			corners = NULL;
++		}
+ 
+ 		/* only <tr> rows being clipped to child boxes loop */
+ 		if (!clip_to_children)
+@@ -919,6 +960,17 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
+ 	};
+ 	nserror res;
+ 
++	const char *gradient = html_paint_gradient(box->style);
++	float radii[8];
++	bool round = html_paint_radii(box->style, unit_len_ctx, b.x1 - b.x0,
++			b.y1 - b.y0, scale, radii);
++
++	/* Only the ends of the first and the last line are round */
++	if (!first)
++		radii[0] = radii[1] = radii[6] = radii[7] = 0;
++	if (!last)
++		radii[2] = radii[3] = radii[4] = radii[5] = 0;
++
+ 	plot_content = (box->background != NULL);
+ 
+ 	if (html_redraw_printing && nsoption_bool(remove_backgrounds))
+@@ -990,13 +1042,19 @@ static bool html_redraw_inline_background(int x, int y, struct box *box,
+ 		*background_colour = nscss_color_to_ns(bgcol);
+ 		pstyle_fill_bg.fill_colour = *background_colour;
+ 
+-		if (plot_colour) {
++		if (plot_colour && !round && gradient == NULL) {
+ 			res = ctx->plot->rectangle(ctx, &pstyle_fill_bg, &r);
+ 			if (res != NSERROR_OK) {
+ 				return false;
+ 			}
+ 		}
+ 	}
++	if (round || gradient != NULL) {
++		html_paint_background(box->style, unit_len_ctx, &b, radii,
++				scale, plot_colour &&
++				!nscss_color_is_transparent(bgcol) ?
++				*background_colour : NS_TRANSPARENT, ctx);
++	}
+ 	/* and plot the image */
+ 	if (plot_content) {
+ 		if (!repeat_x) {
+@@ -1228,6 +1286,9 @@ static bool html_redraw_text_box(const html_content *html, struct box *box,
+ 			 x, y,
+ 			 clip,
+ 			 box->height,
++			 FIXTOFLT(css_unit_len2device_px(box->style,
++					 &html->unit_len_ctx, INTTOFIX(1),
++					 CSS_UNIT_EM)),
+ 			 scale,
+ 			 excluded,
+ 			 (struct content *)html,
+@@ -1318,6 +1379,56 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 		colour current_background_color,
+ 		const struct redraw_context *ctx);
+ 
++/** Get height of letters in an inline box, from the top ones to the bottom */
++static float html_box_letters_height(const struct box *box,
++		const css_unit_ctx *unit_len_ctx)
++{
++	css_fixed size = css_unit_len2device_px(box->style, unit_len_ctx,
++			INTTOFIX(1), CSS_UNIT_EM);
++
++	return FIXTOFLT(size) * 1.18f;
++}
++
++/** Change the size and position of a picture by object-fit */
++static void html_object_fit(const struct box *box,
++		struct content_redraw_data *data)
++{
++	int width = content_get_width(box->object);
++	int height = content_get_height(box->object);
++	const char *fit;
++	lwc_string *text;
++	float x, y, ratio;
++
++	if (box->style == NULL || css_computed_object_fit(box->style, &text) !=
++			CSS_PAINT_SET || text == NULL || width <= 0 ||
++			height <= 0 || content_get_type(box->object) !=
++			CONTENT_IMAGE)
++		return;
++	fit = lwc_string_data(text);
++	x = (float) data->width / width;
++	y = (float) data->height / height;
++	ratio = strcmp(fit, "cover") == 0 ? max(x, y) : min(x, y);
++	if (strcmp(fit, "none") == 0 || (strcmp(fit, "scale-down") == 0 &&
++			ratio > data->scale))
++		ratio = data->scale;
++	width = width * ratio + 0.5f;
++	height = height * ratio + 0.5f;
++	data->x += (data->width - width) / 2;
++	data->y += (data->height - height) / 2;
++	data->width = width;
++	data->height = height;
++}
++
++/** Can the box have shadows and round corners? */
++static bool html_box_has_paint(const struct box *box)
++{
++	return box->style != NULL && box->type != BOX_TEXT &&
++			box->type != BOX_INLINE_END && box->type != BOX_BR &&
++			(box->type != BOX_INLINE || box->object ||
++			box->flags & IFRAME || box->flags & REPLACE_DIM ||
++			box->gadget != NULL);
++}
++
+ /** Get opacity of a box as 0 to 256 */
+ static int html_box_opacity(const struct box *box)
+ {
+@@ -1492,7 +1603,10 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 	enum css_overflow_e overflow_y = CSS_OVERFLOW_VISIBLE;
+ 	dom_exception exc;
+ 	dom_html_element_type tag_type;
+-
++	struct rect edge;
++	float radii[8];
++	bool round = false;
++	void *corners = NULL;
+ 
+ 	if (html_redraw_printing && (box->flags & PRINTED))
+ 		return true;
+@@ -1606,6 +1720,31 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 		}
+ 	}
+ 
++	/* shadows are outside of the box, under everything in it */
++	if (html_box_has_paint(box) && box->parent != NULL &&
++			css_computed_visibility(box->style) !=
++			CSS_VISIBILITY_HIDDEN) {
++		int extent = html_paint_shadow_extent(box->style,
++				&html->unit_len_ctx, scale);
++
++		edge.x0 = x - border_left;
++		edge.y0 = y - border_top;
++		edge.x1 = x + padding_width + border_right;
++		edge.y1 = y + padding_height + border_bottom;
++		round = html_paint_radii(box->style, &html->unit_len_ctx,
++				edge.x1 - edge.x0, edge.y1 - edge.y0, scale,
++				radii);
++		if (extent > 0 && clip->y1 >= edge.y0 - extent &&
++				edge.y1 + extent >= clip->y0 &&
++				clip->x1 >= edge.x0 - extent &&
++				edge.x1 + extent >= clip->x0) {
++			if (plot->clip(ctx, clip) != NSERROR_OK)
++				return false;
++			html_paint_shadows(box->style, &html->unit_len_ctx,
++					&edge, radii, scale, false, ctx);
++		}
++	}
++
+ 	/* return if the rectangle is completely outside the clip rectangle */
+ 	if (clip->y1 < r.y0 || r.y1 < clip->y0 ||
+ 			clip->x1 < r.x0 || r.x1 < clip->x0)
+@@ -1761,6 +1900,10 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 					&current_background_color, bg_box,
+ 					&html->unit_len_ctx, ctx))
+ 				return false;
++			if (html_box_has_paint(box) && box->parent != NULL)
++				html_paint_shadows(box->style,
++						&html->unit_len_ctx, &edge,
++						radii, scale, true, ctx);
+ 			/* restore previous graphics window */
+ 			if (ctx->plot->clip(ctx, &r) != NSERROR_OK)
+ 				return false;
+@@ -1778,7 +1921,9 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 	       box->gadget->type == GADGET_TEXTBOX ||
+ 	       box->gadget->type == GADGET_PASSWORD))) &&
+ 	    (border_top || border_right || border_bottom || border_left)) {
+-		if (!html_redraw_borders(box, x_parent, y_parent,
++		if (!(round && html_paint_borders(box, &html->unit_len_ctx,
++				&edge, scale, ctx)) &&
++				!html_redraw_borders(box, x_parent, y_parent,
+ 				padding_width, padding_height, &r,
+ 				scale, ctx))
+ 			return false;
+@@ -1799,11 +1944,16 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 		int ib_y = y;
+ 		int ib_p_width;
+ 		int ib_b_left, ib_b_right;
++		/* The height is that of the line, only letters are covered */
++		int spare = max((height - html_box_letters_height(box,
++				&html->unit_len_ctx) * scale) / 2, 0);
+ 
+ 		b.x0 = x - border_left;
+ 		b.x1 = x + padding_width + border_right;
+ 		b.y0 = y - border_top;
+ 		b.y1 = y + padding_height + border_bottom;
++		b.y0 += spare;
++		b.y1 -= spare;
+ 
+ 		p.x0 = b.x0 < r.x0 ? r.x0 : b.x0;
+ 		p.x1 = b.x1 < r.x1 ? b.x1 : r.x1;
+@@ -1852,6 +2002,8 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 				b.y0 = ib_y - border_top - padding_top;
+ 				b.y1 = ib_y + padding_height - padding_top +
+ 						border_bottom;
++				b.y0 += spare;
++				b.y1 -= spare;
+ 
+ 				p.x0 = b.x0 < r.x0 ? r.x0 : b.x0;
+ 				p.y0 = b.y0 < r.y0 ? r.y0 : b.y0;
+@@ -1975,10 +2127,30 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 		if (need_clip &&
+ 		    (box->type == BOX_BLOCK ||
+ 		     box->type == BOX_INLINE_BLOCK ||
++		     box->type == BOX_FLEX ||
++		     box->type == BOX_INLINE_FLEX ||
+ 		     box->type == BOX_TABLE_CELL || box->object)) {
+ 			if (ctx->plot->clip(ctx, &r) != NSERROR_OK)
+ 				return false;
+ 		}
++
++		/* contents do not go out of round corners */
++		if (need_clip && round && port_paint.corners_start != NULL) {
++			const int widths[4] = {
++				border_left, border_top,
++				border_right, border_bottom
++			};
++			/* sides next to x and y of each corner */
++			static const int side[8] = { 0, 1, 2, 1, 2, 3, 0, 3 };
++
++			rect.x0 = x;
++			rect.y0 = y;
++			rect.x1 = x + padding_width;
++			rect.y1 = y + padding_height;
++			for (int i = 0; i < 8; i++)
++				radii[i] = max(radii[i] - widths[side[i]], 0);
++			corners = port_paint.corners_start(ctx, &rect, radii);
++		}
+ 	}
+ 
+ 	/* text decoration */
+@@ -2013,6 +2185,7 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 		obj_data.scale = scale;
+ 		obj_data.repeat_x = false;
+ 		obj_data.repeat_y = false;
++		html_object_fit(box, &obj_data);
+ 
+ 		if (content_get_type(box->object) == CONTENT_HTML) {
+ 			obj_data.x /= scale;
+@@ -2109,10 +2282,15 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 	}
+ 
+ 	if (box->type == BOX_BLOCK || box->type == BOX_INLINE_BLOCK ||
+-			box->type == BOX_TABLE_CELL || box->type == BOX_INLINE)
++			box->type == BOX_TABLE_CELL || box->type == BOX_INLINE ||
++			box->type == BOX_FLEX ||
++			box->type == BOX_INLINE_FLEX)
+ 		if (ctx->plot->clip(ctx, clip) != NSERROR_OK)
+ 			return false;
+ 
++	if (corners != NULL)
++		port_paint.corners_end(ctx, corners);
++
+ 	/* list marker */
+ 	if (box->list_marker) {
+ 		if (!html_redraw_box(html, box->list_marker,
+@@ -2165,7 +2343,8 @@ static bool html_redraw_box_now(const html_content *html, struct box *box,
+ 	}
+ 
+ 	if (box->type == BOX_BLOCK || box->type == BOX_INLINE_BLOCK ||
+-	    box->type == BOX_TABLE_CELL || box->type == BOX_INLINE) {
++	    box->type == BOX_TABLE_CELL || box->type == BOX_INLINE ||
++	    box->type == BOX_FLEX || box->type == BOX_INLINE_FLEX) {
+ 		if (ctx->plot->clip(ctx, clip) != NSERROR_OK)
+ 			return false;
+ 	}
+diff --git a/lib/netsurf/include/netsurf_port.h b/lib/netsurf/include/netsurf_port.h
+index 9f4e889cc..56adb6d83 100644
+--- a/lib/netsurf/include/netsurf_port.h
++++ b/lib/netsurf/include/netsurf_port.h
+@@ -72,6 +72,55 @@ extern void *(*port_group_start)(const struct redraw_context *,
+  */
+ extern void (*port_group_end)(const struct redraw_context *, void *, int);
+ 
++/** Color of a gradient */
++typedef struct {
++	/** From 0 at the start to 1 at the end, it can be larger */
++	float position;
++	/** 0xAARRGGBB */
++	uint32_t color;
++} port_stop_t;
++
++#define PORT_STOPS 16
++
++typedef struct {
++	bool radial;
++	/** Start of a linear gradient or the center */
++	float x0, y0;
++	/** End of a linear gradient or radii */
++	float x1, y1;
++	int count;
++	port_stop_t stops[PORT_STOPS];
++} port_gradient_t;
++
++typedef struct {
++	bool inside;
++	/** 0xAARRGGBB */
++	uint32_t color;
++	float x, y, blur, spread;
++} port_shadow_t;
++
++/** Drawing of boxes with round corners. Functions can be NULL.
++ *
++ * Radii are x and y for each corner, clockwise from the top left one.
++ */
++typedef struct {
++	/** Fill a rectangle by a color of NetSurf, or by a gradient */
++	void (*fill)(const struct redraw_context *, const struct rect *,
++	    const float *, uint32_t, const port_gradient_t *);
++	/** Widths and colors 0xAARRGGBB are for top, right, bottom and left */
++	void (*border)(const struct redraw_context *, const struct rect *,
++	    const float *, const int *, const uint32_t *);
++	void (*shadow)(const struct redraw_context *, const struct rect *,
++	    const float *, const port_shadow_t *);
++	/** Remember corners, so that nothing is drawn outside of them */
++	void *(*corners_start)(const struct redraw_context *,
++	    const struct rect *, const float *);
++	/** The argument can be NULL */
++	void (*corners_end)(const struct redraw_context *, void *);
++} port_paint_t;
++
++extern port_paint_t port_paint;
++
+ /** Answer of a server for a script */
+ typedef struct {
+ 	/** Status of HTTP */
+diff --git a/lib/netsurf/meson.build b/lib/netsurf/meson.build
+index bd61395ce..c27c96a34 100644
+--- a/lib/netsurf/meson.build
++++ b/lib/netsurf/meson.build
+@@ -50,8 +50,10 @@ src = files(
+ 	'content/handlers/html/interaction.c',
+ 	'content/handlers/html/layout.c',
+ 	'content/handlers/html/layout_flex.c',
++	'content/handlers/html/layout_grid.c',
+ 	'content/handlers/html/object.c',
+ 	'content/handlers/html/rebuild.c',
++	'content/handlers/html/paint.c',
+ 	'content/handlers/html/redraw.c',
+ 	'content/handlers/html/redraw_border.c',
+ 	'content/handlers/html/script.c',
+diff --git a/lib/netsurf/port/src/port.c b/lib/netsurf/port/src/port.c
+index b94351f66..bdbb1ec93 100644
+--- a/lib/netsurf/port/src/port.c
++++ b/lib/netsurf/port/src/port.c
+@@ -190,6 +190,7 @@ bool (*port_random)(uint8_t *, size_t);
+ int port_opacity = 256;
+ void *(*port_group_start)(const struct redraw_context *, const struct rect *);
+ void (*port_group_end)(const struct redraw_context *, void *, int);
++port_paint_t port_paint;
+ 
+ nserror port_schedule_script(int ms, void (*func)(void *), void *arg)
+ {
+diff --git a/lib/nscss/include/libcss/computed.h b/lib/nscss/include/libcss/computed.h
+index 8eb6238f3..1328e3782 100644
+--- a/lib/nscss/include/libcss/computed.h
++++ b/lib/nscss/include/libcss/computed.h
+@@ -444,6 +444,49 @@ uint8_t css_computed_transform(
+ 		css_fixed *y, css_unit *yunit,
+ 		css_fixed *xscale, css_fixed *yscale);
+ 
++/**
++ * Get shadows of a box.
++ *
++ * They are divided by semicolons. Each of them is "o" outside or "i" inside,
++ * a color as 8 hexadecimal digits AARRGGBB or "x" for the color of the text,
++ * and 4 lengths: x, y, blur and spread. After each length there is a letter: p
++ * for pixels, e for the size of the font, r for that of the root element,
++ * % for percents.
++ *
++ * Gradients are in the background image as "gradient:" and layers divided by
++ * "|", the first one is on the top. "l" with an angle in degrees, "t" with
++ * directions x and y to a corner, or "r" with 1 for a circle and the lengths of
++ * the center. Then there are colors, each one after a semicolon, with a length
++ * or "-".
++ */
++uint8_t css_computed_box_shadow(
++		const css_computed_style *style,
++		lwc_string **text);
++
++/** Get radii of a corner, 0 is the top left one, clockwise: two lengths */
++uint8_t css_computed_corner(
++		const css_computed_style *style, int corner,
++		lwc_string **text);
++
++/**
++ * Get a text about a grid, CSS_PAINT_SET with NULL is the initial value.
++ *
++ * Templates have tracks divided by spaces, each of them is the smallest and the
++ * largest size with "/" between them. Sizes are lengths like in shadows, "a"
++ * for auto, "m" for min-content, "M" for max-content, or a number with "f" for
++ * fr. Tracks between "F" or "f" and "." are repeated to fill or to fit the
++ * width. Positions are 2 lines, each of them is a number, "s" with the number
++ * of tracks, or "a". Justify is "c", "s" or "e" for center, start and end.
++ */
++uint8_t css_computed_grid(
++		const css_computed_style *style, enum css_grid_e what,
++		lwc_string **text);
++
++/** Get object-fit: "contain", "cover", "none" or "scale-down" */
++uint8_t css_computed_object_fit(
++		const css_computed_style *style,
++		lwc_string **text);
++
+ uint8_t css_computed_pointer_events(
+ 		const css_computed_style *style);
+ 
+diff --git a/lib/nscss/include/libcss/properties.h b/lib/nscss/include/libcss/properties.h
+index 8ee2f7378..d617516e5 100644
+--- a/lib/nscss/include/libcss/properties.h
++++ b/lib/nscss/include/libcss/properties.h
+@@ -144,6 +144,18 @@ enum css_properties_e {
+ 	CSS_PROP_BACKGROUND_SIZE		= 0x07f,
+ 	CSS_PROP_TRANSFORM			= 0x080,
+ 	CSS_PROP_POINTER_EVENTS			= 0x081,
++	CSS_PROP_BOX_SHADOW			= 0x082,
++	CSS_PROP_BORDER_TOP_LEFT_RADIUS		= 0x083,
++	CSS_PROP_BORDER_TOP_RIGHT_RADIUS	= 0x084,
++	CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS	= 0x085,
++	CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS	= 0x086,
++	CSS_PROP_GRID_TEMPLATE_COLUMNS		= 0x087,
++	CSS_PROP_GRID_TEMPLATE_ROWS		= 0x088,
++	CSS_PROP_GRID_COLUMN			= 0x089,
++	CSS_PROP_GRID_ROW			= 0x08a,
++	CSS_PROP_JUSTIFY_ITEMS			= 0x08b,
++	CSS_PROP_JUSTIFY_SELF			= 0x08c,
++	CSS_PROP_OBJECT_FIT			= 0x08d,
+ 
+ 	CSS_N_PROPERTIES
+ };
+@@ -860,6 +872,23 @@ enum css_text_transform_e {
+ 	CSS_TEXT_TRANSFORM_NONE			= 0x4
+ };
+ 
++/** Box shadow and corners, the texts are explained in computed.h */
++enum css_paint_e {
++	CSS_PAINT_INHERIT			= 0x0,
++	CSS_PAINT_NONE				= 0x1,
++	CSS_PAINT_SET				= 0x1
++};
++
++/** Which text is returned by css_computed_grid() */
++enum css_grid_e {
++	CSS_GRID_TEMPLATE_COLUMNS,
++	CSS_GRID_TEMPLATE_ROWS,
++	CSS_GRID_COLUMN,
++	CSS_GRID_ROW,
++	CSS_GRID_JUSTIFY_ITEMS,
++	CSS_GRID_JUSTIFY_SELF
++};
++
+ enum css_transform_e {
+ 	CSS_TRANSFORM_INHERIT			= 0x0,
+ 	CSS_TRANSFORM_NONE			= 0x1,
+diff --git a/lib/nscss/meson.build b/lib/nscss/meson.build
+index 0aba4bb3a..330c8b770 100644
+--- a/lib/nscss/meson.build
++++ b/lib/nscss/meson.build
+@@ -168,6 +168,7 @@ src = files(
+ 	'src/parse/properties/padding.c',
+ 	'src/parse/properties/pause.c',
+ 	'src/parse/properties/play_during.c',
++	'src/parse/properties/paint.c',
+ 	'src/parse/properties/pointer_events.c',
+ 	'src/parse/properties/transform.c',
+ 	'src/parse/properties/properties.c',
+@@ -284,6 +285,7 @@ src = files(
+ 	'src/select/properties/pitch.c',
+ 	'src/select/properties/pitch_range.c',
+ 	'src/select/properties/play_during.c',
++	'src/select/properties/paint.c',
+ 	'src/select/properties/pointer_events.c',
+ 	'src/select/properties/position.c',
+ 	'src/select/properties/quotes.c',
+diff --git a/lib/nscss/src/bytecode/opcodes.h b/lib/nscss/src/bytecode/opcodes.h
+index 0f3c5f635..9975ebc15 100644
+--- a/lib/nscss/src/bytecode/opcodes.h
++++ b/lib/nscss/src/bytecode/opcodes.h
+@@ -79,6 +79,12 @@ enum op_transform {
+ 	TRANSFORM_SET			= 0x0002
+ };
+ 
++/** Box shadow and corners, see enum css_paint_e */
++enum op_paint {
++	PAINT_NONE			= 0x0000,
++	PAINT_TEXT			= 0x0080
++};
++
+ /** The same as enum css_pointer_events_e */
+ enum op_pointer_events {
+ 	POINTER_EVENTS_AUTO		= 0x0001,
+diff --git a/lib/nscss/src/parse/important.c b/lib/nscss/src/parse/important.c
+index 5d8ed2c51..51140031a 100644
+--- a/lib/nscss/src/parse/important.c
++++ b/lib/nscss/src/parse/important.c
+@@ -142,6 +142,22 @@ void css__make_style_important(css_style *style)
+ 					offset += 2;
+ 				break;
+ 
++			case CSS_PROP_GRID_TEMPLATE_COLUMNS:
++			case CSS_PROP_GRID_TEMPLATE_ROWS:
++			case CSS_PROP_GRID_COLUMN:
++			case CSS_PROP_GRID_ROW:
++			case CSS_PROP_JUSTIFY_ITEMS:
++			case CSS_PROP_JUSTIFY_SELF:
++			case CSS_PROP_OBJECT_FIT:
++			case CSS_PROP_BOX_SHADOW:
++			case CSS_PROP_BORDER_TOP_LEFT_RADIUS:
++			case CSS_PROP_BORDER_TOP_RIGHT_RADIUS:
++			case CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS:
++			case CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS:
++				if (value == PAINT_TEXT)
++					offset++; /* number of the text */
++				break;
++
+ 			case CSS_PROP_TRANSFORM:
+ 				if (value == TRANSFORM_SET)
+ 					offset += 6; /* 2 lengths, 2 scales */
+diff --git a/lib/nscss/src/parse/properties/autogenerated_align_content.c b/lib/nscss/src/parse/properties/autogenerated_align_content.c
+index c91fe6fa7..72b729eea 100644
+--- a/lib/nscss/src/parse/properties/autogenerated_align_content.c
++++ b/lib/nscss/src/parse/properties/autogenerated_align_content.c
+@@ -78,16 +78,18 @@ css_error css__parse_align_content(css_language *c,
+ 				CSS_PROP_ALIGN_CONTENT,
+ 				0,ALIGN_CONTENT_STRETCH);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_START],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "start"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_ALIGN_CONTENT,
+ 				0,ALIGN_CONTENT_FLEX_START);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_END],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "end"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_ALIGN_CONTENT,
+ 				0,ALIGN_CONTENT_FLEX_END);
+diff --git a/lib/nscss/src/parse/properties/autogenerated_align_items.c b/lib/nscss/src/parse/properties/autogenerated_align_items.c
+index 78177cbfe..d26889cb2 100644
+--- a/lib/nscss/src/parse/properties/autogenerated_align_items.c
++++ b/lib/nscss/src/parse/properties/autogenerated_align_items.c
+@@ -78,16 +78,18 @@ css_error css__parse_align_items(css_language *c,
+ 				CSS_PROP_ALIGN_ITEMS,
+ 				0,ALIGN_ITEMS_STRETCH);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_START],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "start"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_ALIGN_ITEMS,
+ 				0,ALIGN_ITEMS_FLEX_START);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_END],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "end"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_ALIGN_ITEMS,
+ 				0,ALIGN_ITEMS_FLEX_END);
+diff --git a/lib/nscss/src/parse/properties/autogenerated_align_self.c b/lib/nscss/src/parse/properties/autogenerated_align_self.c
+index 695cc129d..2b37f6210 100644
+--- a/lib/nscss/src/parse/properties/autogenerated_align_self.c
++++ b/lib/nscss/src/parse/properties/autogenerated_align_self.c
+@@ -78,16 +78,18 @@ css_error css__parse_align_self(css_language *c,
+ 				CSS_PROP_ALIGN_SELF,
+ 				0,ALIGN_SELF_STRETCH);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_START],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "start"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_ALIGN_SELF,
+ 				0,ALIGN_SELF_FLEX_START);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_END],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "end"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_ALIGN_SELF,
+ 				0,ALIGN_SELF_FLEX_END);
+diff --git a/lib/nscss/src/parse/properties/autogenerated_justify_content.c b/lib/nscss/src/parse/properties/autogenerated_justify_content.c
+index bc3308620..cb6852bf2 100644
+--- a/lib/nscss/src/parse/properties/autogenerated_justify_content.c
++++ b/lib/nscss/src/parse/properties/autogenerated_justify_content.c
+@@ -71,16 +71,18 @@ css_error css__parse_justify_content(css_language *c,
+ 		error = css_stylesheet_style_unset(result,
+ 				CSS_PROP_JUSTIFY_CONTENT);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_START],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "start"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_JUSTIFY_CONTENT,
+ 				0,JUSTIFY_CONTENT_FLEX_START);
+ 
+-	} else if ((lwc_string_caseless_isequal(
++	} else if (((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[FLEX_END],
+-			&match) == lwc_error_ok && match)) {
++			&match) == lwc_error_ok && match) ||
++			css__ident_is(token, "end"))) {
+ 		error = css__stylesheet_style_appendOPV(result,
+ 				CSS_PROP_JUSTIFY_CONTENT,
+ 				0,JUSTIFY_CONTENT_FLEX_END);
+diff --git a/lib/nscss/src/parse/properties/background.c b/lib/nscss/src/parse/properties/background.c
+index 4a7908cf3..29e1cd9dc 100644
+--- a/lib/nscss/src/parse/properties/background.c
++++ b/lib/nscss/src/parse/properties/background.c
+@@ -13,73 +13,6 @@
+ #include "parse/properties/properties.h"
+ #include "parse/properties/utils.h"
+ 
+-/**
+- * Find a color instead of a gradient, because gradients are not drawn.
+- *
+- * It is the average of all colors which are not transparent. Without it text
+- * which needs a dark background could not be read.
+- *
+- * \param ctx  Position of the first token, moved after the last one
+- * \return false if there is no gradient, or a picture is under it
+- */
+-static bool gradient_color(css_language *c, const parserutils_vector *vector,
+-		int32_t *ctx, uint32_t *result)
+-{
+-	int32_t pos = *ctx;
+-	uint32_t sum[3] = { 0, 0, 0 };
+-	unsigned int count = 0;
+-	bool gradient = false;
+-	const css_token *token;
+-
+-	while ((token = parserutils_vector_peek(vector, pos)) != NULL &&
+-			!tokenIsChar(token, '!') && !tokenIsChar(token, ';')) {
+-		int32_t after = pos;
+-		uint16_t value;
+-		uint32_t color;
+-
+-		if (token->type == CSS_TOKEN_URI) {
+-			return false;
+-		}
+-		if (token->type == CSS_TOKEN_FUNCTION) {
+-			size_t size = lwc_string_length(token->idata);
+-
+-			if (size >= 8 && strncasecmp(lwc_string_data(
+-					token->idata) + size - 8, "gradient",
+-					8) == 0) {
+-				gradient = true;
+-				parserutils_vector_iterate(vector, &pos);
+-				continue;
+-			}
+-		}
+-		if (gradient && token->type != CSS_TOKEN_S &&
+-				css__parse_colour_specifier(c, vector, &after,
+-				&value, &color) == CSS_OK && after > pos) {
+-			if (value != COLOR_CURRENT_COLOR &&
+-					value != COLOR_TRANSPARENT &&
+-					color >> 24 >= 0xe0) {
+-				for (int i = 0; i < 3; i++) {
+-					sum[i] += color >> (8 * i) & 0xff;
+-				}
+-				count++;
+-			}
+-			pos = after;
+-			continue;
+-		}
+-		parserutils_vector_iterate(vector, &pos);
+-	}
+-	if (!gradient || count == 0) {
+-		return false;
+-	}
+-	*result = 0xff000000;
+-	for (int i = 0; i < 3; i++) {
+-		*result |= sum[i] / count << (8 * i);
+-	}
+-	*ctx = pos;
+-
+-	return true;
+-}
+-
+-
+ /**
+  * Parse background
+  *
+@@ -115,7 +48,8 @@ css_error css__parse_background(css_language *c,
+ 	css_style * repeat_style;
+ 	css_style * size_style;
+ 	enum flag_value flag_value;
+-	uint32_t average;
++	uint16_t color_value;
++	uint32_t base;
+ 
+ 	/* Firstly, handle inherit */
+ 	token = parserutils_vector_peek(vector, *ctx);
+@@ -203,18 +137,19 @@ css_error css__parse_background(css_language *c,
+ 		return error;
+ 	}
+ 
+-	if (gradient_color(c, vector, ctx, &average)) {
++	if (css__parse_gradients(c, vector, ctx, image_style, &color_value,
++			&base)) {
+ 		error = css__stylesheet_style_appendOPV(color_style,
+-				CSS_PROP_BACKGROUND_COLOR, 0,
+-				BACKGROUND_COLOR_SET);
+-		if (error == CSS_OK) {
++				CSS_PROP_BACKGROUND_COLOR, 0, color_value);
++		if (error == CSS_OK && color_value == BACKGROUND_COLOR_SET) {
+ 			error = css__stylesheet_style_append(color_style,
+-					average);
++					base);
+ 		}
+ 		if (error != CSS_OK) {
+ 			goto css__parse_background_cleanup;
+ 		}
+ 		color = false;
++		image = false;
+ 	} else
+ 	/* Attempt to parse the various longhand properties */
+ 	do {
+diff --git a/lib/nscss/src/parse/properties/paint.c b/lib/nscss/src/parse/properties/paint.c
+new file mode 100644
+index 000000000..24658f7a9
+--- /dev/null
++++ b/lib/nscss/src/parse/properties/paint.c
+@@ -0,0 +1,1188 @@
++/*
++ * This file is part of LibCSS.
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++#include <assert.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "parse/properties/properties.h"
++#include "parse/properties/utils.h"
++
++/*
++ * Shadows, corners and gradients are only needed for painting. They are kept
++ * as short texts, where colors and units are already understood. The texts are
++ * described in computed.h.
++ */
++
++/** A text which is being made */
++struct text {
++	char data[1024];
++	size_t size;
++	bool failed;
++};
++
++static void add(struct text *t, const char *format, ...)
++{
++	va_list args;
++	int n;
++
++	va_start(args, format);
++	n = vsnprintf(t->data + t->size, sizeof(t->data) - t->size, format,
++			args);
++	va_end(args);
++	if (n < 0 || t->size + n >= sizeof(t->data)) {
++		t->failed = true;
++	} else {
++		t->size += n;
++	}
++}
++
++/** Add a number with 2 decimal digits */
++static void add_number(struct text *t, css_fixed value)
++{
++	int n = value < 0 ? -value : value;
++
++	n = (int) (((int64_t) n * 100 + (1 << 9)) >> 10);
++	add(t, "%s%d.%02d", value < 0 ? "-" : "", n / 100, n % 100);
++}
++
++/** Add a length with the letter of its unit, false if it is not possible */
++static bool add_length(struct text *t, css_fixed value, uint32_t unit)
++{
++	char letter = 'p';
++
++	switch (unit) {
++	case UNIT_PX:
++		break;
++	case UNIT_EM:
++		letter = 'e';
++		break;
++	case UNIT_REM:
++		letter = 'r';
++		break;
++	case UNIT_PCT:
++		letter = '%';
++		break;
++	case UNIT_PT:
++		value = FDIV(FMUL(value, INTTOFIX(4)), INTTOFIX(3));
++		break;
++	case UNIT_IN:
++		value = FMUL(value, INTTOFIX(96));
++		break;
++	case UNIT_CM:
++		value = FMUL(value, FLTTOFIX(37.795));
++		break;
++	case UNIT_MM:
++		value = FMUL(value, FLTTOFIX(3.7795));
++		break;
++	default:
++		return false;
++	}
++	add_number(t, value);
++	add(t, "%c", letter);
++
++	return true;
++}
++
++/* Is the token this word? */
++bool css__ident_is(const css_token *token, const char *word)
++{
++	return token != NULL && token->type == CSS_TOKEN_IDENT &&
++			lwc_string_length(token->idata) == strlen(word) &&
++			strncasecmp(lwc_string_data(token->idata), word,
++			strlen(word)) == 0;
++}
++
++/** Read a color and add it, the position stays if it is not a color */
++static bool add_color(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	int32_t pos = *ctx;
++	uint16_t value;
++	uint32_t color;
++
++	/* Numbers could be taken for colors by the quirks mode */
++	if (token == NULL || (token->type != CSS_TOKEN_IDENT &&
++			token->type != CSS_TOKEN_HASH &&
++			token->type != CSS_TOKEN_FUNCTION) ||
++			css__parse_colour_specifier(c, vector, &pos, &value,
++			&color) != CSS_OK || pos <= *ctx) {
++		return false;
++	}
++	*ctx = pos;
++	if (value == COLOR_CURRENT_COLOR) {
++		add(t, "x");
++	} else {
++		add(t, "%08x", value == COLOR_TRANSPARENT ? 0 :
++				(unsigned int) color);
++	}
++
++	return true;
++}
++
++/** Add a property with the text, or none if it is empty */
++static css_error finish(css_language *c, css_style *result, uint32_t prop,
++		const struct text *t)
++{
++	lwc_string *string;
++	uint32_t number;
++	css_error error;
++
++	if (t->failed) {
++		return CSS_INVALID;
++	}
++	if (t->size == 0) {
++		return css__stylesheet_style_appendOPV(result, prop, 0,
++				PAINT_NONE);
++	}
++	if (lwc_intern_string(t->data, t->size, &string) != lwc_error_ok) {
++		return CSS_NOMEM;
++	}
++	error = css__stylesheet_string_add(c->sheet, string, &number);
++	if (error == CSS_OK) {
++		error = css__stylesheet_style_appendOPV(result, prop, 0,
++				PAINT_TEXT);
++	}
++	if (error == CSS_OK) {
++		error = css__stylesheet_style_append(result, number);
++	}
++
++	return error;
++}
++
++/** Handle inherit and the like, true if it is one of them */
++static bool parse_flag(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, css_style *result, const uint32_t *props,
++		int count, css_error *error)
++{
++	enum flag_value flag_value = get_css_flag_value(c,
++			parserutils_vector_peek(vector, *ctx));
++
++	*error = CSS_OK;
++	if (flag_value == FLAG_VALUE__NONE) {
++		return false;
++	}
++	parserutils_vector_iterate(vector, ctx);
++	for (int i = 0; i < count && *error == CSS_OK; i++) {
++		*error = css_stylesheet_style_flag_value(result, flag_value,
++				props[i]);
++	}
++
++	return true;
++}
++
++/** Read one shadow: a color, lengths and inset in any order */
++static bool parse_shadow(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	struct text lengths = { .size = 0 };
++	struct text color = { .size = 0 };
++	const css_token *token;
++	bool inset = false;
++	int count = 0;
++
++	while (true) {
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++		if (token == NULL || tokenIsChar(token, ',') ||
++				tokenIsChar(token, '!')) {
++			break;
++		}
++		if (css__ident_is(token, "inset")) {
++			inset = true;
++			parserutils_vector_iterate(vector, ctx);
++		} else if (color.size != 0 ||
++				!add_color(c, vector, ctx, &color)) {
++			css_fixed value;
++			uint32_t unit;
++
++			if (count == 4 || css__parse_unit_specifier(c, vector,
++					ctx, UNIT_PX, &value, &unit) !=
++					CSS_OK) {
++				return false;
++			}
++			add(&lengths, " ");
++			if (!add_length(&lengths, value, unit)) {
++				return false;
++			}
++			count++;
++		}
++	}
++	if (count < 2) {
++		return false;
++	}
++	for (; count < 4; count++) {
++		add(&lengths, " 0p");
++	}
++	add(t, "%s%s %s%s", t->size > 0 ? ";" : "", inset ? "i" : "o",
++			color.size > 0 ? color.data : "x", lengths.data);
++
++	return true;
++}
++
++/**
++ * Parse box-shadow
++ */
++css_error css__parse_box_shadow(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	static const uint32_t prop = CSS_PROP_BOX_SHADOW;
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	struct text t = { .size = 0 };
++	int32_t orig_ctx = *ctx;
++	css_error error;
++
++	if (token == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, &prop, 1, &error)) {
++		return error;
++	}
++	if (css__ident_is(token, "none")) {
++		parserutils_vector_iterate(vector, ctx);
++		return finish(c, result, prop, &t);
++	}
++	while (true) {
++		if (!parse_shadow(c, vector, ctx, &t)) {
++			*ctx = orig_ctx;
++			return CSS_INVALID;
++		}
++		token = parserutils_vector_peek(vector, *ctx);
++		if (token == NULL || !tokenIsChar(token, ',')) {
++			break;
++		}
++		parserutils_vector_iterate(vector, ctx);
++	}
++	error = finish(c, result, prop, &t);
++	if (error != CSS_OK) {
++		*ctx = orig_ctx;
++	}
++
++	return error;
++}
++
++/** Read 2 or 4 radii, missing ones are filled in. False if there are none */
++static bool parse_radii(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, int most, css_fixed *value, uint32_t *unit)
++{
++	int count = 0;
++
++	while (count < most) {
++		consumeWhitespace(vector, ctx);
++		if (css__parse_unit_specifier(c, vector, ctx, UNIT_PX,
++				&value[count], &unit[count]) != CSS_OK) {
++			break;
++		}
++		if (value[count] < 0) {
++			return false;
++		}
++		count++;
++	}
++	if (count == 0) {
++		return false;
++	}
++	for (int i = count; i < most; i++) {
++		/* 1 is as 0, 2 is as 0 and 3 is as 1 */
++		int from = i == 3 ? 1 : 0;
++
++		value[i] = value[from];
++		unit[i] = unit[from];
++	}
++
++	return true;
++}
++
++static css_error add_corner(css_language *c, css_style *result, uint32_t prop,
++		css_fixed x, uint32_t xunit, css_fixed y, uint32_t yunit)
++{
++	struct text t = { .size = 0 };
++
++	if (x != 0 && y != 0) {
++		if (!add_length(&t, x, xunit)) {
++			return CSS_INVALID;
++		}
++		add(&t, " ");
++		if (!add_length(&t, y, yunit)) {
++			return CSS_INVALID;
++		}
++	}
++
++	return finish(c, result, prop, &t);
++}
++
++/**
++ * Parse border-radius
++ */
++css_error css__parse_border_radius(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	static const uint32_t corners[4] = {
++		CSS_PROP_BORDER_TOP_LEFT_RADIUS,
++		CSS_PROP_BORDER_TOP_RIGHT_RADIUS,
++		CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS,
++		CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS
++	};
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	int32_t orig_ctx = *ctx;
++	css_error error;
++	css_fixed x[4], y[4];
++	uint32_t xunit[4], yunit[4];
++
++	if (token == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, corners, 4, &error)) {
++		return error;
++	}
++	if (!parse_radii(c, vector, ctx, 4, x, xunit)) {
++		*ctx = orig_ctx;
++		return CSS_INVALID;
++	}
++	memcpy(y, x, sizeof(y));
++	memcpy(yunit, xunit, sizeof(yunit));
++	consumeWhitespace(vector, ctx);
++	token = parserutils_vector_peek(vector, *ctx);
++	if (token != NULL && tokenIsChar(token, '/')) {
++		parserutils_vector_iterate(vector, ctx);
++		if (!parse_radii(c, vector, ctx, 4, y, yunit)) {
++			*ctx = orig_ctx;
++			return CSS_INVALID;
++		}
++	}
++	for (int i = 0; i < 4 && error == CSS_OK; i++) {
++		error = add_corner(c, result, corners[i], x[i], xunit[i], y[i],
++				yunit[i]);
++	}
++	if (error != CSS_OK) {
++		*ctx = orig_ctx;
++	}
++
++	return error;
++}
++
++static css_error parse_corner(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result, uint32_t prop)
++{
++	int32_t orig_ctx = *ctx;
++	css_error error;
++	css_fixed value[2];
++	uint32_t unit[2];
++
++	if (parserutils_vector_peek(vector, *ctx) == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, &prop, 1, &error)) {
++		return error;
++	}
++	error = parse_radii(c, vector, ctx, 2, value, unit) ?
++			add_corner(c, result, prop, value[0], unit[0],
++			value[1], unit[1]) : CSS_INVALID;
++	if (error != CSS_OK) {
++		*ctx = orig_ctx;
++	}
++
++	return error;
++}
++
++/** Parse the radius of one corner */
++#define CORNER(name, prop)						\
++css_error css__parse_##name(css_language *c,				\
++		const parserutils_vector *vector, int32_t *ctx,		\
++		css_style *result)					\
++{									\
++	return parse_corner(c, vector, ctx, result, prop);		\
++}
++
++CORNER(border_top_left_radius, CSS_PROP_BORDER_TOP_LEFT_RADIUS)
++CORNER(border_top_right_radius, CSS_PROP_BORDER_TOP_RIGHT_RADIUS)
++CORNER(border_bottom_right_radius, CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS)
++CORNER(border_bottom_left_radius, CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS)
++
++/** Move behind the bracket which closes a function */
++static void skip_function(const parserutils_vector *vector, int32_t *ctx)
++{
++	const css_token *token;
++	int depth = 1;
++
++	while (depth > 0 && (token = parserutils_vector_iterate(vector,
++			ctx)) != NULL) {
++		if (token->type == CSS_TOKEN_FUNCTION ||
++				tokenIsChar(token, '(')) {
++			depth++;
++		} else if (tokenIsChar(token, ')')) {
++			depth--;
++		}
++	}
++}
++
++/** Is it the end of an argument? */
++static bool argument_ends(const css_token *token)
++{
++	return token == NULL || tokenIsChar(token, ',') ||
++			tokenIsChar(token, ')');
++}
++
++/** Read a position like "20% top" to 2 lengths */
++static void parse_center(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, css_fixed *value, uint32_t *unit)
++{
++	int axis = 0;
++
++	while (true) {
++		const css_token *token;
++		css_fixed v;
++		uint32_t u;
++
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++		if (argument_ends(token)) {
++			break;
++		}
++		if (token->type == CSS_TOKEN_IDENT) {
++			int y = css__ident_is(token, "top") ||
++					css__ident_is(token, "bottom") ? 1 : 0;
++			bool end = css__ident_is(token, "right") ||
++					css__ident_is(token, "bottom");
++
++			if (!css__ident_is(token, "center")) {
++				value[y] = end ? INTTOFIX(100) : 0;
++				unit[y] = UNIT_PCT;
++			}
++			parserutils_vector_iterate(vector, ctx);
++			axis++;
++		} else if (css__parse_unit_specifier(c, vector, ctx, UNIT_PX,
++				&v, &u) == CSS_OK) {
++			if (axis < 2) {
++				value[axis] = v;
++				unit[axis] = u;
++			}
++			axis++;
++		} else {
++			parserutils_vector_iterate(vector, ctx);
++		}
++	}
++}
++
++/** Read the first argument of a radial gradient, its size is ignored */
++static bool parse_radial(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	css_fixed value[2] = { INTTOFIX(50), INTTOFIX(50) };
++	uint32_t unit[2] = { UNIT_PCT, UNIT_PCT };
++	struct text ignored = { .size = 0 };
++	const css_token *token;
++	int32_t pos = *ctx;
++	bool circle = false;
++	bool shape = !add_color(c, vector, &pos, &ignored);
++
++	while (shape) {
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++		if (argument_ends(token)) {
++			break;
++		}
++		circle = circle || css__ident_is(token, "circle");
++		pos = css__ident_is(token, "at");
++		parserutils_vector_iterate(vector, ctx);
++		if (pos != 0) {
++			parse_center(c, vector, ctx, value, unit);
++		}
++	}
++	add(t, "r %d ", circle ? 1 : 0);
++	if (!add_length(t, value[0], unit[0])) {
++		return false;
++	}
++	add(t, " ");
++	if (!add_length(t, value[1], unit[1])) {
++		return false;
++	}
++	if (shape) {
++		token = parserutils_vector_iterate(vector, ctx);
++		return token != NULL && tokenIsChar(token, ',');
++	}
++
++	return true;
++}
++
++/** Read the direction of a linear gradient */
++static bool parse_direction(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	css_fixed value;
++	uint32_t unit;
++
++	if (token == NULL) {
++		return false;
++	}
++	if (css__ident_is(token, "to")) {
++		int x = 0, y = 0;
++
++		parserutils_vector_iterate(vector, ctx);
++		while (true) {
++			consumeWhitespace(vector, ctx);
++			token = parserutils_vector_peek(vector, *ctx);
++			if (argument_ends(token)) {
++				break;
++			}
++			x += css__ident_is(token, "right") - css__ident_is(token, "left");
++			y += css__ident_is(token, "bottom") - css__ident_is(token, "top");
++			parserutils_vector_iterate(vector, ctx);
++		}
++		if (x != 0 && y != 0) {
++			add(t, "t %d %d", x, y);
++		} else {
++			add(t, "l %d", x > 0 ? 90 : x < 0 ? 270 : y < 0 ? 0 :
++					180);
++		}
++	} else if (token->type == CSS_TOKEN_DIMENSION &&
++			css__parse_unit_specifier(c, vector, ctx, UNIT_DEG,
++			&value, &unit) == CSS_OK &&
++			(unit & UNIT_ANGLE) != 0) {
++		if (unit == UNIT_RAD) {
++			value = FMUL(value, FLTTOFIX(57.2958));
++		} else if (unit == UNIT_GRAD) {
++			value = FMUL(value, FLTTOFIX(0.9));
++		} else if (unit == UNIT_TURN) {
++			value = FMUL(value, INTTOFIX(360));
++		}
++		add(t, "l ");
++		add_number(t, value);
++	} else {
++		add(t, "l 180");
++		return true;
++	}
++
++	consumeWhitespace(vector, ctx);
++	token = parserutils_vector_iterate(vector, ctx);
++
++	return token != NULL && tokenIsChar(token, ',');
++}
++
++/** Read colors of a gradient up to its closing bracket */
++static bool parse_stops(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	while (true) {
++		struct text color = { .size = 0 };
++		const css_token *token;
++		css_fixed value;
++		uint32_t unit;
++		bool placed = false;
++
++		consumeWhitespace(vector, ctx);
++		if (add_color(c, vector, ctx, &color)) {
++			while (true) {
++				consumeWhitespace(vector, ctx);
++				token = parserutils_vector_peek(vector, *ctx);
++				if (argument_ends(token)) {
++					break;
++				}
++				if (css__parse_unit_specifier(c, vector, ctx,
++						UNIT_PX, &value, &unit) !=
++						CSS_OK) {
++					return false;
++				}
++				add(t, ";%s ", color.data);
++				if (!add_length(t, value, unit)) {
++					return false;
++				}
++				placed = true;
++			}
++			if (!placed) {
++				add(t, ";%s -", color.data);
++			}
++		} else if (css__parse_unit_specifier(c, vector, ctx, UNIT_PX,
++				&value, &unit) != CSS_OK) {
++			/* Hints where the middle of a change is are ignored */
++			return false;
++		}
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_iterate(vector, ctx);
++		if (token == NULL || !argument_ends(token)) {
++			return false;
++		}
++		if (tokenIsChar(token, ')')) {
++			return true;
++		}
++	}
++}
++
++/** Read one gradient behind the name of its function */
++static void parse_gradient(css_language *c, const parserutils_vector *vector,
++		int32_t ctx, const char *name, size_t size, struct text *layer)
++{
++	bool ok = false;
++
++	/* It can start by "repeating-", which is ignored, but not by "conic" */
++	consumeWhitespace(vector, &ctx);
++	if (size >= 15 && strncasecmp(name + size - 15, "linear", 6) == 0) {
++		ok = parse_direction(c, vector, &ctx, layer);
++	} else if (size >= 15 && strncasecmp(name + size - 15, "radial", 6) ==
++			0) {
++		ok = parse_radial(c, vector, &ctx, layer);
++	}
++	if (!ok || !parse_stops(c, vector, &ctx, layer)) {
++		layer->size = 0;
++	}
++}
++
++/**
++ * Read a background with gradients.
++ *
++ * Positions, sizes and repeating of gradients are ignored. Those which have a
++ * size are usually small patterns, they are left out.
++ *
++ * \param c            Parsing context
++ * \param vector       Vector of tokens to process
++ * \param ctx          Position, moved behind the background
++ * \param image        Style for the property background-image
++ * \param color_value  Kind of the color under gradients
++ * \param color        The color
++ * \return false if there is no gradient, or there is a picture too
++ */
++bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, css_style *image, uint16_t *color_value,
++		uint32_t *color)
++{
++	static const char start[] = "gradient:";
++	struct text all = { .size = 0 };
++	struct text layer = { .size = 0 };
++	lwc_string *string;
++	uint32_t number;
++	int32_t pos = *ctx;
++	bool found = false;
++	bool sized = false;
++
++	*color_value = BACKGROUND_COLOR_TRANSPARENT;
++	*color = 0;
++	add(&all, "%s", start);
++	while (true) {
++		const css_token *token;
++		int32_t after;
++		uint16_t value;
++		uint32_t v;
++
++		consumeWhitespace(vector, &pos);
++		token = parserutils_vector_peek(vector, pos);
++		if (token == NULL || tokenIsChar(token, ',') ||
++				tokenIsChar(token, '!') ||
++				tokenIsChar(token, ';')) {
++			if (layer.size > 0 && !layer.failed && !sized) {
++				add(&all, "%s%s", all.size >= sizeof(start) ?
++						"|" : "", layer.data);
++			}
++			layer.size = 0;
++			layer.failed = false;
++			sized = false;
++			if (token == NULL || !tokenIsChar(token, ',')) {
++				break;
++			}
++			parserutils_vector_iterate(vector, &pos);
++			continue;
++		}
++		if (token->type == CSS_TOKEN_URI) {
++			return false;
++		}
++		if (token->type == CSS_TOKEN_FUNCTION) {
++			const char *name = lwc_string_data(token->idata);
++			size_t size = lwc_string_length(token->idata);
++
++			if (size >= 8 && strncasecmp(name + size - 8,
++					"gradient", 8) == 0) {
++				found = true;
++				parserutils_vector_iterate(vector, &pos);
++				parse_gradient(c, vector, pos, name, size,
++						&layer);
++				skip_function(vector, &pos);
++				continue;
++			}
++		}
++		after = pos;
++		if ((token->type == CSS_TOKEN_IDENT ||
++				token->type == CSS_TOKEN_HASH ||
++				token->type == CSS_TOKEN_FUNCTION) &&
++				css__parse_colour_specifier(c, vector, &after,
++				&value, &v) == CSS_OK && after > pos) {
++			if (value == COLOR_SET) {
++				*color_value = BACKGROUND_COLOR_SET;
++				*color = v;
++			}
++			pos = after;
++			continue;
++		}
++		sized = sized || tokenIsChar(token, '/');
++		parserutils_vector_iterate(vector, &pos);
++	}
++	if (!found) {
++		return false;
++	}
++
++	if (all.failed || all.size < sizeof(start)) {
++		if (css__stylesheet_style_appendOPV(image,
++				CSS_PROP_BACKGROUND_IMAGE, 0,
++				BACKGROUND_IMAGE_NONE) != CSS_OK) {
++			return false;
++		}
++	} else if (lwc_intern_string(all.data, all.size, &string) !=
++			lwc_error_ok || css__stylesheet_string_add(c->sheet,
++			string, &number) != CSS_OK ||
++			css__stylesheet_style_appendOPV(image,
++			CSS_PROP_BACKGROUND_IMAGE, 0,
++			BACKGROUND_IMAGE_URI) != CSS_OK ||
++			css__stylesheet_style_append(image, number) != CSS_OK) {
++		return false;
++	}
++	*ctx = pos;
++
++	return true;
++}
++
++/**
++ * Parse background-image, which can be also a gradient
++ */
++css_error css__parse_background_image_or_gradient(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	uint16_t value;
++	uint32_t color;
++
++	if (css__parse_gradients(c, vector, ctx, result, &value, &color)) {
++		return CSS_OK;
++	}
++
++	return css__parse_background_image(c, vector, ctx, result);
++}
++
++/** Add a value of fr, false if the token is something else */
++static bool add_fraction(const css_token *token, struct text *t)
++{
++	size_t consumed = 0;
++	css_fixed value;
++
++	if (token == NULL || token->type != CSS_TOKEN_DIMENSION) {
++		return false;
++	}
++	value = css__number_from_lwc_string(token->idata, false, &consumed);
++	if (lwc_string_length(token->idata) != consumed + 2 ||
++			strncasecmp(lwc_string_data(token->idata) + consumed,
++			"fr", 2) != 0) {
++		return false;
++	}
++	add_number(t, value);
++	add(t, "f");
++
++	return true;
++}
++
++static bool is_function(const css_token *token, const char *name)
++{
++	return token != NULL && token->type == CSS_TOKEN_FUNCTION &&
++			lwc_string_length(token->idata) == strlen(name) &&
++			strncasecmp(lwc_string_data(token->idata), name,
++			strlen(name)) == 0;
++}
++
++/** Read the size of a track */
++static bool parse_size(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	const css_token *token;
++	css_fixed value;
++	uint32_t unit;
++
++	consumeWhitespace(vector, ctx);
++	token = parserutils_vector_peek(vector, *ctx);
++	if (token == NULL) {
++		return false;
++	}
++	if (token->type == CSS_TOKEN_IDENT) {
++		add(t, "%s", css__ident_is(token, "min-content") ? "m" :
++				css__ident_is(token, "max-content") ? "M" :
++				"a");
++		parserutils_vector_iterate(vector, ctx);
++		return true;
++	}
++	if (add_fraction(token, t)) {
++		parserutils_vector_iterate(vector, ctx);
++		return true;
++	}
++	if (is_function(token, "min")) {
++		/* It is usually min(100%, 200px), tracks are never larger
++		 * than the grid */
++		parserutils_vector_iterate(vector, ctx);
++		while (true) {
++			consumeWhitespace(vector, ctx);
++			if (css__parse_unit_specifier(c, vector, ctx, UNIT_PX,
++					&value, &unit) != CSS_OK) {
++				return false;
++			}
++			if (unit != UNIT_PCT || value != INTTOFIX(100)) {
++				if (!add_length(t, value, unit)) {
++					return false;
++				}
++				break;
++			}
++			consumeWhitespace(vector, ctx);
++			token = parserutils_vector_iterate(vector, ctx);
++			if (token == NULL || !tokenIsChar(token, ',')) {
++				return false;
++			}
++		}
++		skip_function(vector, ctx);
++		return true;
++	}
++
++	return css__parse_unit_specifier(c, vector, ctx, UNIT_PX, &value,
++			&unit) == CSS_OK && add_length(t, value, unit);
++}
++
++/** Read tracks up to the end or to a closing bracket */
++static bool parse_tracks(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t, bool inside)
++{
++	while (true) {
++		const css_token *token;
++		struct text size = { .size = 0 };
++
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_peek(vector, *ctx);
++		if (token == NULL || tokenIsChar(token, '!') ||
++				tokenIsChar(token, ')') ||
++				tokenIsChar(token, '/')) {
++			return inside == (token != NULL &&
++					tokenIsChar(token, ')'));
++		}
++		if (tokenIsChar(token, '[')) {
++			/* Names of lines are ignored */
++			while (token != NULL && !tokenIsChar(token, ']')) {
++				token = parserutils_vector_iterate(vector,
++						ctx);
++			}
++			continue;
++		}
++		if (is_function(token, "repeat")) {
++			struct text part = { .size = 0 };
++			css_fixed count = 0;
++			char mode = '\0';
++
++			parserutils_vector_iterate(vector, ctx);
++			consumeWhitespace(vector, ctx);
++			token = parserutils_vector_iterate(vector, ctx);
++			if (css__ident_is(token, "auto-fill")) {
++				mode = 'F';
++			} else if (css__ident_is(token, "auto-fit")) {
++				mode = 'f';
++			} else if (token != NULL &&
++					token->type == CSS_TOKEN_NUMBER) {
++				size_t consumed;
++
++				count = css__number_from_lwc_string(
++						token->idata, true, &consumed);
++			} else {
++				return false;
++			}
++			consumeWhitespace(vector, ctx);
++			token = parserutils_vector_iterate(vector, ctx);
++			if (token == NULL || !tokenIsChar(token, ',') ||
++					!parse_tracks(c, vector, ctx, &part,
++					true)) {
++				return false;
++			}
++			parserutils_vector_iterate(vector, ctx);
++			if (mode != '\0') {
++				add(t, "%c %s. ", mode, part.data);
++			}
++			for (int i = 0; i < FIXTOINT(count) && i < 64; i++) {
++				add(t, "%s", part.data);
++			}
++			continue;
++		}
++		if (is_function(token, "minmax")) {
++			parserutils_vector_iterate(vector, ctx);
++			if (!parse_size(c, vector, ctx, t)) {
++				return false;
++			}
++			consumeWhitespace(vector, ctx);
++			token = parserutils_vector_iterate(vector, ctx);
++			if (token == NULL || !tokenIsChar(token, ',')) {
++				return false;
++			}
++			add(t, "/");
++			if (!parse_size(c, vector, ctx, t)) {
++				return false;
++			}
++			add(t, " ");
++			skip_function(vector, ctx);
++			continue;
++		}
++		if (is_function(token, "fit-content")) {
++			parserutils_vector_iterate(vector, ctx);
++			skip_function(vector, ctx);
++			add(t, "a/a ");
++			continue;
++		}
++		if (!parse_size(c, vector, ctx, &size)) {
++			return false;
++		}
++		add(t, "%s/%s ", size.data[size.size - 1] == 'f' ? "a" :
++				size.data, size.data);
++	}
++}
++
++static css_error parse_template(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result, uint32_t prop)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	struct text t = { .size = 0 };
++	int32_t orig_ctx = *ctx;
++	css_error error;
++
++	if (token == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, &prop, 1, &error)) {
++		return error;
++	}
++	if (css__ident_is(token, "none")) {
++		parserutils_vector_iterate(vector, ctx);
++	} else if (!parse_tracks(c, vector, ctx, &t, false)) {
++		*ctx = orig_ctx;
++		return CSS_INVALID;
++	}
++
++	return finish(c, result, prop, &t);
++}
++
++/** Read one line of a position */
++static bool parse_line(const parserutils_vector *vector, int32_t *ctx,
++		struct text *t)
++{
++	const css_token *token;
++	bool span = false;
++
++	consumeWhitespace(vector, ctx);
++	token = parserutils_vector_iterate(vector, ctx);
++	if (css__ident_is(token, "span")) {
++		span = true;
++		consumeWhitespace(vector, ctx);
++		token = parserutils_vector_iterate(vector, ctx);
++	}
++	if (token != NULL && token->type == CSS_TOKEN_NUMBER) {
++		size_t consumed;
++
++		add(t, "%s%d", span ? "s" : "", FIXTOINT(
++				css__number_from_lwc_string(token->idata, true,
++				&consumed)));
++		return true;
++	}
++	add(t, "a");
++
++	/* Names of lines are not known */
++	return !span && token != NULL && token->type == CSS_TOKEN_IDENT;
++}
++
++static css_error parse_position(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result, uint32_t prop)
++{
++	struct text start = { .size = 0 };
++	struct text end = { .size = 0 };
++	const css_token *token;
++	int32_t orig_ctx = *ctx;
++	css_error error;
++
++	if (parserutils_vector_peek(vector, *ctx) == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, &prop, 1, &error)) {
++		return error;
++	}
++	if (!parse_line(vector, ctx, &start)) {
++		*ctx = orig_ctx;
++		return CSS_INVALID;
++	}
++	consumeWhitespace(vector, ctx);
++	token = parserutils_vector_peek(vector, *ctx);
++	if (token != NULL && tokenIsChar(token, '/')) {
++		parserutils_vector_iterate(vector, ctx);
++		if (!parse_line(vector, ctx, &end)) {
++			*ctx = orig_ctx;
++			return CSS_INVALID;
++		}
++	} else {
++		add(&end, "a");
++	}
++	add(&start, " %s", end.data);
++
++	return finish(c, result, prop, &start);
++}
++
++/** Get a letter for a value of justify, 0 if it is not known */
++static char justify_letter(const css_token *token)
++{
++	if (css__ident_is(token, "center")) {
++		return 'c';
++	}
++	if (css__ident_is(token, "start") || css__ident_is(token, "left") ||
++			css__ident_is(token, "flex-start") ||
++			css__ident_is(token, "self-start") ||
++			css__ident_is(token, "baseline")) {
++		return 's';
++	}
++	if (css__ident_is(token, "end") || css__ident_is(token, "right") ||
++			css__ident_is(token, "flex-end") ||
++			css__ident_is(token, "self-end")) {
++		return 'e';
++	}
++	if (css__ident_is(token, "stretch") || css__ident_is(token, "normal") ||
++			css__ident_is(token, "auto") ||
++			css__ident_is(token, "space-between") ||
++			css__ident_is(token, "space-around") ||
++			css__ident_is(token, "space-evenly")) {
++		return 't';
++	}
++
++	return '\0';
++}
++
++/** Add justify, a text is not needed for the initial value */
++static css_error add_justify(css_language *c, css_style *result, uint32_t prop,
++		char letter)
++{
++	struct text t = { .size = 0 };
++
++	/* A stretched item can be in a grid with others in the center */
++	if (letter != 't' || prop == CSS_PROP_JUSTIFY_SELF) {
++		add(&t, "%c", letter);
++	}
++
++	return finish(c, result, prop, &t);
++}
++
++static css_error parse_justify(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result, uint32_t prop)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	css_error error;
++
++	if (token == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, &prop, 1, &error)) {
++		return error;
++	}
++	if (justify_letter(token) == '\0') {
++		return CSS_INVALID;
++	}
++	parserutils_vector_iterate(vector, ctx);
++	if (prop == CSS_PROP_JUSTIFY_SELF && css__ident_is(token, "auto")) {
++		return css__stylesheet_style_appendOPV(result, prop, 0,
++				PAINT_NONE);
++	}
++
++	return add_justify(c, result, prop, justify_letter(token));
++}
++
++typedef css_error (*parse_fn)(css_language *, const parserutils_vector *,
++		int32_t *, css_style *);
++
++/** Parse a value for align followed by one for justify, or one for both */
++static css_error parse_place(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result, parse_fn align, parse_fn justify)
++{
++	int32_t orig_ctx = *ctx;
++	int32_t second;
++	css_error error = align(c, vector, ctx, result);
++
++	if (error != CSS_OK) {
++		return error;
++	}
++	consumeWhitespace(vector, ctx);
++	second = *ctx;
++	if (justify(c, vector, ctx, result) == CSS_OK) {
++		return CSS_OK;
++	}
++	/* The same value again */
++	*ctx = orig_ctx;
++	error = justify(c, vector, ctx, result);
++	*ctx = second;
++
++	return error == CSS_NOMEM ? error : CSS_OK;
++}
++
++/**
++ * Parse object-fit
++ */
++css_error css__parse_object_fit(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result)
++{
++	static const char *const words[] = {
++		"contain", "cover", "none", "scale-down"
++	};
++	static const uint32_t prop = CSS_PROP_OBJECT_FIT;
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	struct text t = { .size = 0 };
++	css_error error;
++
++	if (token == NULL) {
++		return CSS_INVALID;
++	}
++	if (parse_flag(c, vector, ctx, result, &prop, 1, &error)) {
++		return error;
++	}
++	for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
++		if (css__ident_is(token, words[i])) {
++			add(&t, "%s", words[i]);
++		}
++	}
++	if (t.size == 0 && !css__ident_is(token, "fill")) {
++		return CSS_INVALID;
++	}
++	parserutils_vector_iterate(vector, ctx);
++
++	return finish(c, result, prop, &t);
++}
++
++/** Define a function which parses a property by another one */
++#define PARSE(name, call)						\
++css_error css__parse_##name(css_language *c,				\
++		const parserutils_vector *vector, int32_t *ctx,		\
++		css_style *result)					\
++{									\
++	return call;							\
++}
++
++PARSE(grid_template_columns, parse_template(c, vector, ctx, result,
++		CSS_PROP_GRID_TEMPLATE_COLUMNS))
++PARSE(grid_template_rows, parse_template(c, vector, ctx, result,
++		CSS_PROP_GRID_TEMPLATE_ROWS))
++PARSE(grid_column, parse_position(c, vector, ctx, result,
++		CSS_PROP_GRID_COLUMN))
++PARSE(grid_row, parse_position(c, vector, ctx, result, CSS_PROP_GRID_ROW))
++PARSE(justify_items, parse_justify(c, vector, ctx, result,
++		CSS_PROP_JUSTIFY_ITEMS))
++PARSE(justify_self, parse_justify(c, vector, ctx, result,
++		CSS_PROP_JUSTIFY_SELF))
++PARSE(place_items, parse_place(c, vector, ctx, result, css__parse_align_items,
++		css__parse_justify_items))
++PARSE(place_self, parse_place(c, vector, ctx, result, css__parse_align_self,
++		css__parse_justify_self))
++PARSE(place_content, parse_place(c, vector, ctx, result,
++		css__parse_align_content, css__parse_justify_content))
+diff --git a/lib/nscss/src/parse/properties/properties.c b/lib/nscss/src/parse/properties/properties.c
+index 5e9c37af4..9971f6ac0 100644
+--- a/lib/nscss/src/parse/properties/properties.c
++++ b/lib/nscss/src/parse/properties/properties.c
+@@ -19,13 +19,15 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_background,
+ 	css__parse_background_attachment,
+ 	css__parse_background_color,
+-	css__parse_background_image,
++	css__parse_background_image_or_gradient,
+ 	css__parse_background_position,
+ 	css__parse_background_repeat,
+ 	css__parse_background_size,
+ 	css__parse_border,
+ 	css__parse_border_bottom,
+ 	css__parse_border_bottom_color,
++	css__parse_border_bottom_left_radius,
++	css__parse_border_bottom_right_radius,
+ 	css__parse_border_bottom_style,
+ 	css__parse_border_bottom_width,
+ 	css__parse_border_collapse,
+@@ -34,6 +36,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_border_left_color,
+ 	css__parse_border_left_style,
+ 	css__parse_border_left_width,
++	css__parse_border_radius,
+ 	css__parse_border_right,
+ 	css__parse_border_right_color,
+ 	css__parse_border_right_style,
+@@ -42,10 +45,13 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_border_style,
+ 	css__parse_border_top,
+ 	css__parse_border_top_color,
++	css__parse_border_top_left_radius,
++	css__parse_border_top_right_radius,
+ 	css__parse_border_top_style,
+ 	css__parse_border_top_width,
+ 	css__parse_border_width,
+ 	css__parse_bottom,
++	css__parse_box_shadow,
+ 	css__parse_box_sizing,
+ 	css__parse_break_after,
+ 	css__parse_break_before,
+@@ -90,10 +96,16 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_font_style,
+ 	css__parse_font_variant,
+ 	css__parse_font_weight,
++	css__parse_grid_column,
++	css__parse_grid_row,
++	css__parse_grid_template_columns,
++	css__parse_grid_template_rows,
+ 	css__parse_gap,
+ 	css__parse_height,
+ 	css__parse_inset,
+ 	css__parse_justify_content,
++	css__parse_justify_items,
++	css__parse_justify_self,
+ 	css__parse_left,
+ 	css__parse_letter_spacing,
+ 	css__parse_line_height,
+@@ -111,6 +123,7 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_min_height,
+ 	css__parse_min_width,
+ 	css__parse_opacity,
++	css__parse_object_fit,
+ 	css__parse_order,
+ 	css__parse_orphans,
+ 	css__parse_outline,
+@@ -133,6 +146,9 @@ const css_prop_handler property_handlers[LAST_PROP + 1 - FIRST_PROP] =
+ 	css__parse_pause_before,
+ 	css__parse_pitch_range,
+ 	css__parse_pitch,
++	css__parse_place_content,
++	css__parse_place_items,
++	css__parse_place_self,
+ 	css__parse_play_during,
+ 	css__parse_pointer_events,
+ 	css__parse_position,
+@@ -275,6 +291,18 @@ const uint32_t property_unit_mask[CSS_N_PROPERTIES] = {
+ 	[CSS_PROP_BACKGROUND_SIZE]       = UNIT_MASK_BACKGROUND_SIZE,
+ 	[CSS_PROP_TRANSFORM]             = UNIT_MASK_TRANSFORM,
+ 	[CSS_PROP_POINTER_EVENTS]        = UNIT_MASK_POINTER_EVENTS,
++	[CSS_PROP_GRID_TEMPLATE_COLUMNS] = UNIT_MASK_PAINT,
++	[CSS_PROP_GRID_TEMPLATE_ROWS] = UNIT_MASK_PAINT,
++	[CSS_PROP_GRID_COLUMN] = UNIT_MASK_PAINT,
++	[CSS_PROP_GRID_ROW] = UNIT_MASK_PAINT,
++	[CSS_PROP_JUSTIFY_ITEMS] = UNIT_MASK_PAINT,
++	[CSS_PROP_JUSTIFY_SELF] = UNIT_MASK_PAINT,
++	[CSS_PROP_OBJECT_FIT] = UNIT_MASK_PAINT,
++	[CSS_PROP_BOX_SHADOW] = UNIT_MASK_PAINT,
++	[CSS_PROP_BORDER_TOP_LEFT_RADIUS] = UNIT_MASK_PAINT,
++	[CSS_PROP_BORDER_TOP_RIGHT_RADIUS] = UNIT_MASK_PAINT,
++	[CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS] = UNIT_MASK_PAINT,
++	[CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS] = UNIT_MASK_PAINT,
+ 	[CSS_PROP_BREAK_AFTER]           = UNIT_MASK_BREAK_AFTER,
+ 	[CSS_PROP_BREAK_BEFORE]          = UNIT_MASK_BREAK_BEFORE,
+ 	[CSS_PROP_BREAK_INSIDE]          = UNIT_MASK_BREAK_INSIDE,
+diff --git a/lib/nscss/src/parse/properties/properties.h b/lib/nscss/src/parse/properties/properties.h
+index 6ec1177f9..9ada2e052 100644
+--- a/lib/nscss/src/parse/properties/properties.h
++++ b/lib/nscss/src/parse/properties/properties.h
+@@ -389,6 +389,61 @@ css_error css__parse_pitch(css_language *c,
+ css_error css__parse_play_during(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
++css_error css__parse_box_shadow(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_border_top_left_radius(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_border_top_right_radius(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_border_bottom_right_radius(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_border_bottom_left_radius(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_border_radius(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_background_image_or_gradient(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, css_style *image, uint16_t *color_value,
++		uint32_t *color);
++css_error css__parse_grid_template_columns(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_grid_template_rows(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_grid_column(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_grid_row(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_justify_items(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_justify_self(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_object_fit(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_place_content(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_place_items(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++css_error css__parse_place_self(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx,
++		css_style *result);
++bool css__ident_is(const css_token *token, const char *word);
+ css_error css__parse_pointer_events(css_language *c,
+ 		const parserutils_vector *vector, int32_t *ctx,
+ 		css_style *result);
+@@ -493,6 +548,7 @@ extern const uint32_t property_unit_mask[CSS_N_PROPERTIES];
+ #define UNIT_MASK_BACKGROUND_SIZE          (UNIT_LENGTH|UNIT_PCT)
+ #define UNIT_MASK_TRANSFORM                (UNIT_LENGTH|UNIT_PCT)
+ #define UNIT_MASK_POINTER_EVENTS           (0)
++#define UNIT_MASK_PAINT                    (UNIT_LENGTH|UNIT_PCT)
+ #define UNIT_MASK_BACKGROUND_POSITION   (UNIT_LENGTH | UNIT_PCT)
+ #define UNIT_MASK_BACKGROUND_REPEAT     (0)
+ #define UNIT_MASK_BORDER_COLLAPSE       (0)
+diff --git a/lib/nscss/src/parse/propstrings.c b/lib/nscss/src/parse/propstrings.c
+index b35a52a74..195652b48 100644
+--- a/lib/nscss/src/parse/propstrings.c
++++ b/lib/nscss/src/parse/propstrings.c
+@@ -100,6 +100,8 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("border"),
+ 	SMAP("border-bottom"),
+ 	SMAP("border-bottom-color"),
++	SMAP("border-bottom-left-radius"),
++	SMAP("border-bottom-right-radius"),
+ 	SMAP("border-bottom-style"),
+ 	SMAP("border-bottom-width"),
+ 	SMAP("border-collapse"),
+@@ -108,6 +110,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("border-left-color"),
+ 	SMAP("border-left-style"),
+ 	SMAP("border-left-width"),
++	SMAP("border-radius"),
+ 	SMAP("border-right"),
+ 	SMAP("border-right-color"),
+ 	SMAP("border-right-style"),
+@@ -116,10 +119,13 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("border-style"),
+ 	SMAP("border-top"),
+ 	SMAP("border-top-color"),
++	SMAP("border-top-left-radius"),
++	SMAP("border-top-right-radius"),
+ 	SMAP("border-top-style"),
+ 	SMAP("border-top-width"),
+ 	SMAP("border-width"),
+ 	SMAP("bottom"),
++	SMAP("box-shadow"),
+ 	SMAP("box-sizing"),
+ 	SMAP("break-after"),
+ 	SMAP("break-before"),
+@@ -164,10 +170,16 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("font-style"),
+ 	SMAP("font-variant"),
+ 	SMAP("font-weight"),
++	SMAP("grid-column"),
++	SMAP("grid-row"),
++	SMAP("grid-template-columns"),
++	SMAP("grid-template-rows"),
+ 	SMAP("gap"),
+ 	SMAP("height"),
+ 	SMAP("inset"),
+ 	SMAP("justify-content"),
++	SMAP("justify-items"),
++	SMAP("justify-self"),
+ 	SMAP("left"),
+ 	SMAP("letter-spacing"),
+ 	SMAP("line-height"),
+@@ -185,6 +197,7 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("min-height"),
+ 	SMAP("min-width"),
+ 	SMAP("opacity"),
++	SMAP("object-fit"),
+ 	SMAP("order"),
+ 	SMAP("orphans"),
+ 	SMAP("outline"),
+@@ -207,6 +220,9 @@ const stringmap_entry stringmap[LAST_KNOWN] = {
+ 	SMAP("pause-before"),
+ 	SMAP("pitch-range"),
+ 	SMAP("pitch"),
++	SMAP("place-content"),
++	SMAP("place-items"),
++	SMAP("place-self"),
+ 	SMAP("play-during"),
+ 	SMAP("pointer-events"),
+ 	SMAP("position"),
+diff --git a/lib/nscss/src/parse/propstrings.h b/lib/nscss/src/parse/propstrings.h
+index 4212ba0b0..cc620dc63 100644
+--- a/lib/nscss/src/parse/propstrings.h
++++ b/lib/nscss/src/parse/propstrings.h
+@@ -41,12 +41,14 @@ enum {
+ 	ALIGN_CONTENT = FIRST_PROP, ALIGN_ITEMS, ALIGN_SELF, AZIMUTH,
+ 	BACKGROUND, BACKGROUND_ATTACHMENT, BACKGROUND_COLOR, BACKGROUND_IMAGE,
+ 	BACKGROUND_POSITION, BACKGROUND_REPEAT, BACKGROUND_SIZE, BORDER, BORDER_BOTTOM,
+-	BORDER_BOTTOM_COLOR, BORDER_BOTTOM_STYLE, BORDER_BOTTOM_WIDTH,
++	BORDER_BOTTOM_COLOR,
++	BORDER_BOTTOM_LEFT_RADIUS, BORDER_BOTTOM_RIGHT_RADIUS, BORDER_BOTTOM_STYLE, BORDER_BOTTOM_WIDTH,
+ 	BORDER_COLLAPSE, BORDER_COLOR, BORDER_LEFT, BORDER_LEFT_COLOR,
+-	BORDER_LEFT_STYLE, BORDER_LEFT_WIDTH, BORDER_RIGHT, BORDER_RIGHT_COLOR,
++	BORDER_LEFT_STYLE, BORDER_LEFT_WIDTH, BORDER_RADIUS, BORDER_RIGHT, BORDER_RIGHT_COLOR,
+ 	BORDER_RIGHT_STYLE, BORDER_RIGHT_WIDTH, BORDER_SPACING,
+-	BORDER_STYLE, BORDER_TOP, BORDER_TOP_COLOR, BORDER_TOP_STYLE,
+-	BORDER_TOP_WIDTH, BORDER_WIDTH, BOTTOM, BOX_SIZING, BREAK_AFTER,
++	BORDER_STYLE, BORDER_TOP, BORDER_TOP_COLOR,
++	BORDER_TOP_LEFT_RADIUS, BORDER_TOP_RIGHT_RADIUS, BORDER_TOP_STYLE,
++	BORDER_TOP_WIDTH, BORDER_WIDTH, BOTTOM, BOX_SHADOW, BOX_SIZING, BREAK_AFTER,
+ 	BREAK_BEFORE, BREAK_INSIDE, CAPTION_SIDE, CLEAR, CLIP, COLOR, COLUMNS,
+ 	COLUMN_COUNT, COLUMN_FILL, COLUMN_GAP, COLUMN_RULE, COLUMN_RULE_COLOR,
+ 	COLUMN_RULE_STYLE, COLUMN_RULE_WIDTH, COLUMN_SPAN, COLUMN_WIDTH,
+@@ -54,16 +56,18 @@ enum {
+ 	CURSOR, DIRECTION, DISPLAY, ELEVATION, EMPTY_CELLS, FILL_OPACITY, FLEX,
+ 	FLEX_BASIS, FLEX_DIRECTION, FLEX_FLOW, FLEX_GROW, FLEX_SHRINK,
+ 	FLEX_WRAP, LIBCSS_FLOAT, FONT, FONT_FAMILY, FONT_SIZE, FONT_STYLE,
+-	FONT_VARIANT, FONT_WEIGHT, GAP, HEIGHT, INSET, JUSTIFY_CONTENT,
++	FONT_VARIANT, FONT_WEIGHT,
++	GRID_COLUMN, GRID_ROW, GRID_TEMPLATE_COLUMNS, GRID_TEMPLATE_ROWS, GAP, HEIGHT, INSET, JUSTIFY_CONTENT,
++	JUSTIFY_ITEMS, JUSTIFY_SELF,
+ 	LEFT,
+ 	LETTER_SPACING, LINE_HEIGHT, LIST_STYLE, LIST_STYLE_IMAGE,
+ 	LIST_STYLE_POSITION, LIST_STYLE_TYPE, MARGIN, MARGIN_BOTTOM,
+ 	MARGIN_LEFT, MARGIN_RIGHT, MARGIN_TOP, MAX_HEIGHT, MAX_WIDTH,
+-	MIN_HEIGHT, MIN_WIDTH, OPACITY, ORDER, ORPHANS, OUTLINE, OUTLINE_COLOR,
++	MIN_HEIGHT, MIN_WIDTH, OPACITY, OBJECT_FIT, ORDER, ORPHANS, OUTLINE, OUTLINE_COLOR,
+ 	OUTLINE_STYLE, OUTLINE_WIDTH, OVERFLOW, OVERFLOW_X, OVERFLOW_Y, PADDING,
+ 	PADDING_BOTTOM, PADDING_LEFT, PADDING_RIGHT, PADDING_TOP,
+ 	PAGE_BREAK_AFTER, PAGE_BREAK_BEFORE, PAGE_BREAK_INSIDE, PAUSE,
+-	PAUSE_AFTER, PAUSE_BEFORE, PITCH_RANGE, PITCH, PLAY_DURING,
++	PAUSE_AFTER, PAUSE_BEFORE, PITCH_RANGE, PITCH, PLACE_CONTENT, PLACE_ITEMS, PLACE_SELF, PLAY_DURING,
+ 	POINTER_EVENTS, POSITION,
+ 	QUOTES, RICHNESS, RIGHT, ROW_GAP, SPEAK_HEADER, SPEAK_NUMERAL,
+ 	SPEAK_PUNCTUATION, SPEAK, SPEECH_RATE, STRESS, STROKE_OPACITY,
+diff --git a/lib/nscss/src/select/autogenerated_computed.h b/lib/nscss/src/select/autogenerated_computed.h
+index 24e3da46e..8cc009b35 100644
+--- a/lib/nscss/src/select/autogenerated_computed.h
++++ b/lib/nscss/src/select/autogenerated_computed.h
+@@ -231,6 +231,32 @@ struct css_computed_style_i {
+ 
+ 	uint32_t pointer_events;
+ 
++	/* Types are from css_paint_e, a text can be NULL */
++	uint32_t box_shadow_type;
++	lwc_string *box_shadow;
++	uint32_t border_top_left_radius_type;
++	lwc_string *border_top_left_radius;
++	uint32_t border_top_right_radius_type;
++	lwc_string *border_top_right_radius;
++	uint32_t border_bottom_right_radius_type;
++	lwc_string *border_bottom_right_radius;
++	uint32_t border_bottom_left_radius_type;
++	lwc_string *border_bottom_left_radius;
++	uint32_t grid_template_columns_type;
++	lwc_string *grid_template_columns;
++	uint32_t grid_template_rows_type;
++	lwc_string *grid_template_rows;
++	uint32_t grid_column_type;
++	lwc_string *grid_column;
++	uint32_t grid_row_type;
++	lwc_string *grid_row;
++	uint32_t justify_items_type;
++	lwc_string *justify_items;
++	uint32_t justify_self_type;
++	lwc_string *justify_self;
++	uint32_t object_fit_type;
++	lwc_string *object_fit;
++
+ 	css_color background_color;
+ 	lwc_string *background_image;
+ 	css_fixed background_position_a;
+diff --git a/lib/nscss/src/select/autogenerated_propget.h b/lib/nscss/src/select/autogenerated_propget.h
+index b75993f84..047990677 100644
+--- a/lib/nscss/src/select/autogenerated_propget.h
++++ b/lib/nscss/src/select/autogenerated_propget.h
+@@ -170,6 +170,102 @@ static inline uint8_t get_transform(const css_computed_style *style,
+ 	return bits & 0x7;
+ }
+ 
++static inline uint8_t get_box_shadow(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.box_shadow;
++
++	return style->i.box_shadow_type;
++}
++
++static inline uint8_t get_border_top_left_radius(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.border_top_left_radius;
++
++	return style->i.border_top_left_radius_type;
++}
++
++static inline uint8_t get_border_top_right_radius(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.border_top_right_radius;
++
++	return style->i.border_top_right_radius_type;
++}
++
++static inline uint8_t get_border_bottom_right_radius(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.border_bottom_right_radius;
++
++	return style->i.border_bottom_right_radius_type;
++}
++
++static inline uint8_t get_border_bottom_left_radius(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.border_bottom_left_radius;
++
++	return style->i.border_bottom_left_radius_type;
++}
++
++static inline uint8_t get_grid_template_columns(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.grid_template_columns;
++
++	return style->i.grid_template_columns_type;
++}
++
++static inline uint8_t get_grid_template_rows(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.grid_template_rows;
++
++	return style->i.grid_template_rows_type;
++}
++
++static inline uint8_t get_grid_column(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.grid_column;
++
++	return style->i.grid_column_type;
++}
++
++static inline uint8_t get_grid_row(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.grid_row;
++
++	return style->i.grid_row_type;
++}
++
++static inline uint8_t get_justify_items(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.justify_items;
++
++	return style->i.justify_items_type;
++}
++
++static inline uint8_t get_justify_self(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.justify_self;
++
++	return style->i.justify_self_type;
++}
++
++static inline uint8_t get_object_fit(const css_computed_style *style,
++		lwc_string **string)
++{
++	*string = style->i.object_fit;
++
++	return style->i.object_fit_type;
++}
++
+ static inline uint8_t get_pointer_events(const css_computed_style *style)
+ {
+ 	return style->i.pointer_events;
+diff --git a/lib/nscss/src/select/autogenerated_propset.h b/lib/nscss/src/select/autogenerated_propset.h
+index 6be885867..11fb79c81 100644
+--- a/lib/nscss/src/select/autogenerated_propset.h
++++ b/lib/nscss/src/select/autogenerated_propset.h
+@@ -173,6 +173,150 @@ static inline css_error set_transform(css_computed_style *style,
+ 	return CSS_OK;
+ }
+ 
++static inline css_error set_box_shadow(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.box_shadow;
++
++	style->i.box_shadow_type = type;
++	style->i.box_shadow = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_border_top_left_radius(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.border_top_left_radius;
++
++	style->i.border_top_left_radius_type = type;
++	style->i.border_top_left_radius = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_border_top_right_radius(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.border_top_right_radius;
++
++	style->i.border_top_right_radius_type = type;
++	style->i.border_top_right_radius = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_border_bottom_right_radius(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.border_bottom_right_radius;
++
++	style->i.border_bottom_right_radius_type = type;
++	style->i.border_bottom_right_radius = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_border_bottom_left_radius(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.border_bottom_left_radius;
++
++	style->i.border_bottom_left_radius_type = type;
++	style->i.border_bottom_left_radius = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_grid_template_columns(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.grid_template_columns;
++
++	style->i.grid_template_columns_type = type;
++	style->i.grid_template_columns = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_grid_template_rows(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.grid_template_rows;
++
++	style->i.grid_template_rows_type = type;
++	style->i.grid_template_rows = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_grid_column(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.grid_column;
++
++	style->i.grid_column_type = type;
++	style->i.grid_column = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_grid_row(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.grid_row;
++
++	style->i.grid_row_type = type;
++	style->i.grid_row = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_justify_items(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.justify_items;
++
++	style->i.justify_items_type = type;
++	style->i.justify_items = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_justify_self(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.justify_self;
++
++	style->i.justify_self_type = type;
++	style->i.justify_self = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
++static inline css_error set_object_fit(css_computed_style *style,
++		uint8_t type, lwc_string *string)
++{
++	lwc_string *old = style->i.object_fit;
++
++	style->i.object_fit_type = type;
++	style->i.object_fit = string != NULL ? lwc_string_ref(string) : NULL;
++	lwc_string_unref(old);
++
++	return CSS_OK;
++}
++
+ static inline css_error set_pointer_events(css_computed_style *style,
+ 		uint8_t type)
+ {
+diff --git a/lib/nscss/src/select/computed.c b/lib/nscss/src/select/computed.c
+index 3bba1f755..c75a564af 100644
+--- a/lib/nscss/src/select/computed.c
++++ b/lib/nscss/src/select/computed.c
+@@ -229,6 +229,18 @@ css_error css_computed_style_destroy(css_computed_style *style)
+ 
+ 	lwc_string_unref(style->i.list_style_image);
+ 	lwc_string_unref(style->i.background_image);
++	lwc_string_unref(style->i.box_shadow);
++	lwc_string_unref(style->i.border_top_left_radius);
++	lwc_string_unref(style->i.border_top_right_radius);
++	lwc_string_unref(style->i.border_bottom_right_radius);
++	lwc_string_unref(style->i.border_bottom_left_radius);
++	lwc_string_unref(style->i.grid_template_columns);
++	lwc_string_unref(style->i.grid_template_rows);
++	lwc_string_unref(style->i.grid_column);
++	lwc_string_unref(style->i.grid_row);
++	lwc_string_unref(style->i.justify_items);
++	lwc_string_unref(style->i.justify_self);
++	lwc_string_unref(style->i.object_fit);
+ 
+ 	if (style->calc != NULL)
+ 		css_calculator_unref(style->calc);
+@@ -966,39 +978,15 @@ uint8_t css_computed_font_style(const css_computed_style *style)
+ uint8_t css_computed_min_height(const css_computed_style *style,
+ 		css_fixed *length, css_unit *unit)
+ {
+-	uint8_t min_height = get_min_height(style, length, unit);
+-
+-	if (min_height == CSS_MIN_HEIGHT_AUTO) {
+-		uint8_t display = get_display(style);
+-
+-		if (display != CSS_DISPLAY_FLEX &&
+-				display != CSS_DISPLAY_INLINE_FLEX) {
+-			min_height = CSS_MIN_HEIGHT_SET;
+-			*length = 0;
+-			*unit = CSS_UNIT_PX;
+-		}
+-	}
+-
+-	return min_height;
++	/* What auto means depends on the box around it, not on this one */
++	return get_min_height(style, length, unit);
+ }
+ 
+ uint8_t css_computed_min_width(const css_computed_style *style,
+ 		css_fixed *length, css_unit *unit)
+ {
+-	uint8_t min_width = get_min_width(style, length, unit);
+-
+-	if (min_width == CSS_MIN_WIDTH_AUTO) {
+-		uint8_t display = get_display(style);
+-
+-		if (display != CSS_DISPLAY_FLEX &&
+-				display != CSS_DISPLAY_INLINE_FLEX) {
+-			min_width = CSS_MIN_WIDTH_SET;
+-			*length = 0;
+-			*unit = CSS_UNIT_PX;
+-		}
+-	}
+-
+-	return min_width;
++	/* What auto means depends on the box around it, not on this one */
++	return get_min_width(style, length, unit);
+ }
+ 
+ uint8_t css_computed_transform(const css_computed_style *style,
+@@ -1009,6 +997,52 @@ uint8_t css_computed_transform(const css_computed_style *style,
+ 	return get_transform(style, x, xunit, y, yunit, xscale, yscale);
+ }
+ 
++uint8_t css_computed_box_shadow(const css_computed_style *style,
++		lwc_string **text)
++{
++	return get_box_shadow(style, text);
++}
++
++uint8_t css_computed_corner(const css_computed_style *style, int corner,
++		lwc_string **text)
++{
++	switch (corner) {
++	case 0:
++		return get_border_top_left_radius(style, text);
++	case 1:
++		return get_border_top_right_radius(style, text);
++	case 2:
++		return get_border_bottom_right_radius(style, text);
++	default:
++		return get_border_bottom_left_radius(style, text);
++	}
++}
++
++uint8_t css_computed_grid(const css_computed_style *style,
++		enum css_grid_e what, lwc_string **text)
++{
++	switch (what) {
++	case CSS_GRID_TEMPLATE_COLUMNS:
++		return get_grid_template_columns(style, text);
++	case CSS_GRID_TEMPLATE_ROWS:
++		return get_grid_template_rows(style, text);
++	case CSS_GRID_COLUMN:
++		return get_grid_column(style, text);
++	case CSS_GRID_ROW:
++		return get_grid_row(style, text);
++	case CSS_GRID_JUSTIFY_ITEMS:
++		return get_justify_items(style, text);
++	default:
++		return get_justify_self(style, text);
++	}
++}
++
++uint8_t css_computed_object_fit(const css_computed_style *style,
++		lwc_string **text)
++{
++	return get_object_fit(style, text);
++}
++
+ uint8_t css_computed_pointer_events(const css_computed_style *style)
+ {
+ 	return get_pointer_events(style);
+diff --git a/lib/nscss/src/select/dispatch.c b/lib/nscss/src/select/dispatch.c
+index bf817035a..a5742639d 100644
+--- a/lib/nscss/src/select/dispatch.c
++++ b/lib/nscss/src/select/dispatch.c
+@@ -538,5 +538,53 @@ struct prop_table prop_dispatch[CSS_N_PROPERTIES] = {
+ 	{
+ 		PROPERTY_FUNCS(pointer_events),
+ 		1,
++	},
++	{
++		PROPERTY_FUNCS(box_shadow),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(border_top_left_radius),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(border_top_right_radius),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(border_bottom_right_radius),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(border_bottom_left_radius),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(grid_template_columns),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(grid_template_rows),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(grid_column),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(grid_row),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(justify_items),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(justify_self),
++		0,
++	},
++	{
++		PROPERTY_FUNCS(object_fit),
++		0,
+ 	}
+ };
+diff --git a/lib/nscss/src/select/properties/paint.c b/lib/nscss/src/select/properties/paint.c
+new file mode 100644
+index 000000000..662f83239
+--- /dev/null
++++ b/lib/nscss/src/select/properties/paint.c
+@@ -0,0 +1,617 @@
++/*
++ * This file is part of LibCSS.
++ * Licensed under the MIT License,
++ *		  http://www.opensource.org/licenses/mit-license.php
++ * Copyright 2026 Manuele Conti
++ */
++
++/* Values which are texts for painting, see parse/properties/paint.c */
++
++#include "bytecode/bytecode.h"
++#include "bytecode/opcodes.h"
++#include "select/propset.h"
++#include "select/propget.h"
++#include "utils/utils.h"
++
++#include "select/properties/properties.h"
++#include "select/properties/helpers.h"
++
++css_error css__cascade_box_shadow(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_box_shadow);
++}
++
++css_error css__set_box_shadow_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_box_shadow(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_box_shadow(css_select_state *state)
++{
++	return set_box_shadow(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_box_shadow(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_box_shadow(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_box_shadow(to, type, text);
++}
++
++css_error css__compose_box_shadow(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_box_shadow(child, &text);
++
++	return css__copy_box_shadow(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_border_top_left_radius(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_border_top_left_radius);
++}
++
++css_error css__set_border_top_left_radius_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_border_top_left_radius(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_border_top_left_radius(css_select_state *state)
++{
++	return set_border_top_left_radius(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_border_top_left_radius(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_border_top_left_radius(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_border_top_left_radius(to, type, text);
++}
++
++css_error css__compose_border_top_left_radius(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_border_top_left_radius(child, &text);
++
++	return css__copy_border_top_left_radius(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_border_top_right_radius(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_border_top_right_radius);
++}
++
++css_error css__set_border_top_right_radius_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_border_top_right_radius(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_border_top_right_radius(css_select_state *state)
++{
++	return set_border_top_right_radius(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_border_top_right_radius(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_border_top_right_radius(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_border_top_right_radius(to, type, text);
++}
++
++css_error css__compose_border_top_right_radius(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_border_top_right_radius(child, &text);
++
++	return css__copy_border_top_right_radius(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_border_bottom_right_radius(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_border_bottom_right_radius);
++}
++
++css_error css__set_border_bottom_right_radius_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_border_bottom_right_radius(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_border_bottom_right_radius(css_select_state *state)
++{
++	return set_border_bottom_right_radius(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_border_bottom_right_radius(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_border_bottom_right_radius(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_border_bottom_right_radius(to, type, text);
++}
++
++css_error css__compose_border_bottom_right_radius(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_border_bottom_right_radius(child, &text);
++
++	return css__copy_border_bottom_right_radius(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_border_bottom_left_radius(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_border_bottom_left_radius);
++}
++
++css_error css__set_border_bottom_left_radius_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_border_bottom_left_radius(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_border_bottom_left_radius(css_select_state *state)
++{
++	return set_border_bottom_left_radius(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_border_bottom_left_radius(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_border_bottom_left_radius(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_border_bottom_left_radius(to, type, text);
++}
++
++css_error css__compose_border_bottom_left_radius(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_border_bottom_left_radius(child, &text);
++
++	return css__copy_border_bottom_left_radius(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_grid_template_columns(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_grid_template_columns);
++}
++
++css_error css__set_grid_template_columns_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_grid_template_columns(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_grid_template_columns(css_select_state *state)
++{
++	return set_grid_template_columns(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_grid_template_columns(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_template_columns(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_grid_template_columns(to, type, text);
++}
++
++css_error css__compose_grid_template_columns(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_template_columns(child, &text);
++
++	return css__copy_grid_template_columns(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_grid_template_rows(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_grid_template_rows);
++}
++
++css_error css__set_grid_template_rows_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_grid_template_rows(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_grid_template_rows(css_select_state *state)
++{
++	return set_grid_template_rows(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_grid_template_rows(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_template_rows(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_grid_template_rows(to, type, text);
++}
++
++css_error css__compose_grid_template_rows(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_template_rows(child, &text);
++
++	return css__copy_grid_template_rows(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_grid_column(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_grid_column);
++}
++
++css_error css__set_grid_column_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_grid_column(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_grid_column(css_select_state *state)
++{
++	return set_grid_column(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_grid_column(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_column(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_grid_column(to, type, text);
++}
++
++css_error css__compose_grid_column(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_column(child, &text);
++
++	return css__copy_grid_column(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_grid_row(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_grid_row);
++}
++
++css_error css__set_grid_row_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_grid_row(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_grid_row(css_select_state *state)
++{
++	return set_grid_row(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_grid_row(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_row(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_grid_row(to, type, text);
++}
++
++css_error css__compose_grid_row(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_grid_row(child, &text);
++
++	return css__copy_grid_row(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_justify_items(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_justify_items);
++}
++
++css_error css__set_justify_items_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_justify_items(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_justify_items(css_select_state *state)
++{
++	return set_justify_items(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_justify_items(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_justify_items(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_justify_items(to, type, text);
++}
++
++css_error css__compose_justify_items(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_justify_items(child, &text);
++
++	return css__copy_justify_items(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_justify_self(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_justify_self);
++}
++
++css_error css__set_justify_self_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_justify_self(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_justify_self(css_select_state *state)
++{
++	return set_justify_self(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_justify_self(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_justify_self(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_justify_self(to, type, text);
++}
++
++css_error css__compose_justify_self(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_justify_self(child, &text);
++
++	return css__copy_justify_self(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
++
++css_error css__cascade_object_fit(uint32_t opv, css_style *style,
++		css_select_state *state)
++{
++	return css__cascade_uri_none(opv, style, state, set_object_fit);
++}
++
++css_error css__set_object_fit_from_hint(const css_hint *hint,
++		css_computed_style *style)
++{
++	css_error error;
++
++	error = set_object_fit(style, hint->status, hint->data.string);
++
++	lwc_string_unref(hint->data.string);
++
++	return error;
++}
++
++css_error css__initial_object_fit(css_select_state *state)
++{
++	return set_object_fit(state->computed,
++			CSS_PAINT_NONE, NULL);
++}
++
++css_error css__copy_object_fit(
++		const css_computed_style *from,
++		css_computed_style *to)
++{
++	lwc_string *text;
++	uint8_t type = get_object_fit(from, &text);
++
++	if (from == to) {
++		return CSS_OK;
++	}
++
++	return set_object_fit(to, type, text);
++}
++
++css_error css__compose_object_fit(const css_computed_style *parent,
++		const css_computed_style *child,
++		css_computed_style *result)
++{
++	lwc_string *text;
++	uint8_t type = get_object_fit(child, &text);
++
++	return css__copy_object_fit(
++			type == CSS_PAINT_INHERIT ? parent : child,
++			result);
++}
+diff --git a/lib/nscss/src/select/properties/properties.h b/lib/nscss/src/select/properties/properties.h
+index b89f093a3..47aa41356 100644
+--- a/lib/nscss/src/select/properties/properties.h
++++ b/lib/nscss/src/select/properties/properties.h
+@@ -122,6 +122,18 @@ PROPERTY_FUNCS(pitch_range);
+ PROPERTY_FUNCS(pitch);
+ PROPERTY_FUNCS(play_during);
+ PROPERTY_FUNCS(pointer_events);
++PROPERTY_FUNCS(grid_template_columns);
++PROPERTY_FUNCS(grid_template_rows);
++PROPERTY_FUNCS(grid_column);
++PROPERTY_FUNCS(grid_row);
++PROPERTY_FUNCS(justify_items);
++PROPERTY_FUNCS(justify_self);
++PROPERTY_FUNCS(object_fit);
++PROPERTY_FUNCS(box_shadow);
++PROPERTY_FUNCS(border_top_left_radius);
++PROPERTY_FUNCS(border_top_right_radius);
++PROPERTY_FUNCS(border_bottom_right_radius);
++PROPERTY_FUNCS(border_bottom_left_radius);
+ PROPERTY_FUNCS(position);
+ PROPERTY_FUNCS(quotes);
+ PROPERTY_FUNCS(richness);

@@ -37,7 +37,7 @@ typedef enum {
 	sel_tag, sel_id, sel_class, sel_attribute, sel_not, sel_is, sel_nth,
 	sel_nth_type, sel_nth_last, sel_nth_last_type, sel_only, sel_only_type,
 	sel_empty, sel_checked, sel_disabled, sel_enabled, sel_root, sel_scope,
-	sel_has, sel_never
+	sel_has, sel_focus, sel_focus_within, sel_never
 } simple_type_t;
 
 struct selector;
@@ -57,6 +57,9 @@ typedef struct simple {
 	int b;
 	struct selector *list;
 } simple_t;
+
+/** Node with the focus of keys, only to compare it */
+static struct dom_node *focused;
 
 /** Conditions for one element */
 typedef struct compound {
@@ -352,9 +355,9 @@ static bool parse_pseudo(const char **p, simple_t *s)
 		{ "scope", sel_scope, 0, 0 },
 		{ "hover", sel_never, 0, 0 },
 		{ "active", sel_never, 0, 0 },
-		{ "focus", sel_never, 0, 0 },
-		{ "focus-within", sel_never, 0, 0 },
-		{ "focus-visible", sel_never, 0, 0 },
+		{ "focus", sel_focus, 0, 0 },
+		{ "focus-within", sel_focus_within, 0, 0 },
+		{ "focus-visible", sel_focus, 0, 0 },
 		{ "visited", sel_never, 0, 0 },
 		{ "target", sel_never, 0, 0 }
 	};
@@ -812,6 +815,22 @@ static bool match_simple(struct dom_node *node, const simple_t *s,
 			dom_node_unref(other);
 		}
 		return result;
+	case sel_focus:
+		return node == focused;
+	case sel_focus_within:
+		other = focused == NULL ? NULL : dom_node_ref(focused);
+		while (other != NULL && other != node) {
+			struct dom_node *next = NULL;
+
+			(void) dom_node_get_parent_node(other, &next);
+			dom_node_unref(other);
+			other = next;
+		}
+		result = other != NULL;
+		if (other != NULL) {
+			dom_node_unref(other);
+		}
+		return result;
 	case sel_scope:
 		return node == scope || (scope != NULL && !is_element(scope));
 	default:
@@ -971,6 +990,7 @@ JSValue qjs_query(JSContext *ctx, struct dom_node *node, const char *text,
 	JSValue result = JS_NULL;
 	uint32_t count = 0;
 
+	focused = ((struct jsthread *) JS_GetContextOpaque(ctx))->focus;
 	if (list == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -991,6 +1011,7 @@ JSValue qjs_matches(JSContext *ctx, struct dom_node *node, const char *text,
 	struct dom_node *next, *scope = node;
 	JSValue result;
 
+	focused = ((struct jsthread *) JS_GetContextOpaque(ctx))->focus;
 	if (list == NULL) {
 		return JS_EXCEPTION;
 	}

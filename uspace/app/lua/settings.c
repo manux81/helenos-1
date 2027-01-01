@@ -447,7 +447,8 @@ static int module_remove_route(lua_State *L)
  * Sound
  */
 
-/** sound(): { devices, levels }, levels are { device, item, name, level, max }
+/** sound(): { devices, levels, programs }, levels are { device, item, name,
+ * level, max }, programs which play are { name, volume, mute, peak }
  */
 static int module_sound(lua_State *L)
 {
@@ -482,7 +483,34 @@ static int module_sound(lua_State *L)
 		free(levels);
 	}
 	lua_setfield(L, -2, "levels");
+
+	lua_newtable(L);
+	if (sound_programs(&names, &count) == EOK) {
+		for (size_t i = 0; i < count; i++) {
+			sound_volume_t volume;
+
+			if (sound_get_volume(names[i], &volume) == EOK) {
+				lua_createtable(L, 0, 4);
+				set_text(L, "name", names[i]);
+				set_int(L, "volume", volume.percent);
+				set_flag(L, "mute", volume.mute);
+				set_int(L, "peak", volume.peak);
+				lua_rawseti(L, -2, lua_rawlen(L, -2) + 1);
+			}
+			free(names[i]);
+		}
+		free(names);
+	}
+	lua_setfield(L, -2, "programs");
 	return 1;
+}
+
+/** set_program_volume(name, volume, mute), name is from sound().programs */
+static int module_set_program_volume(lua_State *L)
+{
+	check_system(L);
+	return push_result(L, sound_set_volume(luaL_checkstring(L, 1),
+	    luaL_checkinteger(L, 2), lua_toboolean(L, 3)));
 }
 
 /** set_level(device, item, level) */
@@ -732,6 +760,7 @@ static const luaL_Reg settings_functions[] = {
 	{ "add_route", module_add_route },
 	{ "remove_route", module_remove_route },
 	{ "sound", module_sound },
+	{ "set_program_volume", module_set_program_volume },
 	{ "set_level", module_set_level },
 	{ "accounts", module_accounts },
 	{ "sign_out", module_sign_out },

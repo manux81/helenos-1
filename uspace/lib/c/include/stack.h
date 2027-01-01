@@ -38,6 +38,7 @@
 #include <types/common.h>
 
 extern size_t stack_size_get(void);
+extern void stack_size_set(size_t);
 
 #endif
 

@@ -49,6 +49,24 @@ void html_rebuild_later(struct html_content *html, bool styles);
 void html_rebuild_now(struct html_content *html);
 
 /**
+ * Make boxes for a script while the page is being loaded.
+ *
+ * Scripts can ask for sizes and styles before the page is shown. Such boxes
+ * have no pictures and they are made again after changes, until all of this
+ * has taken too much time.
+ *
+ * \param html  Page
+ */
+void html_layout_early(struct html_content *html);
+
+/**
+ * Forget boxes which html_layout_early() has made.
+ *
+ * \param html  Page
+ */
+void html_leave_early(struct html_content *html);
+
+/**
  * Forget what html_rebuild_later() has planned.
  *
  * \param html  Page which is going to be destroyed

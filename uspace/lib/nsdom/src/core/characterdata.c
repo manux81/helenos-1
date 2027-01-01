@@ -148,7 +148,10 @@ dom_exception _dom_characterdata_set_data(struct dom_characterdata *cdata,
 	c->value = data;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	/* A text which is in no tree has nobody to tell */
+	return c->parent == NULL ? DOM_NO_ERR :
+			_dom_dispatch_subtree_modified_event(doc, c->parent,
+			&success);
 }
 
 /**
@@ -259,7 +262,10 @@ dom_exception _dom_characterdata_append_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	/* A text which is in no tree has nobody to tell */
+	return c->parent == NULL ? DOM_NO_ERR :
+			_dom_dispatch_subtree_modified_event(doc, c->parent,
+			&success);
 }
 
 /**
@@ -321,7 +327,10 @@ dom_exception _dom_characterdata_insert_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	/* A text which is in no tree has nobody to tell */
+	return c->parent == NULL ? DOM_NO_ERR :
+			_dom_dispatch_subtree_modified_event(doc, c->parent,
+			&success);
 }
 
 /**
@@ -389,7 +398,10 @@ dom_exception _dom_characterdata_delete_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	/* A text which is in no tree has nobody to tell */
+	return c->parent == NULL ? DOM_NO_ERR :
+			_dom_dispatch_subtree_modified_event(doc, c->parent,
+			&success);
 }
 
 /**
@@ -455,7 +467,10 @@ dom_exception _dom_characterdata_replace_data(struct dom_characterdata *cdata,
 	c->value = temp;
 
 	success = true;
-	return _dom_dispatch_subtree_modified_event(doc, c->parent, &success);
+	/* A text which is in no tree has nobody to tell */
+	return c->parent == NULL ? DOM_NO_ERR :
+			_dom_dispatch_subtree_modified_event(doc, c->parent,
+			&success);
 }
 
 dom_exception _dom_characterdata_get_text_content(dom_node_internal *node,

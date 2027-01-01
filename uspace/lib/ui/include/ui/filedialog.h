@@ -46,6 +46,7 @@ extern errno_t ui_file_dialog_create(ui_t *, ui_file_dialog_params_t *,
 extern void ui_file_dialog_set_cb(ui_file_dialog_t *, ui_file_dialog_cb_t *,
     void *);
 extern void ui_file_dialog_destroy(ui_file_dialog_t *);
+extern errno_t ui_file_dialog_run(ui_file_dialog_params_t *, char **);
 
 #endif
 

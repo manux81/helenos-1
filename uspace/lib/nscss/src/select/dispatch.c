@@ -538,5 +538,53 @@ struct prop_table prop_dispatch[CSS_N_PROPERTIES] = {
 	{
 		PROPERTY_FUNCS(pointer_events),
 		1,
+	},
+	{
+		PROPERTY_FUNCS(box_shadow),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(border_top_left_radius),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(border_top_right_radius),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(border_bottom_right_radius),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(border_bottom_left_radius),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(grid_template_columns),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(grid_template_rows),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(grid_column),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(grid_row),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(justify_items),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(justify_self),
+		0,
+	},
+	{
+		PROPERTY_FUNCS(object_fit),
+		0,
 	}
 };

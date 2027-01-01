@@ -221,6 +221,7 @@ void imagemap_destroy(html_content *c)
 	}
 
 	free(c->imagemaps);
+	c->imagemaps = NULL;
 }
 
 /**
@@ -310,6 +311,7 @@ imagemap_addtolist(const struct html_content *c,
 	dom_string *href = NULL, *target = NULL, *shape = NULL;
 	dom_string *coords = NULL;
 	struct mapentry *new_map, *temp;
+	char *numbers = NULL;
 	bool ret = true;
 
 	if (dom_string_caseless_isequal(tagtype, corestring_dom_area)) {
@@ -393,8 +395,16 @@ imagemap_addtolist(const struct html_content *c,
 		int x, y;
 		float *xcoords, *ycoords;
 		/* coordinates are a comma-separated list of values */
-		char *val = strtok((char *)dom_string_data(coords), ",");
+		char *val;
 		int num = 1;
+
+		/* The attribute is needed again when the page changes */
+		numbers = strndup(dom_string_data(coords),
+				dom_string_byte_length(coords));
+		if (numbers == NULL) {
+			goto bad_out;
+		}
+		val = strtok(numbers, ",");
 
 		switch (new_map->type) {
 		case IMAGEMAP_RECT:
@@ -512,6 +522,7 @@ ok_free_map_out:
 		free(new_map);
 	}
 ok_out:
+	free(numbers);
 	if (href != NULL)
 		dom_string_unref(href);
 	if (target != NULL)

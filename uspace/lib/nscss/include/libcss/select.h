@@ -169,6 +169,17 @@ typedef enum {
 } css_node_data_action;
 
 /**
+ * Get a custom property of an element whose style was selected
+ *
+ * \param libcss_node_data  Node data from the handler
+ * \param name              Name with both hyphens
+ * \param size              Its length
+ * \return the value without a reference, NULL if there is none
+ */
+lwc_string *css_libcss_node_data_get_variable(const void *libcss_node_data,
+		const char *name, size_t size);
+
+/**
  * Handle libcss_node_data on DOM changes/deletion.
  *
  * When a DOM node is deleted, if it has libcss_node_data, call with

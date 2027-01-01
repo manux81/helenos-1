@@ -69,6 +69,12 @@ static void *alias_key(odlink_t *odlink)
 	return (void *)odict_get_instance(odlink, alias_t, odict)->name;
 }
 
+alias_t *alias_lookup(const char *name)
+{
+	odlink_t *link = odict_find_eq(&alias_dict, (void *)name, NULL);
+	return link ? odict_get_instance(link, alias_t, odict) : NULL;
+}
+
 /* These are not exposed, even to builtins */
 static int cli_init(cliuser_t *);
 static void cli_finit(cliuser_t *);
@@ -80,7 +86,7 @@ static int cli_init(cliuser_t *usr)
 	usr->name = "root";
 	usr->cwd = (char *) NULL;
 	usr->prompt = (char *) NULL;
-	usr->lasterr = 0;
+	usr->last_status = CMD_SUCCESS;
 
 	if (input_init() != 0)
 		return 1;
@@ -116,7 +122,7 @@ void set_iostate(iostate_t *ios)
 /** Run a command from an argument without asking for others. */
 static int run_one(int argc, char *argv[])
 {
-	errno_t rc;
+	int status;
 
 	if (argc != 3) {
 		fprintf(stderr, "Syntax: %s -c <command>\n", argv[0]);
@@ -128,15 +134,13 @@ static int run_one(int argc, char *argv[])
 		return EXIT_FAILURE;
 	usr.name = "root";
 	(void) cli_set_prompt(&usr);
-	rc = process_input(&usr);
+	status = process_input(&usr);
 	(void) fflush(stdout);
-	return rc == EOK ? EXIT_SUCCESS : EXIT_FAILURE;
+	return status;
 }
 
 int main(int argc, char *argv[])
 {
-	errno_t ret = 0;
-
 	stdiostate.stdin = stdin;
 	stdiostate.stdout = stdout;
 	stdiostate.stderr = stderr;
@@ -153,14 +157,13 @@ int main(int argc, char *argv[])
 	while (!cli_quit) {
 		get_input(&usr);
 		if (NULL != usr.line) {
-			ret = process_input(&usr);
+			usr.last_status = process_input(&usr);
 			cli_set_prompt(&usr);
-			usr.lasterr = ret;
 		}
 	}
 
 	printf("Leaving %s.\n", progname);
 
 	cli_finit(&usr);
-	return ret;
+	return usr.last_status;
 }

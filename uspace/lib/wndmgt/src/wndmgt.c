@@ -477,6 +477,73 @@ errno_t wndmgt_allow_capture(wndmgt_t *wndmgt, task_id_t task, bool allow)
 	return rc;
 }
 
+/** Tell which parts of a window the user can take.
+ *
+ * It should be done after the callback @c lift.
+ *
+ * @param wndmgt Window management session
+ * @param wnd_id Window ID
+ * @param rects Rectangles in coordinates of the window
+ * @param count Number of them, at most @c WNDMGT_MAX_PARTS
+ * @return EOK on success or an error code
+ */
+errno_t wndmgt_set_parts(wndmgt_t *wndmgt, sysarg_t wnd_id,
+    const gfx_rect_t *rects, size_t count)
+{
+	async_exch_t *exch;
+	aid_t req;
+	errno_t rc;
+	errno_t retval;
+
+	if (count == 0 || count > WNDMGT_MAX_PARTS)
+		return EINVAL;
+	exch = async_exchange_begin(wndmgt->sess);
+	req = async_send_1(exch, WNDMGT_SET_PARTS, wnd_id, NULL);
+	rc = async_data_write_start(exch, rects, count * sizeof(*rects));
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	return rc != EOK ? rc : retval;
+}
+
+/** Get information about a piece.
+ *
+ * @param wndmgt Window management session
+ * @param id Piece from the callback @c piece
+ * @param piece Place to store it
+ * @return EOK on success, ENOENT if it was removed or an error code
+ */
+errno_t wndmgt_get_piece(wndmgt_t *wndmgt, sysarg_t id, wndmgt_piece_t *piece)
+{
+	async_exch_t *exch;
+	aid_t req;
+	errno_t rc;
+	errno_t retval;
+
+	exch = async_exchange_begin(wndmgt->sess);
+	req = async_send_1(exch, WNDMGT_GET_PIECE, id, NULL);
+	rc = async_data_read_start(exch, piece, sizeof(*piece));
+	async_exchange_end(exch);
+	async_wait_for(req, &retval);
+	return rc != EOK ? rc : retval;
+}
+
+/** Do something with a piece.
+ *
+ * @param wndmgt Window management session
+ * @param id Piece
+ * @param action What to do
+ * @return EOK on success, ENOENT if it was removed or an error code
+ */
+errno_t wndmgt_piece_action(wndmgt_t *wndmgt, sysarg_t id,
+    wndmgt_piece_action_t action)
+{
+	async_exch_t *exch = async_exchange_begin(wndmgt->sess);
+	errno_t rc = async_req_2_0(exch, WNDMGT_PIECE_ACTION, id, action);
+
+	async_exchange_end(exch);
+	return rc;
+}
+
 /** Get window management event.
  *
  * @param wndmgt Window management
@@ -554,6 +621,16 @@ static void wndmgt_ev_pending(wndmgt_t *wndmgt, ipc_call_t *icall)
 		case wmev_prompt:
 			if (wndmgt->cb != NULL && wndmgt->cb->prompt != NULL)
 				wndmgt->cb->prompt(wndmgt->cb_arg);
+			break;
+		case wmev_lift:
+			if (wndmgt->cb != NULL && wndmgt->cb->lift != NULL)
+				wndmgt->cb->lift(wndmgt->cb_arg);
+			break;
+		case wmev_piece:
+			if (wndmgt->cb != NULL && wndmgt->cb->piece != NULL) {
+				wndmgt->cb->piece(wndmgt->cb_arg,
+				    event.wnd_id);
+			}
 			break;
 		}
 	}

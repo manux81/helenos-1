@@ -33,6 +33,9 @@
 #include "javascript/quickjs/binding.h"
 
 #define HTML_NS "http://www.w3.org/1999/xhtml"
+#define SVG_NS "http://www.w3.org/2000/svg"
+/** Elements of XML which have no namespace, libdom takes them for HTML */
+#define NO_NS "none"
 
 /** Number of new nodes after which unused ones are looked for */
 #define SWEEP_COUNT 8000
@@ -199,20 +202,27 @@ static dom_string *to_string(JSContext *ctx, JSValueConst v)
 }
 
 
+/** Is an element from a namespace? Those without one are from HTML. */
+static bool is_namespace(struct dom_node *node, const char *name)
+{
+	dom_string *ns = NULL;
+	bool same;
+
+	if (dom_node_get_namespace(node, &ns) != DOM_NO_ERR || ns == NULL) {
+		return strcmp(name, HTML_NS) == 0;
+	}
+	same = dom_string_byte_length(ns) == strlen(name) &&
+		memcmp(dom_string_data(ns), name, strlen(name)) == 0;
+	dom_string_unref(ns);
+
+	return same;
+}
+
+
 /** Is an element from HTML? Other ones have names with case. */
 static bool is_html(struct dom_node *node)
 {
-	dom_string *ns = NULL;
-	bool html;
-
-	if (dom_node_get_namespace(node, &ns) != DOM_NO_ERR || ns == NULL) {
-		return true;
-	}
-	html = dom_string_byte_length(ns) == sizeof(HTML_NS) - 1 &&
-		memcmp(dom_string_data(ns), HTML_NS, sizeof(HTML_NS) - 1) == 0;
-	dom_string_unref(ns);
-
-	return html;
+	return is_namespace(node, HTML_NS);
 }
 
 
@@ -273,7 +283,8 @@ static JSValue find_proto(JSContext *ctx, struct dom_node *node)
 		return JS_GetPropertyUint32(ctx, t->protos, type);
 	}
 	if (!is_html(node)) {
-		return JS_GetPropertyUint32(ctx, t->protos, 0);
+		return JS_GetPropertyUint32(ctx, t->protos,
+				is_namespace(node, SVG_NS) ? 0 : 5);
 	}
 	name = local_name(ctx, node);
 	atom = JS_ValueToAtom(ctx, name);
@@ -603,6 +614,9 @@ static JSValue get_info(JSContext *ctx, JSValueConst this, int which)
 		if (is_html(node)) {
 			return JS_NewString(ctx, HTML_NS);
 		}
+		if (is_namespace(node, NO_NS)) {
+			return JS_NULL;
+		}
 		exc = dom_node_get_namespace(node, &s);
 		return take_string(ctx, exc, s);
 	}
@@ -623,7 +637,9 @@ static JSValue get_value(JSContext *ctx, JSValueConst this)
 		dom_node_type type = 0;
 
 		(void) dom_node_get_node_type(node, &type);
-		if (type == DOM_TEXT_NODE || type == DOM_COMMENT_NODE) {
+		if (type == DOM_TEXT_NODE || type == DOM_COMMENT_NODE ||
+				type == DOM_CDATA_SECTION_NODE || type ==
+				DOM_PROCESSING_INSTRUCTION_NODE) {
 			return JS_NewString(ctx, "");
 		}
 	}
@@ -640,12 +656,14 @@ static JSValue set_value(JSContext *ctx, JSValueConst this, JSValueConst v)
 	dom_exception exc;
 	JSValue old = JS_NULL;
 
+	thread_of(ctx)->version++;
 	if (node == NULL) {
 		return JS_EXCEPTION;
 	}
 	(void) dom_node_get_node_type(node, &type);
 	if (type != DOM_TEXT_NODE && type != DOM_COMMENT_NODE &&
-			type != DOM_CDATA_SECTION_NODE) {
+			type != DOM_CDATA_SECTION_NODE &&
+			type != DOM_PROCESSING_INSTRUCTION_NODE) {
 		return JS_UNDEFINED;
 	}
 	if (JS_IsNull(v)) {
@@ -660,7 +678,10 @@ static JSValue set_value(JSContext *ctx, JSValueConst this, JSValueConst v)
 		old = get_value(ctx, this);
 	}
 	/* This one tells others about the change, nodeValue does not */
-	exc = dom_characterdata_set_data((dom_characterdata *) node, s);
+	exc = type == DOM_PROCESSING_INSTRUCTION_NODE ?
+			dom_node_set_node_value(node, s) :
+			dom_characterdata_set_data((dom_characterdata *) node,
+			s);
 	dom_string_unref(s);
 	if (thread_of(ctx)->watching) {
 		tell_change(ctx, "t", node, JS_NULL, JS_NULL, JS_NULL, old);
@@ -724,6 +745,7 @@ static JSValue set_text(JSContext *ctx, JSValueConst this, JSValueConst v)
 	dom_string *s = NULL;
 	JSValue removed;
 
+	thread_of(ctx)->version++;
 	if (node == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -776,6 +798,7 @@ static JSValue insert(JSContext *ctx, JSValueConst this, int argc,
 	JSValue added = JS_NULL;
 	bool watching = thread_of(ctx)->watching;
 
+	thread_of(ctx)->version++;
 	if (node == NULL || child == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -840,6 +863,7 @@ static JSValue remove_child(JSContext *ctx, JSValueConst this, int argc,
 	struct dom_node *result = NULL;
 	dom_exception exc;
 
+	thread_of(ctx)->version++;
 	if (node == NULL || child == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -940,6 +964,7 @@ static JSValue attribute(JSContext *ctx, JSValueConst this, int argc,
 	bool has = false;
 	JSValue v = JS_UNDEFINED;
 
+	thread_of(ctx)->version++;
 	if (node == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -987,6 +1012,7 @@ static JSValue set_attribute(JSContext *ctx, JSValueConst this, int argc,
 	dom_string *name, *value, *old = NULL;
 	dom_exception exc = DOM_NO_ERR;
 
+	thread_of(ctx)->version++;
 	if (node == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -1075,6 +1101,7 @@ static JSValue set_html(JSContext *ctx, JSValueConst this, JSValueConst v)
 	size_t size;
 	JSValue removed;
 
+	thread_of(ctx)->version++;
 	if (node == NULL) {
 		return JS_EXCEPTION;
 	}
@@ -1238,7 +1265,7 @@ static JSValue get_document_element(JSContext *ctx, JSValueConst this)
 }
 
 
-enum { new_element, new_text, new_comment, new_fragment };
+enum { new_element, new_text, new_comment, new_fragment, new_cdata, new_pi };
 
 static JSValue create(JSContext *ctx, JSValueConst this, int argc,
 		JSValueConst *argv, int what)
@@ -1246,7 +1273,7 @@ static JSValue create(JSContext *ctx, JSValueConst this, int argc,
 	struct dom_document *doc = thread_of(ctx)->doc;
 	struct dom_node *node = NULL;
 	dom_exception exc;
-	dom_string *s = NULL;
+	dom_string *s = NULL, *data;
 
 	if (what != new_fragment) {
 		s = to_string(ctx, argv[0]);
@@ -1266,6 +1293,20 @@ static JSValue create(JSContext *ctx, JSValueConst this, int argc,
 	case new_comment:
 		exc = dom_document_create_comment(doc, s,
 				(struct dom_comment **) &node);
+		break;
+	case new_cdata:
+		exc = dom_document_create_cdata_section(doc, s,
+				(struct dom_cdata_section **) &node);
+		break;
+	case new_pi:
+		data = to_string(ctx, argv[1]);
+		if (data == NULL) {
+			dom_string_unref(s);
+			return JS_EXCEPTION;
+		}
+		exc = dom_document_create_processing_instruction(doc, s, data,
+				(struct dom_processing_instruction **) &node);
+		dom_string_unref(data);
 		break;
 	default:
 		exc = dom_document_create_document_fragment(doc,
@@ -1290,9 +1331,6 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst this, int argc,
 	dom_string *ns, *name;
 	dom_exception exc;
 
-	if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) {
-		return create(ctx, this, 1, argv + 1, new_element);
-	}
 	ns = to_string(ctx, argv[0]);
 	name = ns != NULL ? to_string(ctx, argv[1]) : NULL;
 	if (name == NULL) {
@@ -1315,6 +1353,55 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst this, int argc,
 	}
 
 	return take_node(ctx, exc, (struct dom_node *) node);
+}
+
+
+/** Make a type of documents: name, public and system identifier. */
+static JSValue create_doctype(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	struct dom_document_type *node = NULL;
+	const char *text[3];
+	dom_exception exc = DOM_NO_MEM_ERR;
+
+	for (int i = 0; i < 3; i++) {
+		text[i] = JS_ToCString(ctx, argv[i]);
+	}
+	if (text[0] != NULL && text[1] != NULL && text[2] != NULL) {
+		exc = dom_implementation_create_document_type(text[0], text[1],
+				text[2], &node);
+	}
+	for (int i = 0; i < 3; i++) {
+		JS_FreeCString(ctx, text[i]);
+	}
+	if (exc != DOM_NO_ERR) {
+		return throw_dom(ctx, exc);
+	}
+
+	return take_node(ctx, exc, (struct dom_node *) node);
+}
+
+
+/** Get the public or the system identifier of a type of documents. */
+static JSValue doctype_id(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv, int is_system)
+{
+	struct dom_node *node = qjs_node(ctx, argv[0]);
+	dom_node_type type = 0;
+	dom_string *s = NULL;
+	dom_exception exc;
+
+	if (node == NULL) {
+		return JS_EXCEPTION;
+	}
+	(void) dom_node_get_node_type(node, &type);
+	if (type != DOM_DOCUMENT_TYPE_NODE) {
+		return JS_NULL;
+	}
+	exc = is_system ? dom_document_type_get_system_id(node, &s) :
+			dom_document_type_get_public_id(node, &s);
+
+	return take_string(ctx, exc, s);
 }
 
 
@@ -1394,9 +1481,240 @@ static const JSCFunctionListEntry document_functions[] = {
 	JS_CFUNC_MAGIC_DEF("createTextNode", 1, create, new_text),
 	JS_CFUNC_MAGIC_DEF("createComment", 1, create, new_comment),
 	JS_CFUNC_MAGIC_DEF("createDocumentFragment", 0, create, new_fragment),
+	JS_CFUNC_MAGIC_DEF("makeCDATA", 1, create, new_cdata),
+	JS_CFUNC_MAGIC_DEF("makePI", 2, create, new_pi),
+	JS_CFUNC_DEF("makeDoctype", 3, create_doctype),
+	JS_CFUNC_MAGIC_DEF("publicOf", 1, doctype_id, 0),
+	JS_CFUNC_MAGIC_DEF("systemOf", 1, doctype_id, 1),
 	JS_CFUNC_DEF("createElementNS", 2, create_element_ns),
 	JS_CFUNC_DEF("getElementById", 1, get_element_by_id)
 };
+
+
+/* Lists of nodes ------------------------------------------------------------*/
+
+/** List which follows changes of the document */
+typedef struct {
+	/** Makes an array with the nodes, undefined if it never changes */
+	JSValue refresh;
+	/** Finds a node by its name, or undefined */
+	JSValue find;
+	JSValue array;
+	uint32_t version;
+} live_list_t;
+
+static JSClassID list_class;
+
+
+static void list_finalizer(JSRuntime *rt, JSValueConst v)
+{
+	live_list_t *l = JS_GetOpaque(v, list_class);
+
+	if (l != NULL) {
+		JS_FreeValueRT(rt, l->refresh);
+		JS_FreeValueRT(rt, l->find);
+		JS_FreeValueRT(rt, l->array);
+		free(l);
+	}
+}
+
+
+static void list_mark(JSRuntime *rt, JSValueConst v, JS_MarkFunc *mark)
+{
+	live_list_t *l = JS_GetOpaque(v, list_class);
+
+	if (l != NULL) {
+		JS_MarkValue(rt, l->refresh, mark);
+		JS_MarkValue(rt, l->find, mark);
+		JS_MarkValue(rt, l->array, mark);
+	}
+}
+
+
+/** Get the array of a list as it is now, without a reference. */
+static JSValueConst list_array(JSContext *ctx, live_list_t *l)
+{
+	struct jsthread *t = thread_of(ctx);
+
+	if (!JS_IsUndefined(l->refresh) && (l->version != t->version ||
+	    JS_IsUndefined(l->array))) {
+		JSValue array = JS_Call(ctx, l->refresh, JS_UNDEFINED, 0, NULL);
+
+		if (JS_IsException(array)) {
+			JS_FreeValue(ctx, JS_GetException(ctx));
+			array = JS_NewArray(ctx);
+		}
+		JS_FreeValue(ctx, l->array);
+		l->array = array;
+		l->version = t->version;
+	}
+
+	return l->array;
+}
+
+
+static int64_t list_length(JSContext *ctx, live_list_t *l)
+{
+	int64_t length = 0;
+
+	(void) JS_GetLength(ctx, list_array(ctx, l), &length);
+
+	return length;
+}
+
+
+static int list_get(JSContext *ctx, JSPropertyDescriptor *desc,
+		JSValueConst object, JSAtom name)
+{
+	live_list_t *l = JS_GetOpaque(object, list_class);
+	JSValue v, key;
+	uint32_t i;
+
+	if (l == NULL) {
+		return 0;
+	}
+	key = JS_AtomToValue(ctx, name);
+	if (JS_IsSymbol(key)) {
+		JS_FreeValue(ctx, key);
+		return 0;
+	}
+	if (JS_IsNumber(key)) {
+		(void) JS_ToUint32(ctx, &i, key);
+		JS_FreeValue(ctx, key);
+		v = JS_GetPropertyUint32(ctx, list_array(ctx, l), i);
+	} else {
+		const char *text = JS_ToCString(ctx, key);
+		char *end = NULL;
+
+		if (text != NULL && *text >= '0' && *text <= '9') {
+			i = strtoul(text, &end, 10);
+			if (*end != '\0') {
+				end = NULL;
+			}
+		}
+		JS_FreeCString(ctx, text);
+		if (end != NULL) {
+			v = JS_GetPropertyUint32(ctx, list_array(ctx, l), i);
+		} else if (JS_IsUndefined(l->find)) {
+			v = JS_UNDEFINED;
+		} else {
+			/* Own functions of the list are more important */
+			JSValue proto = JS_GetPrototype(ctx, object);
+			int has = JS_IsObject(proto) ? JS_HasProperty(ctx,
+					proto, name) : 0;
+
+			JS_FreeValue(ctx, proto);
+			v = has != 0 ? JS_UNDEFINED : JS_Call(ctx, l->find,
+					object, 1, (JSValueConst *) &key);
+			if (JS_IsException(v)) {
+				JS_FreeValue(ctx, JS_GetException(ctx));
+				v = JS_UNDEFINED;
+			}
+		}
+		JS_FreeValue(ctx, key);
+	}
+	if (JS_IsUndefined(v) || JS_IsNull(v)) {
+		return 0;
+	}
+	if (desc != NULL) {
+		desc->flags = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE;
+		desc->value = v;
+		desc->getter = JS_UNDEFINED;
+		desc->setter = JS_UNDEFINED;
+	} else {
+		JS_FreeValue(ctx, v);
+	}
+
+	return 1;
+}
+
+
+static int list_names(JSContext *ctx, JSPropertyEnum **names, uint32_t *count,
+		JSValueConst object)
+{
+	live_list_t *l = JS_GetOpaque(object, list_class);
+	int64_t length = l == NULL ? 0 : list_length(ctx, l);
+
+	*names = js_malloc(ctx, sizeof(JSPropertyEnum) * (length + 1));
+	if (*names == NULL) {
+		return -1;
+	}
+	for (int64_t i = 0; i < length; i++) {
+		(*names)[i].atom = JS_NewAtomUInt32(ctx, i);
+		(*names)[i].is_enumerable = true;
+	}
+	*count = length;
+
+	return 0;
+}
+
+
+static JSClassExoticMethods list_methods = {
+	.get_own_property = list_get,
+	.get_own_property_names = list_names
+};
+
+static JSClassDef list_def = {
+	"NodeList",
+	.finalizer = list_finalizer,
+	.gc_mark = list_mark,
+	.exotic = &list_methods
+};
+
+
+/** Make a list: prototype, array or function which makes it, find. */
+static JSValue make_list(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	live_list_t *l = calloc(1, sizeof(live_list_t));
+	bool live = JS_IsFunction(ctx, argv[1]);
+	JSValue v;
+
+	if (l == NULL) {
+		return JS_ThrowOutOfMemory(ctx);
+	}
+	l->refresh = live ? JS_DupValue(ctx, argv[1]) : JS_UNDEFINED;
+	l->array = live ? JS_UNDEFINED : JS_DupValue(ctx, argv[1]);
+	l->find = JS_DupValue(ctx, argv[2]);
+	v = JS_NewObjectProtoClass(ctx, argv[0], list_class);
+	if (JS_IsException(v)) {
+		JS_FreeValue(ctx, l->refresh);
+		JS_FreeValue(ctx, l->array);
+		JS_FreeValue(ctx, l->find);
+		free(l);
+		return v;
+	}
+	JS_SetOpaque(v, l);
+
+	return v;
+}
+
+
+/** Get the array of a list, or its length. */
+static JSValue read_list(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv, int length)
+{
+	live_list_t *l = JS_GetOpaque2(ctx, argv[0], list_class);
+
+	if (l == NULL) {
+		return JS_EXCEPTION;
+	}
+	if (length) {
+		return JS_NewInt64(ctx, list_length(ctx, l));
+	}
+
+	return JS_DupValue(ctx, list_array(ctx, l));
+}
+
+
+/** Tell which node has the focus, for selectors. */
+static JSValue set_focus(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	thread_of(ctx)->focus = JS_GetOpaque(argv[0], qjs_node_class);
+
+	return JS_UNDEFINED;
+}
 
 
 /** Add properties of nodes, elements or documents to a prototype. */
@@ -1446,9 +1764,24 @@ bool qjs_dom_init(struct jsthread *t)
 			JS_NewClass(t->rt, qjs_node_class, &node_class) != 0) {
 		return false;
 	}
+	JS_NewClassID(t->rt, &list_class);
+	if (!JS_IsRegisteredClass(t->rt, list_class) &&
+			JS_NewClass(t->rt, list_class, &list_def) != 0) {
+		return false;
+	}
 	if (!rebuild_table(t)) {
 		return false;
 	}
+	JS_SetPropertyStr(t->ctx, t->ns, "makeList", JS_NewCFunction(t->ctx,
+			make_list, "makeList", 3));
+	JS_SetPropertyStr(t->ctx, t->ns, "readList", JS_NewCFunctionMagic(
+			t->ctx, read_list, "readList", 1,
+			JS_CFUNC_generic_magic, 0));
+	JS_SetPropertyStr(t->ctx, t->ns, "listLength", JS_NewCFunctionMagic(
+			t->ctx, read_list, "listLength", 1,
+			JS_CFUNC_generic_magic, 1));
+	JS_SetPropertyStr(t->ctx, t->ns, "setFocus", JS_NewCFunction(t->ctx,
+			set_focus, "setFocus", 1));
 	for (int i = 0; i < 3; i++) {
 		JS_SetPropertyStr(t->ctx, t->ns, names[i], JS_NewCFunctionMagic(
 			t->ctx, define, names[i], 1,

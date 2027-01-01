@@ -46,6 +46,7 @@
 #include <loc.h>
 #include <mem.h>
 #include <stdio.h>
+#include <stack.h>
 #include <stdlib.h>
 #include <str.h>
 #include <str_error.h>
@@ -57,7 +58,9 @@
 
 enum {
 	/** Time for which the server waits for its client in seconds */
-	connect_time = 60
+	connect_time = 60,
+	/** Stack of fibrils in bytes */
+	fibril_stack = 16 * 1024 * 1024
 };
 
 /** State of the only connection */
@@ -411,6 +414,8 @@ int main(int argc, char *argv[])
 		    "pages.\n", NAME);
 		return 1;
 	}
+	/* Pages can be deep and their scripts can ask for a layout */
+	stack_size_set(fibril_stack);
 	async_set_fallback_port_handler(client_connection, NULL);
 	snprintf(name, sizeof(name), "%s%s", SERVICE_NAME_WEBVIEW, argv[1]);
 	rc = loc_server_register(NAME, &srv);

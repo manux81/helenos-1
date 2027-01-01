@@ -59,6 +59,8 @@ enum {
 	/** Pixels for one step of the wheel and for an arrow */
 	wheel_step = 90,
 	arrow_step = 40,
+	/** More than the size of any page */
+	far = INT_MAX / 4,
 	/** The mouse has to move so far to start dragging */
 	drag_distance = 4,
 	double_click_time = 500,
@@ -558,23 +560,50 @@ static errno_t draw_area(struct gui_window *view, struct rect area)
 	return EOK;
 }
 
+/** Draw again what stays in the window while the page moves.
+ *
+ * Its pixels were moved with the page, so the place where they are now is
+ * drawn too.
+ */
+static errno_t draw_fixed(struct gui_window *view, int moved)
+{
+	struct rect r;
+	errno_t rc = EOK;
+
+	for (unsigned i = 0; rc == EOK && port_fixed_area(view->bw, i, &r);
+	    i++) {
+		r.y0 = min(r.y0, r.y0 - moved);
+		r.y1 = max(r.y1, r.y1 - moved);
+		r.x0 = max(r.x0, 0);
+		r.y0 = max(r.y0, 0);
+		r.x1 = min(r.x1, view->width);
+		r.y1 = min(r.y1, view->height);
+		if (r.x0 < r.x1 && r.y0 < r.y1)
+			rc = draw_area(view, r);
+	}
+	return rc;
+}
+
 /** Move pixels after scrolling and draw the area that has appeared. */
 static errno_t draw_scrolled(struct gui_window *view)
 {
 	int moved = view->scroll_y - view->drawn_y;
 	int rows = view->height - abs(moved);
 	size_t row = view->width;
+	struct rect strip = { 0, 0, view->width, -moved };
+	errno_t rc;
 
 	if (moved > 0) {
 		memmove(view->pixels, view->pixels + moved * row,
 		    rows * row * sizeof(uint32_t));
-		return draw_area(view, (struct rect) {
-			0, rows, view->width, view->height
-		});
+		strip.y0 = rows;
+		strip.y1 = view->height;
+	} else {
+		memmove(view->pixels - moved * row, view->pixels,
+		    rows * row * sizeof(uint32_t));
 	}
-	memmove(view->pixels - moved * row, view->pixels,
-	    rows * row * sizeof(uint32_t));
-	return draw_area(view, (struct rect) { 0, 0, view->width, -moved });
+	rc = draw_area(view, strip);
+	return rc == EOK ? draw_fixed(view, moved) : rc;
 }
 
 /** Draw what is needed.
@@ -758,6 +787,21 @@ void view_click(struct gui_window *view, int x, int y)
 	mouse_up(view, x, y, 0);
 }
 
+/** Move what is under the pointer, the page or what is in its middle. */
+static void scroll_by(struct gui_window *view, int dx, int dy)
+{
+	int x = view->scroll_x;
+	int y = view->scroll_y;
+
+	if (view->pointed && browser_window_scroll_at_point(view->bw,
+	    view->pointer_x + x, view->pointer_y + y, dx, dy))
+		return;
+	view_scroll_to(view, x + dx, y + dy);
+	if (x == view->scroll_x && y == view->scroll_y)
+		(void) browser_window_scroll_at_point(view->bw,
+		    x + view->width / 2, y + view->height / 2, dx, dy);
+}
+
 /** Press a key, those which the page does not need move it. */
 static errno_t press(struct gui_window *view, webview_key_t key)
 {
@@ -786,8 +830,8 @@ static errno_t press(struct gui_window *view, webview_key_t key)
 		[webview_key_undo] = NS_KEY_UNDO,
 		[webview_key_redo] = NS_KEY_REDO
 	};
-	int x = view->scroll_x;
-	int y = view->scroll_y;
+	int dx = 0;
+	int dy = 0;
 	int page = max(view->height - arrow_step, arrow_step);
 
 	if ((size_t) key >= ARRAY_SIZE(keys) || keys[key] == 0)
@@ -796,35 +840,35 @@ static errno_t press(struct gui_window *view, webview_key_t key)
 		return EOK;
 	switch (key) {
 	case webview_key_left:
-		x -= arrow_step;
+		dx = -arrow_step;
 		break;
 	case webview_key_right:
-		x += arrow_step;
+		dx = arrow_step;
 		break;
 	case webview_key_up:
-		y -= arrow_step;
+		dy = -arrow_step;
 		break;
 	case webview_key_down:
-		y += arrow_step;
+		dy = arrow_step;
 		break;
 	case webview_key_page_up:
-		y -= page;
+		dy = -page;
 		break;
 	case webview_key_page_down:
-		y += page;
+		dy = page;
 		break;
 	case webview_key_home:
 	case webview_key_top:
-		y = 0;
+		dy = -far;
 		break;
 	case webview_key_end:
 	case webview_key_bottom:
-		y = INT_MAX / 2;
+		dy = far;
 		break;
 	default:
 		return EOK;
 	}
-	view_scroll_to(view, x, y);
+	scroll_by(view, dx, dy);
 	return EOK;
 }
 
@@ -912,9 +956,13 @@ errno_t view_action(struct gui_window *view, unsigned action, int x, int y,
 		mouse_up(view, px, py, flags);
 		return EOK;
 	case webview_mouse_move:
+		view->pointed = true;
+		view->pointer_x = px - view->scroll_x;
+		view->pointer_y = py - view->scroll_y;
 		mouse_move(view, px, py, flags);
 		return EOK;
 	case webview_mouse_leave:
+		view->pointed = false;
 		if (view->button == 0)
 			browser_window_mouse_track(view->bw,
 			    BROWSER_MOUSE_LEAVE, px, py);

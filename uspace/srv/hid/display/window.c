@@ -49,6 +49,7 @@
 #include <wndmgt.h>
 #include "client.h"
 #include "display.h"
+#include "lift.h"
 #include "seat.h"
 #include "snap.h"
 #include "window.h"
@@ -268,6 +269,7 @@ void ds_window_destroy(ds_window_t *wnd)
 	ds_window_get_shown_rect(wnd, &rect);
 
 	ds_snap_cancel(wnd);
+	ds_lift_window_gone(wnd);
 	ds_window_unfocus(wnd);
 
 	ds_client_remove_window(wnd);
@@ -377,10 +379,11 @@ static void ds_window_present(ds_window_t *wnd, gfx_rect_t *rect)
 	gfx_rect_t drect;
 
 	if (wnd->presented && wnd->old_bitmap == NULL) {
-		if (!ds_window_is_visible(wnd))
-			return;
-		gfx_rect_translate(&wnd->dpos, rect, &drect);
-		(void) ds_display_paint(wnd->display, &drect);
+		if (ds_window_is_visible(wnd)) {
+			gfx_rect_translate(&wnd->dpos, rect, &drect);
+			(void) ds_display_paint(wnd->display, &drect);
+		}
+		ds_lift_window_changed(wnd, rect);
 		return;
 	}
 
@@ -392,6 +395,7 @@ static void ds_window_present(ds_window_t *wnd, gfx_rect_t *rect)
 	}
 
 	(void) ds_window_repaint_change(wnd, &before);
+	ds_lift_window_changed(wnd, &wnd->rect);
 }
 
 /** Determine if window is fully transparent at a position.

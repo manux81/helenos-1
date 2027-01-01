@@ -63,6 +63,7 @@ static void post(yutani_msg_t * msg) {
 		struct yutani_msg_window_mouse_event * n = (void*)msg->data;
 		struct yutani_msg_window_mouse_event * o = (void*)q_tail->msg->data;
 		if (n->wid == o->wid && n->command == o->command && n->buttons == o->buttons &&
+			!(n->buttons & (YUTANI_MOUSE_SCROLL_UP | YUTANI_MOUSE_SCROLL_DOWN)) &&
 			(n->command == YUTANI_MOUSE_EVENT_MOVE || n->command == YUTANI_MOUSE_EVENT_DRAG)) {
 			o->new_x = n->new_x;
 			o->new_y = n->new_y;
@@ -186,6 +187,22 @@ static void translate(hw_event_t * ev) {
 			yutani_msg_buildx_key_event_alloc(m);
 			yutani_msg_buildx_key_event(m, w->wid, &ke, &ks);
 			post(m);
+			break;
+		}
+		case hwe_wheel:
+		{
+			int held = buttons;
+			int turn = (int) ev->btn;
+			int steps = abs(turn);
+
+			for (int i = 0; i < steps && i < 8; i++) {
+				buttons = held | (turn > 0 ?
+				    YUTANI_MOUSE_SCROLL_UP :
+				    YUTANI_MOUSE_SCROLL_DOWN);
+				post_mouse(w, ev->x, ev->y, -1, -1,
+				    YUTANI_MOUSE_EVENT_MOVE, 0);
+			}
+			buttons = held;
 			break;
 		}
 		case hwe_press:

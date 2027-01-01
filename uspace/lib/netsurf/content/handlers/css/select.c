@@ -31,6 +31,7 @@
 #include "css/internal.h"
 #include "css/hints.h"
 #include "css/select.h"
+#include "css/lower.h"
 
 static css_error node_name(void *pw, void *node, css_qname *qname);
 static css_error node_classes(void *pw, void *node,
@@ -148,9 +149,19 @@ static css_select_handler selection_handler = {
 css_stylesheet *nscss_create_inline_style(const uint8_t *data, size_t len,
 		const char *charset, const char *url, bool allow_quirks)
 {
+	return nscss_create_sheet(data, len, charset, url, allow_quirks, true);
+}
+
+/* exported function documented in css/select.h */
+css_stylesheet *nscss_create_sheet(const uint8_t *data, size_t len,
+		const char *charset, const char *url, bool allow_quirks,
+		bool inline_style)
+{
 	css_stylesheet_params params;
 	css_stylesheet *sheet;
 	css_error error;
+	char *lowered;
+	size_t lowered_size;
 
 	params.params_version = CSS_STYLESHEET_PARAMS_VERSION_1;
 	params.level = CSS_LEVEL_DEFAULT;
@@ -158,7 +169,7 @@ css_stylesheet *nscss_create_inline_style(const uint8_t *data, size_t len,
 	params.url = url;
 	params.title = NULL;
 	params.allow_quirks = allow_quirks;
-	params.inline_style = true;
+	params.inline_style = inline_style;
 	params.resolve = nscss_resolve_url;
 	params.resolve_pw = NULL;
 	params.import = NULL;
@@ -174,7 +185,12 @@ css_stylesheet *nscss_create_inline_style(const uint8_t *data, size_t len,
 		return NULL;
 	}
 
-	error = css_stylesheet_append_data(sheet, data, len);
+	lowered = inline_style ? NULL : css_lower((const char *) data, len,
+			&lowered_size);
+	error = lowered == NULL ? css_stylesheet_append_data(sheet, data, len) :
+			css_stylesheet_append_data(sheet,
+			(const uint8_t *) lowered, lowered_size);
+	free(lowered);
 	if (error != CSS_OK && error != CSS_NEEDDATA) {
 		NSLOG(netsurf, INFO, "failed appending data: %d", error);
 		css_stylesheet_destroy(sheet);
@@ -1781,4 +1797,20 @@ void nscss_forget_node(dom_node *n)
 	(void) dom_node_set_user_data(n,
 			corestring_dom___ns_key_libcss_node_data,
 			NULL, NULL, &old);
+}
+
+/* exported function documented in css/select.h */
+char *nscss_get_variable(dom_node *n, const char *name)
+{
+	void *data = NULL;
+	lwc_string *value;
+
+	if (dom_node_get_user_data(n, corestring_dom___ns_key_libcss_node_data,
+			&data) != DOM_NO_ERR || data == NULL) {
+		return NULL;
+	}
+	value = css_libcss_node_data_get_variable(data, name, strlen(name));
+
+	return value == NULL ? NULL : strndup(lwc_string_data(value),
+			lwc_string_length(value));
 }

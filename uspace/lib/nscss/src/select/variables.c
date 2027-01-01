@@ -614,3 +614,19 @@ css_error css__variables_style(css_variable_cache **cache,
 	free(t.data);
 	return CSS_OK;
 }
+
+/* Internal function, documented in variables.h */
+lwc_string *css__variables_get(const css_variables *v, const char *name,
+		size_t size)
+{
+	for (; v != NULL; v = v->parent) {
+		for (uint32_t i = 0; i < v->count; i++) {
+			if (lwc_string_length(v->items[i].name) == size &&
+					memcmp(lwc_string_data(v->items[i].name),
+					name, size) == 0)
+				return v->items[i].value;
+		}
+	}
+
+	return NULL;
+}

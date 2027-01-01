@@ -70,6 +70,7 @@ src = files(
 
 test_src = files(
 	'tok.c',
+	'test/commands.c',
 	'test/toktest.c',
 )
 

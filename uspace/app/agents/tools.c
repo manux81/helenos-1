@@ -90,6 +90,7 @@ static const struct {
 	{ "text_editor", "/app/lite", true, false },
 	{ "image_lab", "/app/lua", true, false,
 	    "/usr/share/lua/image-lab.lua" },
+	{ "music", "/app/lua", true, false, "/usr/share/lua/music.lua" },
 	{ "terminal", "/app/bdsh", false, true },
 	{ "settings", "/app/lua", false, false, "/usr/share/lua/settings.lua" },
 	{ "display_settings", "/app/display-cfg", false, false },

@@ -612,6 +612,8 @@ dom_default_action_DOMNodeInserted_cb(struct dom_event *evt, void *pw)
 	dom_exception exc;
 	html_content *htmlc = pw;
 
+	htmlc->early_old = true;
+	htmlc->changes++;
 	exc = dom_event_get_target(evt, &node);
 	if ((exc != DOM_NO_ERR) || (node == NULL)) {
 		/* failed to obtain the event target node */
@@ -710,6 +712,8 @@ dom_default_action_DOMSubtreeModified_cb(struct dom_event *evt, void *pw)
 	dom_exception exc;
 	html_content *htmlc = pw;
 
+	htmlc->early_old = true;
+	htmlc->changes++;
 	exc = dom_event_get_target(evt, &node);
 	if ((exc == DOM_NO_ERR) && (node != NULL)) {
 		if (htmlc->title == (dom_node *)node) {

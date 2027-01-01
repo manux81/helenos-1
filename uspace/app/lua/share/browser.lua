@@ -232,8 +232,8 @@ end
 
 local function save_dialog(name)
 	local safe = name:gsub("[/\\:*?\"<>|%c]", "_"):sub(1, 60)
-	return ui.prompt("Save as PDF", "File:", ui.documents_dir() .. "/" ..
-		(safe ~= "" and safe or "page") .. ".pdf")
+	return ui.save_file("Save as PDF", (ui.documents_dir() or "/tmp") .. "/" ..
+		(safe ~= "" and safe or "page") .. ".pdf", { "pdf" })
 end
 
 function Tab:menu(x, y)
@@ -614,6 +614,62 @@ local function show_tools(kind)
 	end
 end
 
+-- Tests of pages and of the engine
+local function run_tests(what)
+	local webtest = require "webtest"
+	local url = current and not current.internal and current.url
+	if what == "page" and not (url and url:find("^https?:")) then
+		ui.message("Test This Page", "Open a page from the web first.")
+		return
+	end
+	webtest.open { what = what, url = url,
+		-- The page is tested with its cookies, as the user sees it
+		session = what == "page" and current.view.session or nil,
+		sites = webtest.sites(bookmarks), scripts = options.scripts,
+		block_trackers = options.block_trackers,
+		open = function(address) add_tab(address) end }
+end
+
+-- Change the list of sites for tests
+local function edit_test_sites()
+	local webtest = require "webtest"
+	local w = ui.window { title = "My Sites for Tests", width = 620,
+		height = 420, resizable = true, icon = "list" }
+	local editor = w:editor { x = 0, y = 0, w = 0, h = -48,
+		text = table.concat(webtest.sites(bookmarks), "\n") }
+	w:label { x = 14, y = -32, w = -200, text = "One address on every line",
+		color = colors.dim }
+	w:button { x = -192, y = -39, w = 86, text = "Cancel",
+		on_click = function() w:close() end }
+	w:button { x = -98, y = -39, w = 86, text = "Save", primary = true,
+		on_click = function()
+			local list = {}
+			for line in editor:get_text():gmatch("[^\n]+") do
+				local url = line:find("%S") and resolve(line)
+				if url and url:find("^https?://") then
+					list[#list + 1] = url
+				end
+			end
+			webtest.save_sites(list)
+			w:close()
+		end }
+end
+
+local function add_test_site()
+	local webtest = require "webtest"
+	local url = current and not current.internal and current.url
+	if not url or not url:find("^https?:") then
+		ui.message("Test", "Open a page from the web first.")
+		return
+	end
+	local list = webtest.sites(bookmarks)
+	for _, known in ipairs(list) do
+		if known == url then return end
+	end
+	list[#list + 1] = url
+	webtest.save_sites(list)
+end
+
 -- Source, messages and elements of the page
 function show_text(kind)
 	local v = current and current.view.view
@@ -716,6 +772,31 @@ local function show_downloads()
 	fill()
 	local timer = ui.timer(0.5, fill)
 	function w.on_close() timer:stop() end
+end
+
+-- The picture comes from the sources of NetSurf
+local function show_about()
+	local w = ui.window { title = "About Browser", width = 440, height = 330,
+		icon = "info" }
+	local logo = ui.image("/usr/share/websrv/netsurf.png")
+	local picture = w:canvas { x = 66, y = 24, w = 308, h = 86 }
+	function picture:draw(g)
+		if logo then g:image(logo, 0, 0) end
+	end
+	w:label { x = 24, y = 128, w = -24, text = "Browser", size = 20,
+		align = "center" }
+	w:label { x = 24, y = 160, w = -24, align = "center",
+		text = "The web browser of HelenOS" }
+	w:label { x = 24, y = 196, w = -24, align = "center", color = colors.dim,
+		text = "Pages are shown by NetSurf 3.13" }
+	w:label { x = 24, y = 218, w = -24, align = "center", color = colors.dim,
+		text = "with changes for HelenOS, scripts by QuickJS-ng 0.19.0" }
+	w:button { x = 24, y = -46, w = 120, text = "Credits",
+		on_click = function() w:close() add_tab("about:credits") end }
+	w:button { x = 160, y = -46, w = 120, text = "Licence",
+		on_click = function() w:close() add_tab("about:licence") end }
+	w:button { x = 296, y = -46, w = 120, text = "Details",
+		on_click = function() w:close() add_tab("about:welcome") end }
 end
 
 local function open_file()
@@ -845,13 +926,26 @@ local function menus()
 				on_click = function() show_tools("network") end },
 			{ text = "Performance", icon = "chart",
 				shortcut = "Ctrl-Shift-P",
-				on_click = function() show_tools("performance") end } },
+				on_click = function() show_tools("performance") end },
+			false,
+			{ text = "Test This Page", icon = "chart",
+				on_click = function() run_tests("page") end },
+			{ text = "Test My Sites",
+				on_click = function() run_tests("sites") end },
+			{ text = "Add This Page to My Sites", on_click = add_test_site },
+			{ text = "Edit My Sites...", on_click = edit_test_sites },
+			false,
+			{ text = "Public Tests: Acid3, HTML5test, CSS3 Test",
+				on_click = function() run_tests("public") end },
+			{ text = "Web Platform Tests",
+				on_click = function() run_tests("wpt") end },
+			{ text = "Engine Checks",
+				on_click = function() run_tests("engine") end } },
 		{ title = "Help",
 			{ text = "Supported Standards", icon = "list",
 				on_click = function() add_tab("about:support") end },
 			false,
-			{ text = "About Browser", icon = "info",
-				on_click = function() add_tab("about:welcome") end } }
+			{ text = "About Browser", icon = "info", on_click = show_about } }
 	}
 end
 
@@ -870,8 +964,7 @@ more.on_click = function()
 		{ text = "Save as PDF...", icon = "save", on_click = save_pdf },
 		{ text = "Print...", icon = "print", on_click = print_page },
 		false,
-		{ text = "About Browser", icon = "info", on_click = function()
-			add_tab("about:welcome") end }
+		{ text = "About Browser", icon = "info", on_click = show_about }
 	}, win:size() - 220, TABS + BAR)
 end
 

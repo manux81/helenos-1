@@ -358,18 +358,29 @@ static struct gui_fetch_table fetch_table = {
 	.mimetype = fetch_mimetype
 };
 
+/** Copy a text with its ends of lines, str_dup() would replace them. */
+static char *copy_text(const char *text)
+{
+	size_t size = str_size(text) + 1;
+	char *copy = malloc(size);
+
+	if (copy != NULL)
+		memcpy(copy, text, size);
+	return copy;
+}
+
 /** Pages never see the clipboard of the system. The client puts a text here
  * when the user pastes it and takes what the user has copied.
  */
 void engine_set_clipboard(const char *text)
 {
 	free(engine_clipboard);
-	engine_clipboard = str_dup(text);
+	engine_clipboard = copy_text(text);
 }
 
 static void clipboard_get(char **buffer, size_t *length)
 {
-	*buffer = str_dup(engine_clipboard != NULL ? engine_clipboard : "");
+	*buffer = copy_text(engine_clipboard != NULL ? engine_clipboard : "");
 	*length = *buffer != NULL ? str_size(*buffer) : 0;
 }
 
@@ -463,6 +474,7 @@ errno_t engine_start(void)
 	port_file_fetcher = file_register;
 	port_script_timer = schedule_script;
 	trace_init();
+	cache_init();
 	plot_init();
 	webfont_init();
 	if (netsurf_register(&table) != NSERROR_OK)

@@ -116,6 +116,8 @@ struct content_html_object {
 	content_type permitted_types;
 	bool background;  /**< This object is a background image. */
 	struct nsurl *url;  /**< Address which it was made for */
+	/** Shown before the content is ready, or 0. */
+	struct hlcache_handle *previous;
 };
 
 

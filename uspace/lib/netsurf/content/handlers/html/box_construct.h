@@ -100,6 +100,21 @@ nserror cancel_dom_to_box(void *box_conversion_context);
 
 
 /**
+ * Get the style of an element which has no box.
+ *
+ * It is valid until the next question or change of the page.
+ *
+ * \param content  Page with boxes
+ * \param n        Element in the document
+ * \return the style or NULL
+ */
+const css_computed_style *html_style_for_node(struct html_content *content,
+		struct dom_node *n);
+
+/** Free what html_style_for_node() has kept. */
+void html_forget_asked_style(struct html_content *content);
+
+/**
  * Retrieve the box for a dom node, if there is one
  *
  * \param node The DOM node

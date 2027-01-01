@@ -78,6 +78,7 @@ typedef struct {
 static const char *const names[port_work_count] = {
 	[port_work_html] = "html",
 	[port_work_css] = "css",
+	[port_work_compile] = "compile",
 	[port_work_script] = "scripts",
 	[port_work_boxes] = "boxes",
 	[port_work_layout] = "layout",
@@ -240,11 +241,12 @@ void trace_list_requests(const trace_load_t *load, strbuf_t *out)
 			continue;
 		strbuf_printf(out, "%s{\"id\":%u,\"method\":\"%s\","
 		    "\"status\":%d,\"received\":%llu,\"size\":%llu,"
-		    "\"reused\":%s,\"url\":", comma ? "," : "", r->id,
+		    "\"reused\":%s,\"kept\":%s,\"url\":", comma ? "," : "", r->id,
 		    r->post ? "POST" : "GET", r->status,
 		    (unsigned long long) r->received,
 		    (unsigned long long) r->size,
-		    r->reused ? "true" : "false");
+		    r->reused ? "true" : "false",
+		    r->kept ? "true" : "false");
 		strbuf_json(out, r->url);
 		strbuf_add(out, ",\"type\":");
 		strbuf_json(out, r->type);

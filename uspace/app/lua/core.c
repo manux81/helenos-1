@@ -362,6 +362,18 @@ static int window_size(lua_State *L)
 	return 2;
 }
 
+/** inside(): position of the contents in the window with its frame */
+static int window_inside(lua_State *L)
+{
+	window_t *w = get_window(L);
+	struct decor_bounds bounds;
+
+	get_bounds(w, &bounds);
+	lua_pushinteger(L, bounds.left_width);
+	lua_pushinteger(L, bounds.top_height);
+	return 2;
+}
+
 static int window_title(lua_State *L)
 {
 	window_t *w = get_window(L);
@@ -707,6 +719,7 @@ static const luaL_Reg window_methods[] = {
 	{ "menus", window_menus },
 	{ "close", window_close },
 	{ "size", window_size },
+	{ "inside", window_inside },
 	{ "title", window_title },
 	{ "focus", window_focus },
 	{ "draw", window_draw },

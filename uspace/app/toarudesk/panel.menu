@@ -1,5 +1,6 @@
 :_
 &accessories,calculator,Accessories
+&sound,sound,Sound
 &graphics,applications-painting,Graphics
 &games,mines,Games
 &system,config,System
@@ -12,6 +13,9 @@ terminal /app/bdsh,utilities-terminal,Terminal
 /app/calculator,calculator,Calculator
 terminal /app/nav,folder,Navigator
 /app/toaru/font-preview /usr/share/fonts/default/sans-serif,font,Font Preview
+:sound
+/app/lua -g /usr/share/lua/music.lua,music,Music
+/app/lua -g /usr/share/lua/settings.lua sound,sound,Sound Settings
 :graphics
 /app/lua -g /usr/share/lua/image-lab.lua,image,Image Lab
 /app/preview,image,Preview

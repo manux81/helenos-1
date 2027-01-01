@@ -43,6 +43,34 @@
 #include <loc.h>
 #include <stdlib.h>
 
+enum {
+	/** Keys instead of a step of a wheel */
+	wheel_lines = 3
+};
+
+static void input_ev_wheel(input_t *input, ipc_call_t *call)
+{
+	unsigned pos_id;
+	int steps;
+	keycode_t key;
+	errno_t rc = EOK;
+
+	pos_id = ipc_get_arg1(call);
+	steps = ipc_get_arg2(call);
+
+	if (input->ev_ops->wheel != NULL) {
+		rc = input->ev_ops->wheel(input, pos_id, steps);
+	} else {
+		key = steps > 0 ? KC_UP : KC_DOWN;
+		for (int i = 0; i < wheel_lines && rc == EOK; i++)
+			rc = input->ev_ops->key(input, 0, KEY_PRESS, key, 0, 0);
+		if (rc == EOK)
+			rc = input->ev_ops->key(input, 0, KEY_RELEASE, key, 0,
+			    0);
+	}
+	async_answer_0(call, rc);
+}
+
 static void input_cb_conn(ipc_call_t *icall, void *arg);
 
 /** Names of keyboard layouts in the order of the input server */
@@ -307,6 +335,9 @@ static void input_cb_conn(ipc_call_t *icall, void *arg)
 			break;
 		case INPUT_EVENT_DEACTIVE:
 			input_ev_deactive(input, &call);
+			break;
+		case INPUT_EVENT_WHEEL:
+			input_ev_wheel(input, &call);
 			break;
 		case INPUT_EVENT_KEY:
 			input_ev_key(input, &call);

@@ -35,8 +35,10 @@
 
 #include <async.h>
 #include <audio_mixer_iface.h>
+#include <ctype.h>
 #include <deskcfg.h>
 #include <errno.h>
+#include <hound/protocol.h>
 #include <loc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -186,67 +188,152 @@ errno_t sound_set_level(const char *device, unsigned item, unsigned level)
 	return rc;
 }
 
-/** Get or set levels of all items for the whole volume. */
-static errno_t whole_volume(long *percent, bool set)
+/** Do something with the sound server.
+ *
+ * It is never waited for, a computer without a sound card works without it.
+ */
+static hound_sess_t *server_connect(void)
 {
-	sound_level_t *levels;
-	size_t count;
-	size_t found = 0;
-	size_t mains = 0;
-	errno_t rc = sound_levels(&levels, &count);
+	service_id_t sid;
 
+	if (loc_service_get_id(HOUND_SERVICE, &sid, 0) != EOK)
+		return NULL;
+	return loc_service_connect(sid, INTERFACE_HOUND, 0);
+}
+
+/** Get volume.
+ *
+ * @param program Name from sound_programs(), NULL for everything
+ * @param volume Place to store it
+ * @return EOK on success, ENOENT if there is no such program or no sound
+ */
+errno_t sound_get_volume(const char *program, sound_volume_t *volume)
+{
+	hound_sess_t *sess = server_connect();
+	errno_t rc;
+
+	if (sess == NULL)
+		return ENOENT;
+	rc = hound_service_get_volume(sess, program, &volume->percent,
+	    &volume->mute, &volume->peak);
+	hound_service_disconnect(sess);
+	return rc;
+}
+
+/** Set volume.
+ *
+ * @param program Name from sound_programs(), NULL for everything
+ * @param percent Volume from 0 to 100
+ * @param mute Turn the sound off, the volume is remembered
+ * @return EOK on success or an error code
+ */
+errno_t sound_set_volume(const char *program, unsigned percent, bool mute)
+{
+	hound_sess_t *sess = server_connect();
+	errno_t rc;
+
+	if (sess == NULL)
+		return ENOENT;
+	rc = hound_service_set_volume(sess, program, percent, mute);
+	hound_service_disconnect(sess);
+	return rc;
+}
+
+/** Get names of programs which play now.
+ *
+ * @param rnames Place to store new array of strings "number of task:name"
+ * @param rcount Place to store their number
+ * @return EOK on success or an error code
+ */
+errno_t sound_programs(char ***rnames, size_t *rcount)
+{
+	hound_sess_t *sess = server_connect();
+	char **names = NULL;
+	size_t count = 0;
+	size_t found = 0;
+	errno_t rc;
+
+	*rnames = NULL;
+	*rcount = 0;
+	if (sess == NULL)
+		return ENOENT;
+	rc = hound_service_get_list_all(sess, &names, &count,
+	    HOUND_SOURCE_APPS);
+	hound_service_disconnect(sess);
 	if (rc != EOK)
 		return rc;
 	for (size_t i = 0; i < count; i++) {
-		if (str_str(levels[i].name, "Master") != NULL ||
-		    str_str(levels[i].name, "master") != NULL)
-			mains++;
+		/* Devices which record are there too */
+		if (isdigit(names[i][0]))
+			names[found++] = names[i];
+		else
+			free(names[i]);
 	}
-	rc = ENOENT;
-	for (size_t i = 0; i < count; i++) {
-		bool is_main = str_str(levels[i].name, "Master") != NULL ||
-		    str_str(levels[i].name, "master") != NULL;
-
-		/* The first item is the best guess if none has that name */
-		if (mains > 0 ? !is_main : i > 0)
-			continue;
-		if (set) {
-			rc = sound_set_level(levels[i].device, levels[i].item,
-			    (*percent * levels[i].max + 50) / 100);
-			if (rc != EOK)
-				break;
-		} else if (found++ == 0) {
-			*percent = (levels[i].level * 100 + levels[i].max / 2) /
-			    levels[i].max;
-			rc = EOK;
-		}
-	}
-	free(levels);
-	return rc;
+	*rnames = names;
+	*rcount = found;
+	return EOK;
 }
 
 static errno_t get_volume(setting_value_t *value)
 {
-	return whole_volume(&value->number, false);
+	sound_volume_t volume;
+	errno_t rc = sound_get_volume(NULL, &volume);
+
+	value->number = volume.percent;
+	return rc;
 }
 
 static errno_t set_volume(const setting_value_t *value)
 {
-	long percent = value->number;
+	sound_volume_t volume;
 	char text[16];
-	errno_t rc = whole_volume(&percent, true);
+	errno_t rc = sound_get_volume(NULL, &volume);
 
-	if (rc != EOK)
-		return rc;
-	(void) snprintf(text, sizeof(text), "%ld", percent);
-	return deskcfg_save_value("sound.volume", text);
+	/* Who changes the volume wants to hear something */
+	if (rc == EOK)
+		rc = sound_set_volume(NULL, value->number, false);
+	(void) snprintf(text, sizeof(text), "%ld", value->number);
+	return rc == EOK ? deskcfg_save_value("sound.volume", text) : rc;
+}
+
+static errno_t get_mute(setting_value_t *value)
+{
+	sound_volume_t volume;
+	errno_t rc = sound_get_volume(NULL, &volume);
+
+	value->number = volume.mute;
+	return rc;
+}
+
+static errno_t set_mute(const setting_value_t *value)
+{
+	sound_volume_t volume;
+	errno_t rc = sound_get_volume(NULL, &volume);
+
+	return rc == EOK ? sound_set_volume(NULL, volume.percent,
+	    value->number != 0) : rc;
+}
+
+static errno_t get_startup(setting_value_t *value)
+{
+	char text[16];
+
+	value->number = deskcfg_load_value("sound.startup", text,
+	    sizeof(text)) != EOK || str_cmp(text, "false") != 0;
+	return EOK;
+}
+
+static errno_t set_startup(const setting_value_t *value)
+{
+	return deskcfg_save_value("sound.startup", value->number != 0 ?
+	    "true" : "false");
 }
 
 const setting_t settings_sound[] = {
 	{
 		.key = "sound.volume",
 		.name = "Volume",
-		.text = "Main volume of all sound devices",
+		.text = "Volume of everything that plays",
 		.type = setting_int,
 		.min = 0,
 		.max = 100,
@@ -254,6 +341,22 @@ const setting_t settings_sound[] = {
 		.get = get_volume,
 		.set = set_volume,
 		.restore = true
+	},
+	{
+		.key = "sound.mute",
+		.name = "Mute",
+		.text = "The volume is remembered",
+		.type = setting_bool,
+		.get = get_mute,
+		.set = set_mute
+	},
+	{
+		.key = "sound.startup",
+		.name = "Sound at start",
+		.text = "Play a sound when the system has started",
+		.type = setting_bool,
+		.get = get_startup,
+		.set = set_startup
 	},
 	{ .key = NULL }
 };

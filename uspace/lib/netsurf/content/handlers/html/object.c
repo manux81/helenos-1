@@ -21,6 +21,7 @@
  * Processing for html content object operations.
  */
 
+#include <stdio.h>
 #include <assert.h>
 #include <ctype.h>
 #include <stdint.h>
@@ -152,6 +153,30 @@ html_object_nobox_callback(hlcache_handle *object,
 }
 
 
+/** Callback for a picture which is shown until another one is ready. */
+static nserror
+html_object_previous_callback(hlcache_handle *object,
+			      const hlcache_event *event,
+			      void *pw)
+{
+	return NSERROR_OK;
+}
+
+
+/** Stop to show the previous picture. */
+static void html_object_leave_previous(struct content_html_object *object)
+{
+	if (object->previous == NULL) {
+		return;
+	}
+	if (object->box != NULL && object->box->object == object->previous) {
+		object->box->object = NULL;
+	}
+	hlcache_handle_release(object->previous);
+	object->previous = NULL;
+}
+
+
 /**
  * Callback for hlcache_handle_retrieve() for objects with a box.
  */
@@ -199,6 +224,7 @@ html_object_callback(hlcache_handle *object,
 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
 
 		html_object_done(box, object, o->background);
+		html_object_leave_previous(o);
 		if (!o->background && box->node != NULL) {
 			js_post_event(c->jsthread, box->node, "load", NULL);
 		}
@@ -229,6 +255,7 @@ html_object_callback(hlcache_handle *object,
 		hlcache_handle_release(object);
 
 		o->content = NULL;
+		html_object_leave_previous(o);
 
 		c->base.active--;
 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
@@ -744,6 +771,10 @@ nserror html_object_free_objects(html_content *html)
 			hlcache_handle_release(victim->content);
 		}
 
+		if (victim->previous != NULL) {
+			hlcache_handle_release(victim->previous);
+		}
+
 		html->object_list = victim->next;
 		if (victim->url != NULL) {
 			nsurl_unref(victim->url);
@@ -769,6 +800,8 @@ static void html_object_give(html_content *c, struct content_html_object *object
 			content_get_status(object->content) ==
 			CONTENT_STATUS_READY) {
 		html_object_done(box, object->content, object->background);
+	} else if (object->previous != NULL) {
+		box->object = object->previous;
 	}
 }
 
@@ -833,6 +866,45 @@ static void html_object_leave_boxes(struct box *box)
 
 
 /* exported interface documented in html/object.h */
+void html_object_keep_previous(html_content *c, struct box *box,
+		struct dom_node *node)
+{
+	struct content_html_object *object = c->object_list;
+	struct content_html_object *old;
+
+	if (box->object != NULL || object == NULL || object->box != box ||
+			object->content == NULL || object->previous != NULL) {
+		return;
+	}
+
+	/* Old boxes are still there while new ones are made */
+	for (old = c->old_objects; old != NULL; old = old->next) {
+		if (old->box != NULL && old->box->node == node &&
+				!old->background) {
+			break;
+		}
+	}
+	if (old == NULL) {
+		return;
+	}
+
+	/* The page knows already that it is ready */
+	if (old->content != NULL && old->box->object == old->content) {
+		object->previous = old->content;
+		old->content = NULL;
+	} else {
+		object->previous = old->previous;
+		old->previous = NULL;
+	}
+	if (object->previous != NULL) {
+		(void) hlcache_handle_replace_callback(object->previous,
+				html_object_previous_callback, NULL);
+		box->object = object->previous;
+	}
+}
+
+
+/* exported interface documented in html/object.h */
 void html_object_return_objects(html_content *c)
 {
 	struct content_html_object *object;
@@ -863,6 +935,10 @@ html_fetch_object(html_content *c,
 
 	/* If we've already been aborted, don't bother attempting the fetch */
 	if (c->aborted)
+		return true;
+
+	/* These boxes are not shown */
+	if (c->early)
 		return true;
 
 	if (box != NULL && html_object_take_old(c, url, box, permitted_types,

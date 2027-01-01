@@ -173,6 +173,10 @@ static void trace_nothing_end(void)
 void (*port_trace_begin)(port_work_t, const char *) = trace_nothing_begin;
 void (*port_trace_end)(void) = trace_nothing_end;
 
+bool (*port_code_find)(const char *, const char *, size_t, uint8_t **,
+    size_t *);
+void (*port_code_store)(const char *, const char *, size_t, const uint8_t *,
+    size_t);
 nserror (*port_file_fetcher)(void);
 nserror (*port_script_timer)(int, void (*)(void *), void *);
 void *(*port_request_start)(struct nsurl *, const char *, const char *,
@@ -190,6 +194,7 @@ bool (*port_random)(uint8_t *, size_t);
 int port_opacity = 256;
 void *(*port_group_start)(const struct redraw_context *, const struct rect *);
 void (*port_group_end)(const struct redraw_context *, void *, int);
+port_paint_t port_paint;
 
 nserror port_schedule_script(int ms, void (*func)(void *), void *arg)
 {

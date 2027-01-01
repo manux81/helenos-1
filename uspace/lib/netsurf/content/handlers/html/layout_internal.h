@@ -68,6 +68,46 @@ bool layout_flex(
 		int available_width,
 		html_content *content);
 
+/**
+ * Layout a grid container.
+ *
+ * \param[in] grid             box to lay out
+ * \param[in] available_width  width of containing block
+ * \param[in] content          content of the box
+ * \return  true on success, false on memory exhaustion
+ */
+bool layout_grid(
+		struct box *grid,
+		int available_width,
+		html_content *content);
+
+/**
+ * Get the least and the largest useful width of contents of a grid.
+ *
+ * Widths of its children have to be known.
+ */
+void layout_grid_minmax(
+		const struct box *grid,
+		const html_content *content,
+		int *min_width,
+		int *max_width);
+
+/**
+ * Get size of a gap between items
+ *
+ * \param[in] content    HTML content containing the box
+ * \param[in] flex       Container
+ * \param[in] get        Function to read the gap
+ * \param[in] available  Size for percentages or AUTO
+ * \return the size in pixels
+ */
+int layout_flex_gap(
+		const html_content *content,
+		const struct box *flex,
+		uint8_t (*get)(const css_computed_style *, css_fixed *,
+				css_unit *),
+		int available);
+
 typedef uint8_t (*css_len_func)(
 		const css_computed_style *style,
 		css_fixed *length, css_unit *unit);
@@ -118,6 +158,20 @@ static inline bool lh__box_is_flex_container(const struct box *b)
 {
 	return b->type == BOX_FLEX ||
 	       b->type == BOX_INLINE_FLEX;
+}
+
+/** Layout helper: Check whether box is a grid, its type is that of flex. */
+static inline bool lh__box_is_grid(const struct box *b)
+{
+	uint8_t display;
+
+	if (!lh__box_is_flex_container(b) || b->style == NULL) {
+		return false;
+	}
+	display = css_computed_display_static(b->style);
+
+	return display == CSS_DISPLAY_GRID ||
+	       display == CSS_DISPLAY_INLINE_GRID;
 }
 
 /** Layout helper: Check whether box takes part in inline flow. */

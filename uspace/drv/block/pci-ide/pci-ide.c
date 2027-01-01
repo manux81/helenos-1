@@ -204,7 +204,8 @@ errno_t pci_ide_channel_init(pci_ide_ctrl_t *ctrl, pci_ide_channel_t *chan,
 		chan->irq = res->irq2;
 	}
 
-	chan->dma_buf_size = 8192;
+	/* The most that one entry of the PRD table can describe */
+	chan->dma_buf_size = 65536;
 
 	ddf_msg(LVL_NOTE, "I/O address %p/%p", (void *) chan->cmd_physical,
 	    (void *) chan->ctl_physical);
@@ -247,7 +248,10 @@ errno_t pci_ide_channel_init(pci_ide_ctrl_t *ctrl, pci_ide_channel_t *chan,
 
 	chan->dma_buf = buffer;
 
-	/* Populate PRD with information on our single DMA buffer */
+	/*
+	 * Populate PRD with information on our single DMA buffer. The size of
+	 * 64 KB is written as zero.
+	 */
 	chan->prdt->pba = host2uint32_t_le(chan->dma_buf_pa);
 	chan->prdt->bcnt = host2uint16_t_le(chan->dma_buf_size);
 	chan->prdt->eot_res = host2uint16_t_le(pci_ide_prd_eot);

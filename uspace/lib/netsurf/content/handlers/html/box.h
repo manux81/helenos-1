@@ -88,7 +88,8 @@ typedef enum {
 	REPLACE_DIM = 1 << 9,	/* replaced element has given dimensions */
 	IFRAME      = 1 << 10,	/* box contains an iframe */
 	CONVERT_CHILDREN = 1 << 11,  /* wanted children converting */
-	IS_REPLACED = 1 << 12	/* box is a replaced element */
+	IS_REPLACED = 1 << 12,	/* box is a replaced element */
+	IS_FIXED    = 1 << 13	/* box stays where it is in the window */
 } box_flags;
 
 
@@ -456,6 +457,20 @@ struct box {
 	 * Iframe's browser_window, or NULL if none
 	 */
 	struct browser_window *iframe;
+
+
+	/**
+	 * Next box which stays in its place in the window while the page is
+	 * scrolled. The list starts at the root box.
+	 */
+	struct box *next_fixed;
+
+	/**
+	 * Place of such a box in the window, AUTO before the layout if
+	 * it is where it would be without its position.
+	 */
+	int fixed_x;
+	int fixed_y;
 
 };
 

@@ -74,6 +74,9 @@ errno_t audio_source_init(audio_source_t *source, const char *name, void *data,
 	source->connection_change = connection_change;
 	source->update_available_data = update_available_data;
 	source->format = *f;
+	source->volume.percent = 100;
+	source->volume.mute = false;
+	source->volume.peak = 0.0f;
 	log_verbose("Initialized source (%p) '%s'", source, source->name);
 	return EOK;
 }

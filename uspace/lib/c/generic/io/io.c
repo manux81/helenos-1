@@ -533,12 +533,13 @@ static size_t _fwrite(const void *buf, size_t size, size_t nmemb, FILE *stream)
 static void _ffillbuf(FILE *stream)
 {
 	errno_t rc;
-	size_t nread;
+	ssize_t nread;
 
 	stream->buf_head = stream->buf_tail = stream->buf;
 
-	rc = vfs_read(stream->fd, &stream->pos, stream->buf, stream->buf_size,
-	    &nread);
+	/* Take what is there, do not wait until the buffer is full */
+	rc = vfs_read_short(stream->fd, stream->pos, stream->buf,
+	    stream->buf_size, &nread);
 	if (rc != EOK) {
 		errno = rc;
 		stream->error = true;
@@ -550,6 +551,7 @@ static void _ffillbuf(FILE *stream)
 		return;
 	}
 
+	stream->pos += nread;
 	stream->buf_head += nread;
 	stream->buf_state = _bs_read;
 }
@@ -596,7 +598,6 @@ size_t fread(void *dest, size_t size, size_t nmemb, FILE *stream)
 	size_t now;
 	size_t data_avail;
 	size_t total_read;
-	size_t i;
 
 	if (size == 0 || nmemb == 0)
 		return 0;
@@ -629,8 +630,20 @@ size_t fread(void *dest, size_t size, size_t nmemb, FILE *stream)
 	}
 
 	while ((!stream->error) && (!stream->eof) && (bytes_left > 0)) {
-		if (stream->buf_head == stream->buf_tail)
+		if (stream->buf_head == stream->buf_tail) {
+			/* Large data do not have to go through the buffer */
+			if (bytes_left >= stream->buf_size) {
+				now = _fread(dp, 1, bytes_left, stream);
+				if (now == 0)
+					break;
+				dp += now;
+				bytes_left -= now;
+				total_read += now;
+				continue;
+			}
+
 			_ffillbuf(stream);
+		}
 
 		if (stream->error || stream->eof) {
 			/* On error errno was set by _ffillbuf() */
@@ -644,10 +657,7 @@ size_t fread(void *dest, size_t size, size_t nmemb, FILE *stream)
 		else
 			now = bytes_left;
 
-		for (i = 0; i < now; i++) {
-			dp[i] = stream->buf_tail[i];
-		}
-
+		memcpy(dp, stream->buf_tail, now);
 		dp += now;
 		stream->buf_tail += now;
 		bytes_left -= now;
@@ -702,6 +712,19 @@ size_t fwrite(const void *buf, size_t size, size_t nmemb, FILE *stream)
 	need_flush = false;
 
 	while ((!stream->error) && (bytes_left > 0)) {
+		/* Large data do not have to go through the buffer */
+		if (stream->btype == _IOFBF &&
+		    stream->buf_head == stream->buf &&
+		    bytes_left >= stream->buf_size) {
+			now = _fwrite(data, 1, bytes_left, stream);
+			if (now == 0)
+				break;
+			data += now;
+			bytes_left -= now;
+			total_written += now;
+			continue;
+		}
+
 		buf_free = stream->buf_size - (stream->buf_head - stream->buf);
 		if (bytes_left > buf_free)
 			now = buf_free;

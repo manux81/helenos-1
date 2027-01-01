@@ -27,6 +27,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <adt/odict.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -44,39 +45,6 @@
 
 static const char *cmdname = "help";
 extern const char *progname;
-
-#define HELP_IS_KEYS		3
-#define HELP_IS_COMMANDS	2
-#define HELP_IS_MODULE		1
-#define HELP_IS_BUILTIN		0
-#define HELP_IS_RUBBISH 	-1
-
-volatile int mod_switch = -1;
-
-/* Just use a pointer here, no need for mod_switch */
-static int is_mod_or_builtin(char *cmd)
-{
-	int rc = HELP_IS_RUBBISH;
-
-	if (str_cmp(cmd, "keys") == 0)
-		return HELP_IS_KEYS;
-
-	if (str_cmp(cmd, "commands") == 0)
-		return HELP_IS_COMMANDS;
-
-	rc = is_builtin(cmd);
-	if (rc > -1) {
-		mod_switch = rc;
-		return HELP_IS_BUILTIN;
-	}
-	rc = is_module(cmd);
-	if (rc > -1) {
-		mod_switch = rc;
-		return HELP_IS_MODULE;
-	}
-
-	return HELP_IS_RUBBISH;
-}
 
 void help_cmd_help(unsigned int level)
 {
@@ -103,11 +71,22 @@ static void help_commands(void)
 	builtin_t *cmd;
 	module_t *mod;
 
+	if (!odict_empty(&alias_dict)) {
+		printf("\n  Shell aliases\n");
+		for (odlink_t *link = odict_first(&alias_dict); link != NULL;
+		    link = odict_next(link, &alias_dict)) {
+			alias_t *alias = odict_get_instance(link, alias_t, odict);
+			printf("   %-16s\t%s\n", alias->name, alias->value);
+		}
+	}
+
 	printf("\n  Bdsh built-in commands:\n");
 	printf("  ------------------------------------------------------------\n");
 
 	/* First, show a list of built in commands that are available in this mode */
 	for (cmd = builtins; cmd->name != NULL; cmd++) {
+		if (alias_lookup(cmd->name))
+			continue;
 		if (is_builtin_alias(cmd->name))
 			printf("   %-16s\tAlias for `%s'\n", cmd->name,
 			    alias_for_builtin(cmd->name));
@@ -117,6 +96,8 @@ static void help_commands(void)
 
 	/* Now, show a list of module commands that are available in this mode */
 	for (mod = modules; mod->name != NULL; mod++) {
+		if (alias_lookup(mod->name))
+			continue;
 		if (is_module_alias(mod->name))
 			printf("   %-16s\tAlias for `%s'\n", mod->name,
 			    alias_for_module(mod->name));
@@ -171,11 +152,7 @@ static void help_survival(void)
 
 int cmd_help(char *argv[])
 {
-	int rc = 0;
-	int argc;
-	int level = HELP_SHORT;
-
-	argc = cli_count_args(argv);
+	int argc = cli_count_args(argv);
 
 	if (argc > 3) {
 		printf("\nToo many arguments to `%s', try:\n", cmdname);
@@ -183,35 +160,41 @@ int cmd_help(char *argv[])
 		return CMD_FAILURE;
 	}
 
-	if (argc == 3) {
-		if (!str_cmp("extended", argv[2]))
-			level = HELP_LONG;
-		else
-			level = HELP_SHORT;
+	if (argc == 1) {
+		help_survival();
+		return CMD_SUCCESS;
 	}
 
-	if (argc > 1) {
-		rc = is_mod_or_builtin(argv[1]);
-		switch (rc) {
-		case HELP_IS_RUBBISH:
-			printf("Invalid topic %s\n", argv[1]);
-			return CMD_FAILURE;
-		case HELP_IS_KEYS:
-			help_keys();
-			return CMD_SUCCESS;
-		case HELP_IS_COMMANDS:
-			help_commands();
-			return CMD_SUCCESS;
-		case HELP_IS_MODULE:
-			help_module(mod_switch, level);
-			return CMD_SUCCESS;
-		case HELP_IS_BUILTIN:
-			help_builtin(mod_switch, level);
-			return CMD_SUCCESS;
-		}
+	const char *name = argv[1];
+	if (!str_cmp(name, "keys")) {
+		help_keys();
+		return CMD_SUCCESS;
+	}
+	if (!str_cmp(name, "commands")) {
+		help_commands();
+		return CMD_SUCCESS;
 	}
 
-	help_survival();
+	/* Follow the same precedence as command execution. */
+	alias_t *alias = alias_lookup(name);
+	if (alias) {
+		printf("%s is an alias for '%s'.\n", name, alias->value);
+		return CMD_SUCCESS;
+	}
 
-	return CMD_SUCCESS;
+	int level = argc == 3 && !str_cmp(argv[2], "extended") ?
+	    HELP_LONG : HELP_SHORT;
+	int id = is_builtin(name);
+	if (id >= 0) {
+		help_builtin(id, level);
+		return CMD_SUCCESS;
+	}
+	id = is_module(name);
+	if (id >= 0) {
+		help_module(id, level);
+		return CMD_SUCCESS;
+	}
+
+	printf("Invalid topic %s\n", name);
+	return CMD_FAILURE;
 }

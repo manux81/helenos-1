@@ -46,6 +46,7 @@
 #include "html/box.h"
 #include "html/box_manipulate.h"
 #include "html/box_construct.h"
+#include "html/paint.h"
 #include "html/box_special.h"
 #include "html/box_normalise.h"
 #include "html/form_internal.h"
@@ -113,8 +114,8 @@ static const box_type box_map[] = {
 	BOX_NONE,            /* CSS_DISPLAY_NONE */
 	BOX_FLEX,            /* CSS_DISPLAY_FLEX */
 	BOX_INLINE_FLEX,     /* CSS_DISPLAY_INLINE_FLEX */
-	BOX_BLOCK,           /* CSS_DISPLAY_GRID */
-	BOX_INLINE_BLOCK,    /* CSS_DISPLAY_INLINE_GRID */
+	BOX_FLEX,            /* CSS_DISPLAY_GRID, see layout_grid() */
+	BOX_INLINE_FLEX,     /* CSS_DISPLAY_INLINE_GRID */
 };
 
 
@@ -258,6 +259,7 @@ box_get_style(html_content *c,
 	css_stylesheet *inline_style = NULL;
 	css_select_results *styles;
 	nscss_select_ctx ctx;
+	css_unit_ctx units = c->unit_len_ctx;
 
 	/* Firstly, construct inline stylesheet, if any */
 	if (nsoption_bool(author_level_css)) {
@@ -294,14 +296,84 @@ box_get_style(html_content *c,
 	nscss_forget_node(n);
 
 	/* Select style for element */
-	styles = nscss_get_style(&ctx, n, &c->media, &c->unit_len_ctx,
-			inline_style);
+	units.root_style = root_style;
+	styles = nscss_get_style(&ctx, n, &c->media, &units, inline_style);
 
 	/* No longer need inline style */
 	if (inline_style != NULL)
 		css_stylesheet_destroy(inline_style);
 
 	return styles;
+}
+
+
+/** Select the style of an element and before it those of all around it. */
+static css_select_results *
+style_with_parents(html_content *c, dom_node *n,
+		const css_computed_style **root)
+{
+	dom_node *parent = NULL;
+	dom_node_type type = DOM_DOCUMENT_NODE;
+	css_select_results *above = NULL, *own;
+
+	(void) dom_node_get_parent_node(n, &parent);
+	if (parent != NULL) {
+		(void) dom_node_get_node_type(parent, &type);
+	}
+	if (type == DOM_ELEMENT_NODE) {
+		struct box *box = box_for_node(parent);
+
+		if (box != NULL && box->styles != NULL) {
+			*root = c->layout->style;
+			own = box_get_style(c, box->styles->styles[
+					CSS_PSEUDO_ELEMENT_NONE], *root, n);
+			dom_node_unref(parent);
+			return own;
+		}
+		above = style_with_parents(c, parent, root);
+	}
+	if (parent != NULL) {
+		dom_node_unref(parent);
+	}
+	own = box_get_style(c, above == NULL ? NULL :
+			above->styles[CSS_PSEUDO_ELEMENT_NONE], *root, n);
+	if (above != NULL) {
+		css_select_results_destroy(above);
+	}
+
+	return own;
+}
+
+/* exported function documented in html/box_construct.h */
+const css_computed_style *
+html_style_for_node(html_content *c, dom_node *n)
+{
+	const css_computed_style *root = c->layout->style;
+
+	if (c->asked_node != n || c->asked_changes != c->changes ||
+			c->asked_rebuilds != c->rebuilds) {
+		html_forget_asked_style(c);
+		c->asked_style = style_with_parents(c, n, &root);
+		c->asked_node = dom_node_ref(n);
+		c->asked_changes = c->changes;
+		c->asked_rebuilds = c->rebuilds;
+	}
+
+	return c->asked_style == NULL ? NULL :
+			c->asked_style->styles[CSS_PSEUDO_ELEMENT_NONE];
+}
+
+/* exported function documented in html/box_construct.h */
+void html_forget_asked_style(html_content *c)
+{
+	if (c->asked_style != NULL) {
+		css_select_results_destroy(c->asked_style);
+		c->asked_style = NULL;
+	}
+	if (c->asked_node != NULL) {
+		dom_node_unref(c->asked_node);
+		c->asked_node = NULL;
+	}
 }
 
 
@@ -473,6 +545,7 @@ box_construct_generate(dom_node *n,
 		if (css_computed_background_image(style, &bgimage_uri) ==
 				CSS_BACKGROUND_IMAGE_IMAGE &&
 				bgimage_uri != NULL &&
+				!html_paint_is_gradient(bgimage_uri) &&
 				nsoption_bool(background_images)) {
 			nsurl *url;
 
@@ -629,6 +702,7 @@ static inline bool box__containing_block_is_flex(
 static bool
 box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 {
+	void *old_node_data;
 	dom_string *title0, *s;
 	lwc_string *id = NULL;
 	enum css_display_e css_display;
@@ -649,6 +723,12 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 		 * the pre with a tag */
 		props.containing_block->flags &= ~PRE_STRIP;
 	}
+
+	/* It can have a box from before a change of the page, which is wrong
+	 * if there will be no new one */
+	(void) dom_node_set_user_data(ctx->n,
+			corestring_dom___ns_key_box_node_data, NULL, NULL,
+			&old_node_data);
 
 	if (props.node_is_root == false) {
 		root_style = ctx->root_box->style;
@@ -740,12 +820,24 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 			(css_display == CSS_DISPLAY_INLINE ||
 			 css_display == CSS_DISPLAY_INLINE_BLOCK ||
 			 css_display == CSS_DISPLAY_INLINE_TABLE ||
+			 css_display == CSS_DISPLAY_INLINE_GRID ||
 			 css_display == CSS_DISPLAY_INLINE_FLEX)) {
 		/* Special case for absolute positioning: make absolute inlines
 		 * into inline block so that the boxes are constructed in an
 		 * inline container as if they were not absolutely positioned.
-		 * Layout expects and handles this. */
-		box->type = box_map[CSS_DISPLAY_INLINE_BLOCK];
+		 * Layout expects and handles this. Those in flex boxes do not
+		 * need it, they are not items of the box. */
+		bool flex = css_display == CSS_DISPLAY_INLINE_FLEX ||
+				css_display == CSS_DISPLAY_INLINE_GRID;
+
+		if (props.containing_block != NULL &&
+				(props.containing_block->type == BOX_FLEX ||
+				props.containing_block->type ==
+				BOX_INLINE_FLEX)) {
+			box->type = flex ? BOX_FLEX : BOX_BLOCK;
+		} else {
+			box->type = flex ? BOX_INLINE_FLEX : BOX_INLINE_BLOCK;
+		}
 	} else if (props.node_is_root) {
 		/* Special case for root element: force it to BLOCK, or the
 		 * rest of the layout will break. */
@@ -762,6 +854,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 			case BOX_INLINE_FLEX:
 				box->type = BOX_FLEX;
 				break;
+			case BOX_INLINE:
 			case BOX_INLINE_BLOCK:
 				box->type = BOX_BLOCK;
 				break;
@@ -838,6 +931,7 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
 	/* Kick off fetch for any background image */
 	if (css_computed_background_image(box->style, &bgimage_uri) ==
 			CSS_BACKGROUND_IMAGE_IMAGE && bgimage_uri != NULL &&
+			!html_paint_is_gradient(bgimage_uri) &&
 			nsoption_bool(background_images) == true) {
 		nsurl *url;
 		nserror error;

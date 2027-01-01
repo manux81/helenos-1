@@ -71,16 +71,18 @@ css_error css__parse_justify_content(css_language *c,
 		error = css_stylesheet_style_unset(result,
 				CSS_PROP_JUSTIFY_CONTENT);
 
-	} else if ((lwc_string_caseless_isequal(
+	} else if (((lwc_string_caseless_isequal(
 			token->idata, c->strings[FLEX_START],
-			&match) == lwc_error_ok && match)) {
+			&match) == lwc_error_ok && match) ||
+			css__ident_is(token, "start"))) {
 		error = css__stylesheet_style_appendOPV(result,
 				CSS_PROP_JUSTIFY_CONTENT,
 				0,JUSTIFY_CONTENT_FLEX_START);
 
-	} else if ((lwc_string_caseless_isequal(
+	} else if (((lwc_string_caseless_isequal(
 			token->idata, c->strings[FLEX_END],
-			&match) == lwc_error_ok && match)) {
+			&match) == lwc_error_ok && match) ||
+			css__ident_is(token, "end"))) {
 		error = css__stylesheet_style_appendOPV(result,
 				CSS_PROP_JUSTIFY_CONTENT,
 				0,JUSTIFY_CONTENT_FLEX_END);

@@ -667,6 +667,23 @@ bool html_box_is_flat(const struct box *box)
 }
 
 
+/* Exported function documented in html/box.h */
+int32_t html_box_fixed_z_index(const struct box *box)
+{
+	int32_t z_index = 0;
+
+	for (; box != NULL; box = box->parent) {
+		int32_t around = html_box_z_index(box);
+
+		if (around != 0) {
+			z_index = around;
+		}
+	}
+
+	return z_index;
+}
+
+
 /** Does the pointer go through the box? What is in it can still be hit,
  * also when the box is hidden. */
 static bool box_ignores_pointer(const struct box *box)
@@ -744,7 +761,8 @@ box_find_hit(const css_unit_ctx *unit_len_ctx, struct box_hit *hit,
 	x += scrollbar_get_offset(box->scroll_x);
 	y += scrollbar_get_offset(box->scroll_y);
 	for (struct box *c = box->children; c != NULL; c = c->next) {
-		if (!box_is_float(c)) {
+		if (!box_is_float(c) && ((c->flags & IS_FIXED) == 0 ||
+				html_box_fixed_z_index(c) < 0)) {
 			box_find_hit(unit_len_ctx, context, c,
 					x - c->x, y - c->y);
 		}
@@ -772,6 +790,39 @@ box_find_hit(const css_unit_ctx *unit_len_ctx, struct box_hit *hit,
 }
 
 
+/** Find the box drawn last at a point of those which are fixed. */
+static void box_find_fixed_hit(const css_unit_ctx *unit_len_ctx,
+		struct box_hit *hit, struct box *root, int x, int y)
+{
+	for (struct box *f = root->next_fixed; f != NULL; f = f->next_fixed) {
+		struct box_hit inner = { NULL, NULL, 0 };
+		int32_t z_index = html_box_fixed_z_index(f);
+		const struct box *around = f->parent;
+		struct box *found;
+		int fx, fy;
+
+		while (around != NULL && box_is_drawn(around)) {
+			around = around->parent;
+		}
+		if (z_index < 0 || around != NULL) {
+			continue;
+		}
+		box_coords(f, &fx, &fy);
+		box_find_hit(unit_len_ctx, &inner, f, x - fx, y - fy);
+		found = inner.stacked != NULL ? inner.stacked : inner.flat;
+		if (found == NULL) {
+			continue;
+		}
+		if (z_index == 0) {
+			hit->flat = found;
+		} else if (hit->stacked == NULL || z_index >= hit->z_index) {
+			hit->stacked = found;
+			hit->z_index = z_index;
+		}
+	}
+}
+
+
 /** Is a box the other one or is it around it? */
 static bool box_is_around(const struct box *box, const struct box *inner)
 {
@@ -792,6 +843,8 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
 {
 	/* It covers others while a point is looked for from the root */
 	static struct box *top;
+	/* The fixed one around it, it can be outside of its parents */
+	static struct box *fixed;
 	bool skip_children;
 	bool physically;
 
@@ -801,12 +854,23 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
 		struct box_hit hit = { NULL, NULL, 0 };
 
 		box_find_hit(unit_len_ctx, &hit, box, x - *box_x, y - *box_y);
+		box_find_fixed_hit(unit_len_ctx, &hit, box,
+				x - *box_x + box->x, y - *box_y + box->y);
 		top = hit.stacked != NULL ? hit.stacked : hit.flat;
+		fixed = top;
+		while (fixed != NULL && (fixed->flags & IS_FIXED) == 0) {
+			fixed = fixed->parent;
+		}
 	}
 
 	skip_children = false;
 	while ((box = box_next_xy(box, box_x, box_y, skip_children))) {
-		if (box_is_around(box, top) &&
+		if (fixed != NULL && box != fixed &&
+		    box_is_around(box, fixed)) {
+			*box_x -= scrollbar_get_offset(box->scroll_x);
+			*box_y -= scrollbar_get_offset(box->scroll_y);
+			skip_children = false;
+		} else if (box_is_around(box, top) &&
 		    box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
 				       &physically)) {
 			*box_x -= scrollbar_get_offset(box->scroll_x);

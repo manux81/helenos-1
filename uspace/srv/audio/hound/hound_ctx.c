@@ -339,7 +339,8 @@ errno_t hound_ctx_stream_read(hound_ctx_stream_t *stream, void *data, size_t siz
 
 	pcm_format_silence(data, size, &stream->format);
 	const size_t ret =
-	    audio_pipe_mix_data(&stream->fifo, data, size, &stream->format);
+	    audio_pipe_mix_data(&stream->fifo, data, size, &stream->format,
+	    1.0f, NULL);
 	fibril_mutex_unlock(&stream->guard);
 	if (ret > 0) {
 		fibril_condvar_signal(&stream->change);
@@ -361,7 +362,8 @@ size_t hound_ctx_stream_add_self(hound_ctx_stream_t *stream, void *data,
 {
 	assert(stream);
 	fibril_mutex_lock(&stream->guard);
-	const size_t ret = audio_pipe_mix_data(&stream->fifo, data, size, f);
+	const size_t ret = audio_pipe_mix_data(&stream->fifo, data, size, f,
+	    1.0f, NULL);
 	fibril_condvar_signal(&stream->change);
 	fibril_mutex_unlock(&stream->guard);
 	return ret;

@@ -592,7 +592,19 @@ bool ts_gteq(const struct timespec *ts1, const struct timespec *ts2)
 	return false;
 }
 
+/** How long the time of the RTC service is used before it is read again */
+#define REALTIME_SYNC_NSEC  SEC2NSEC(1)
+
+/** Difference between real time and uptime, in nanoseconds */
+static _Atomic int64_t realtime_offset;
+
+/** Uptime when the RTC service was read, in nanoseconds, or 0 */
+static _Atomic int64_t realtime_synced;
+
 /** Get real time from a RTC service.
+ *
+ * Reading the service needs IPC, so it is done only once in a second. Between
+ * that the time goes on with the uptime.
  *
  * @param[out] ts  Timespec to hold time read from the RTC service (if
  *                 available). If no such service exists, the returned time
@@ -600,6 +612,20 @@ bool ts_gteq(const struct timespec *ts1, const struct timespec *ts2)
  */
 void getrealtime(struct timespec *ts)
 {
+	struct timespec up;
+	getuptime(&up);
+
+	int64_t now = SEC2NSEC((int64_t) up.tv_sec) + up.tv_nsec;
+	int64_t synced = realtime_synced;
+
+	if (synced != 0 && now >= synced && now - synced < REALTIME_SYNC_NSEC) {
+		int64_t real = now + realtime_offset;
+
+		ts->tv_sec = NSEC2SEC(real);
+		ts->tv_nsec = real % SEC2NSEC(1);
+		return;
+	}
+
 	if (clock_conn == NULL) {
 		category_id_t cat_id;
 		errno_t rc = loc_category_get_id("clock", &cat_id, IPC_FLAG_BLOCKING);
@@ -640,6 +666,18 @@ void getrealtime(struct timespec *ts)
 
 	ts->tv_nsec = time.tm_nsec;
 	ts->tv_sec = mktime(&time);
+
+	int64_t offset = SEC2NSEC((int64_t) ts->tv_sec) + ts->tv_nsec - now;
+	int64_t change = offset - realtime_offset;
+
+	/* The service can know only whole seconds, so keep what was between */
+	if (synced == 0 || change > SEC2NSEC(1) || change < -SEC2NSEC(1))
+		realtime_offset = offset;
+	realtime_synced = now != 0 ? now : 1;
+
+	int64_t real = now + realtime_offset;
+	ts->tv_sec = NSEC2SEC(real);
+	ts->tv_nsec = real % SEC2NSEC(1);
 
 	return;
 

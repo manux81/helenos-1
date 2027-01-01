@@ -124,6 +124,10 @@ typedef struct html_content {
 	/** Whether an initial layout has been done */
 	bool had_initial_layout;
 
+	/** Size of the window in the last layout */
+	int window_width;
+	int window_height;
+
 	/** Whether scripts are enabled for this content */
 	bool enable_scripting;
 
@@ -148,6 +152,23 @@ typedef struct html_content {
 	dom_node *changed_node;
 	/** A script changes only a value of a control */
 	bool value_changing;
+	/** Style sheets which were read before they came through the cache */
+	struct html_direct_sheet *direct_sheets;
+	/** Boxes were made for a script while the page is being loaded */
+	bool early;
+	/** The document was changed since then */
+	bool early_old;
+	/** Count of all changes of the document */
+	unsigned int changes;
+	/** Style of an element without a box, somebody has asked for it */
+	css_select_results *asked_style;
+	dom_node *asked_node;
+	unsigned int asked_changes;
+	unsigned int asked_rebuilds;
+	/** How long it has taken in this page, in milliseconds */
+	int early_time;
+	/** All of the document is there, boxes for the window are next */
+	bool finishing;
 	/** Size of the window at the last layout */
 	int last_width;
 	int last_height;
@@ -254,6 +275,24 @@ void html__redraw_a_box(html_content *htmlc, struct box *box);
  * Scripts get the event change when another control or NULL comes.
  */
 void html_set_changed(html_content *htmlc, dom_node *node);
+
+
+/**
+ * Get the size of the window for styles.
+ */
+void html_get_dimensions(html_content *htmlc);
+
+
+/**
+ * Give boxes their places, nobody is told about it.
+ */
+void html_layout(html_content *htmlc, int width, int height);
+
+
+/**
+ * Move boxes which stay in the window to where it is scrolled.
+ */
+void html_place_fixed(html_content *htmlc);
 
 
 /**

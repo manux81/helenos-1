@@ -269,18 +269,9 @@ end
 local function export()
 	if not photo or working then return end
 	local name = path and path:match("([^/]+)%.[^.]+$") or "picture"
-	local where = ui.prompt("Export",
-		"File, its end chooses PNG, JPEG, BMP or TIFF:",
-		(ui.pictures_dir() or "/tmp") .. "/" .. name .. "-edited.png")
+	local where = ui.save_file("Export (PNG, JPEG, BMP or TIFF)",
+		(ui.pictures_dir() or "/tmp") .. "/" .. name .. "-edited.png", image.save_types)
 	if not where then return end
-	local file = io.open(where, "r")
-	if file then
-		file:close()
-		if not ui.ask("Export", where .. " already exists.\nReplace it?",
-		    "Replace") then
-			return
-		end
-	end
 	local img, problem = output()
 	local job
 	if img then job, problem = img:start_save(where) end
@@ -300,8 +291,8 @@ end
 local function save_filters()
 	local text, problem = pipeline:text()
 	if not text then return ui.message("Save Filters", problem) end
-	local where = ui.prompt("Save Filters", "Path of the file:",
-		(ui.documents_dir() or "/tmp") .. "/filters.json")
+	local where = ui.save_file("Save Filters",
+		(ui.documents_dir() or "/tmp") .. "/filters.json", { "json" })
 	if not where then return end
 	local file, message = io.open(where, "w")
 	if not file then return ui.message("Save Filters", message) end

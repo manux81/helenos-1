@@ -665,6 +665,7 @@ ui_evclaim_t ui_pbutton_pos_event(ui_pbutton_t *pbutton, pos_event_t *event)
 		}
 		break;
 	case POS_DCLICK:
+	case POS_WHEEL:
 		break;
 	}
 

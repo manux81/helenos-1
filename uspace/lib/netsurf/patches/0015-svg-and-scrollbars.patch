@@ -1,0 +1,1454 @@
+diff --git a/lib/netsurf/content/handlers/css/hints.c b/lib/netsurf/content/handlers/css/hints.c
+index 0f246a64c..c8e7597e0 100644
+--- a/lib/netsurf/content/handlers/css/hints.c
++++ b/lib/netsurf/content/handlers/css/hints.c
+@@ -26,6 +26,7 @@
+ #include "utils/utils.h"
+ 
+ #include "css/hints.h"
++#include "html/svg.h"
+ #include "css/select.h"
+ 
+ #define LOG_STATS
+@@ -1724,6 +1725,12 @@ css_error node_presentational_hint(void *pw, void *node,
+ 	case DOM_HTML_ELEMENT_TYPE_OL:
+ 		css_hint_list(pw, node);
+ 		break;
++	case DOM_HTML_ELEMENT_TYPE__UNKNOWN:
++		if (html_is_svg(node)) {
++			css_hint_height(pw, node);
++			css_hint_width(pw, node);
++		}
++		break;
+ 	default:
+ 		break;
+ 	}
+diff --git a/lib/netsurf/content/handlers/html/box_construct.c b/lib/netsurf/content/handlers/html/box_construct.c
+index 97c930743..b3f74722f 100644
+--- a/lib/netsurf/content/handlers/html/box_construct.c
++++ b/lib/netsurf/content/handlers/html/box_construct.c
+@@ -754,8 +754,19 @@ box_construct_element(struct box_construct_ctx *ctx, bool *convert_children)
+ 		/* Special case for absolute positioning: make absolute inlines
+ 		 * into inline block so that the boxes are constructed in an
+ 		 * inline container as if they were not absolutely positioned.
+-		 * Layout expects and handles this. */
+-		box->type = box_map[CSS_DISPLAY_INLINE_BLOCK];
++		 * Layout expects and handles this. Those in flex boxes do not
++		 * need it, they are not items of the box. */
++		bool flex = css_display == CSS_DISPLAY_INLINE_FLEX ||
++				css_display == CSS_DISPLAY_INLINE_GRID;
++
++		if (props.containing_block != NULL &&
++				(props.containing_block->type == BOX_FLEX ||
++				props.containing_block->type ==
++				BOX_INLINE_FLEX)) {
++			box->type = flex ? BOX_FLEX : BOX_BLOCK;
++		} else {
++			box->type = flex ? BOX_INLINE_FLEX : BOX_INLINE_BLOCK;
++		}
+ 	} else if (props.node_is_root) {
+ 		/* Special case for root element: force it to BLOCK, or the
+ 		 * rest of the layout will break. */
+diff --git a/lib/netsurf/content/handlers/html/box_special.c b/lib/netsurf/content/handlers/html/box_special.c
+index 032dd0e49..9de69668c 100644
+--- a/lib/netsurf/content/handlers/html/box_special.c
++++ b/lib/netsurf/content/handlers/html/box_special.c
+@@ -52,6 +52,7 @@
+ #include "html/box_special.h"
+ #include "html/box_textarea.h"
+ #include "html/form_internal.h"
++#include "html/svg.h"
+ 
+ 
+ static const content_type image_types = CONTENT_IMAGE;
+@@ -1846,6 +1847,52 @@ static bool box_textarea(dom_node *n,
+ }
+ 
+ 
++/**
++ * Picture written in the page
++ */
++static bool
++box_svg(dom_node *n,
++	html_content *content,
++	struct box *box,
++	bool *convert_children)
++{
++	css_color colour = 0;
++	css_fixed value = 0;
++	css_unit wunit = CSS_UNIT_PX;
++	css_unit hunit = CSS_UNIT_PX;
++	nsurl *url;
++	bool ok;
++
++	*convert_children = false;
++	if (box->style == NULL || ns_computed_display(box->style,
++			box_is_root(n)) == CSS_DISPLAY_NONE) {
++		return true;
++	}
++
++	(void) css_computed_color(box->style, &colour);
++	url = html_svg_url(n, colour);
++	if (url == NULL) {
++		return true;
++	}
++	box->flags |= IS_REPLACED;
++	ok = html_fetch_object(content, url, box, image_types, false);
++	if (ok) {
++		html_object_keep_previous(content, box, n);
++	}
++	nsurl_unref(url);
++
++	/* The place is known before the picture is read */
++	if (css_computed_width(box->style, &value, &wunit) == CSS_WIDTH_SET &&
++			wunit != CSS_UNIT_PCT &&
++			css_computed_height(box->style, &value, &hunit) ==
++			CSS_HEIGHT_SET && hunit != CSS_UNIT_PCT) {
++		box->flags |= REPLACE_DIM;
++	}
++
++	return ok;
++}
++
++
+ /**
+  * \}
+  */
+@@ -1929,6 +1976,11 @@ convert_special_elements(dom_node *node,
+ 		break;
+ 
+ 	default:
++		if (html_is_svg(node)) {
++			res = box_svg(node, content, box,
++					convert_children);
++			break;
++		}
+ 		res = true;
+ 	}
+ 
+diff --git a/lib/netsurf/content/handlers/html/html.h b/lib/netsurf/content/handlers/html/html.h
+index bd66b8410..8f919cccf 100644
+--- a/lib/netsurf/content/handlers/html/html.h
++++ b/lib/netsurf/content/handlers/html/html.h
+@@ -116,6 +116,8 @@ struct content_html_object {
+ 	content_type permitted_types;
+ 	bool background;  /**< This object is a background image. */
+ 	struct nsurl *url;  /**< Address which it was made for */
++	/** Shown before the content is ready, or 0. */
++	struct hlcache_handle *previous;
+ };
+ 
+ 
+diff --git a/lib/netsurf/content/handlers/html/layout.c b/lib/netsurf/content/handlers/html/layout.c
+index 79a3c3de1..e6d073283 100644
+--- a/lib/netsurf/content/handlers/html/layout.c
++++ b/lib/netsurf/content/handlers/html/layout.c
+@@ -68,6 +68,38 @@
+ #include "html/form_internal.h"
+ #include "html/layout.h"
+ #include "html/layout_internal.h"
++
++/** Space for a scrollbar, it is drawn over the content */
++#define SCROLLBAR_SPACE 0
++
++/**
++ * Get the width of a space after a box which is not a text.
++ *
++ * It is a space of the text around the box.
++ */
++static int layout_space_behind(struct box *b, const html_content *content,
++		const struct gui_layout_table *font_func)
++{
++	plot_font_style_t fstyle;
++
++	if (b->space == UNKNOWN_WIDTH) {
++		font_plot_style_from_css(&content->unit_len_ctx,
++				b->parent->parent->style, &fstyle);
++		if (font_func->width(&fstyle, " ", 1, &b->space) !=
++				NSERROR_OK) {
++			b->space = 0;
++		}
++	}
++
++	return b->space;
++}
++
++/** Is a box in a line only to know where it would be? */
++static bool is_positioned_inline(const struct box *b)
++{
++	return (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) &&
++			lh__box_is_absolute(b);
++}
+ #include "html/object.h"
+ #include "html/table.h"
+ 
+@@ -532,11 +564,21 @@ layout_minmax_line(struct box *first,
+ 			continue;
+ 		}
+ 
++		if (is_positioned_inline(b)) {
++			b->min_width = 0;
++			b->max_width = 0;
++			layout_minmax_block(b, font_func, content);
++			continue;
++		}
++
+ 		if (b->type == BOX_INLINE_BLOCK || b->type == BOX_INLINE_FLEX) {
+ 			layout_minmax_block(b, font_func, content);
+ 			if (min < b->min_width)
+ 				min = b->min_width;
+ 			max += b->max_width;
++			if (b->next != NULL)
++				max += layout_space_behind(b, content,
++						font_func);
+ 
+ 			if (b->flags & HAS_HEIGHT)
+ 				*line_has_height = true;
+@@ -620,7 +662,7 @@ layout_minmax_line(struct box *first,
+ 
+ 					b->width = opt_maxwidth;
+ 					if (nsoption_bool(core_select_menu))
+-						b->width += SCROLLBAR_WIDTH;
++						b->width += SCROLLBAR_SPACE;
+ 
+ 				} else {
+ 					font_func->width(&fstyle, b->text,
+@@ -785,6 +827,8 @@ layout_minmax_line(struct box *first,
+ 			min = width;
+ 		if (width > 0)
+ 			max += width;
++		if (b->next != NULL)
++			max += layout_space_behind(b, content, font_func);
+ 
+ 		*line_has_height = true;
+ 	}
+@@ -1609,7 +1653,7 @@ static void layout_block_add_scrollbar(struct box *box, int which)
+ 		if (box->height != AUTO &&
+ 				(overflow_x == CSS_OVERFLOW_SCROLL ||
+ 				box_hscrollbar_present(box))) {
+-			box->padding[BOTTOM] += SCROLLBAR_WIDTH;
++			box->padding[BOTTOM] += SCROLLBAR_SPACE;
+ 		}
+ 
+ 	} else if (which == RIGHT &&
+@@ -1627,8 +1671,8 @@ static void layout_block_add_scrollbar(struct box *box, int which)
+ 				htype == CSS_HEIGHT_SET &&
+ 				(overflow_y == CSS_OVERFLOW_SCROLL ||
+ 				box_vscrollbar_present(box))) {
+-			box->width -= SCROLLBAR_WIDTH;
+-			box->padding[RIGHT] += SCROLLBAR_WIDTH;
++			box->width -= SCROLLBAR_SPACE;
++			box->padding[RIGHT] += SCROLLBAR_SPACE;
+ 		}
+ 	}
+ }
+@@ -1732,12 +1776,12 @@ bool layout_table(
+ 				if (overflow_x == CSS_OVERFLOW_SCROLL ||
+ 						overflow_x ==
+ 						CSS_OVERFLOW_AUTO) {
+-					c->padding[BOTTOM] += SCROLLBAR_WIDTH;
++					c->padding[BOTTOM] += SCROLLBAR_SPACE;
+ 				}
+ 				if (overflow_y == CSS_OVERFLOW_SCROLL ||
+ 						overflow_y ==
+ 						CSS_OVERFLOW_AUTO) {
+-					c->padding[RIGHT] += SCROLLBAR_WIDTH;
++					c->padding[RIGHT] += SCROLLBAR_SPACE;
+ 				}
+ 			}
+ 		}
+@@ -2520,11 +2564,11 @@ layout_float_find_dimensions(
+ 	int scrollbar_width_x =
+ 			(overflow_x == CSS_OVERFLOW_SCROLL ||
+ 			 overflow_x == CSS_OVERFLOW_AUTO) ?
+-			SCROLLBAR_WIDTH : 0;
++			SCROLLBAR_SPACE : 0;
+ 	int scrollbar_width_y =
+ 			(overflow_y == CSS_OVERFLOW_SCROLL ||
+ 			 overflow_y == CSS_OVERFLOW_AUTO) ?
+-			SCROLLBAR_WIDTH : 0;
++			SCROLLBAR_SPACE : 0;
+ 
+ 	layout_find_dimensions(unit_len_ctx, available_width, -1, box, style,
+ 			&width, &height, &max_width, &min_width,
+@@ -2873,11 +2917,7 @@ layout_line(struct box *first,
+ 
+ 		if (lh__box_is_float_box(b))
+ 			continue;
+-		if (b->type == BOX_INLINE_BLOCK &&
+-				(css_computed_position(b->style) ==
+-						CSS_POSITION_ABSOLUTE ||
+-				 css_computed_position(b->style) ==
+-						CSS_POSITION_FIXED))
++		if (is_positioned_inline(b))
+ 			continue;
+ 
+ 		assert(b->style != NULL);
+@@ -2900,7 +2940,8 @@ layout_line(struct box *first,
+ 					b->padding[RIGHT] +
+ 					b->border[RIGHT].width +
+ 					b->margin[RIGHT];
+-			space_after = 0;
++			space_after = layout_space_behind(b, content,
++					font_func);
+ 			continue;
+ 		}
+ 
+@@ -2977,7 +3018,7 @@ layout_line(struct box *first,
+ 					}
+ 					b->width = opt_maxwidth;
+ 					if (nsoption_bool(core_select_menu))
+-						b->width += SCROLLBAR_WIDTH;
++						b->width += SCROLLBAR_SPACE;
+ 				} else {
+ 					font_func->width(&fstyle, b->text,
+ 							b->length, &b->width);
+@@ -3006,7 +3047,7 @@ layout_line(struct box *first,
+ 			continue;
+ 		}
+ 
+-		space_after = 0;
++		space_after = layout_space_behind(b, content, font_func);
+ 
+ 		/* inline replaced, 10.3.2 and 10.6.2 */
+ 		assert(b->style);
+@@ -3092,11 +3133,7 @@ layout_line(struct box *first,
+ 
+ 		NSLOG(layout, DEBUG,  "pass 2: b %p, x %i", b, x);
+ 
+-		if (b->type == BOX_INLINE_BLOCK &&
+-				(css_computed_position(b->style) ==
+-						CSS_POSITION_ABSOLUTE ||
+-				 css_computed_position(b->style) ==
+-						CSS_POSITION_FIXED)) {
++		if (is_positioned_inline(b)) {
+ 			b->x = x + space_after;
+ 
+ 		} else if (lh__box_is_inline_flow(b)) {
+@@ -3129,7 +3166,8 @@ layout_line(struct box *first,
+ 			space_before = space_after;
+ 			if (b->object || b->flags & REPLACE_DIM ||
+ 					b->flags & IFRAME)
+-				space_after = 0;
++				space_after = layout_space_behind(b, content,
++						font_func);
+ 			else if (b->text || b->type == BOX_INLINE_END) {
+ 				if (b->space == UNKNOWN_WIDTH) {
+ 					font_plot_style_from_css(
+@@ -3141,7 +3179,8 @@ layout_line(struct box *first,
+ 				}
+ 				space_after = b->space;
+ 			} else {
+-				space_after = 0;
++				space_after = layout_space_behind(b, content,
++						font_func);
+ 			}
+ 			split_box = b;
+ 			move_y = true;
+@@ -3427,11 +3466,7 @@ layout_line(struct box *first,
+ 	for (d = first; d != b; d = d->next) {
+ 		d->flags &= ~NEW_LINE;
+ 
+-		if (d->type == BOX_INLINE_BLOCK &&
+-				(css_computed_position(d->style) ==
+-						CSS_POSITION_ABSOLUTE ||
+-				 css_computed_position(d->style) ==
+-						CSS_POSITION_FIXED)) {
++		if (is_positioned_inline(d)) {
+ 			/* positioned inline-blocks:
+ 			 * set static position (x,y) only, rest of positioning
+ 			 * is handled later */
+diff --git a/lib/netsurf/content/handlers/html/object.c b/lib/netsurf/content/handlers/html/object.c
+index bd79ed79a..916a8d2b7 100644
+--- a/lib/netsurf/content/handlers/html/object.c
++++ b/lib/netsurf/content/handlers/html/object.c
+@@ -21,6 +21,7 @@
+  * Processing for html content object operations.
+  */
+ 
++#include <stdio.h>
+ #include <assert.h>
+ #include <ctype.h>
+ #include <stdint.h>
+@@ -152,6 +153,30 @@ html_object_nobox_callback(hlcache_handle *object,
+ }
+ 
+ 
++/** Callback for a picture which is shown until another one is ready. */
++static nserror
++html_object_previous_callback(hlcache_handle *object,
++			      const hlcache_event *event,
++			      void *pw)
++{
++	return NSERROR_OK;
++}
++
++
++/** Stop to show the previous picture. */
++static void html_object_leave_previous(struct content_html_object *object)
++{
++	if (object->previous == NULL) {
++		return;
++	}
++	if (object->box != NULL && object->box->object == object->previous) {
++		object->box->object = NULL;
++	}
++	hlcache_handle_release(object->previous);
++	object->previous = NULL;
++}
++
++
+ /**
+  * Callback for hlcache_handle_retrieve() for objects with a box.
+  */
+@@ -199,6 +224,7 @@ html_object_callback(hlcache_handle *object,
+ 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
+ 
+ 		html_object_done(box, object, o->background);
++		html_object_leave_previous(o);
+ 		if (!o->background && box->node != NULL) {
+ 			js_post_event(c->jsthread, box->node, "load", NULL);
+ 		}
+@@ -229,6 +255,7 @@ html_object_callback(hlcache_handle *object,
+ 		hlcache_handle_release(object);
+ 
+ 		o->content = NULL;
++		html_object_leave_previous(o);
+ 
+ 		c->base.active--;
+ 		NSLOG(netsurf, INFO, "%d fetches active", c->base.active);
+@@ -744,6 +771,10 @@ nserror html_object_free_objects(html_content *html)
+ 			hlcache_handle_release(victim->content);
+ 		}
+ 
++		if (victim->previous != NULL) {
++			hlcache_handle_release(victim->previous);
++		}
++
+ 		html->object_list = victim->next;
+ 		if (victim->url != NULL) {
+ 			nsurl_unref(victim->url);
+@@ -769,6 +800,8 @@ static void html_object_give(html_content *c, struct content_html_object *object
+ 			content_get_status(object->content) ==
+ 			CONTENT_STATUS_READY) {
+ 		html_object_done(box, object->content, object->background);
++	} else if (object->previous != NULL) {
++		box->object = object->previous;
+ 	}
+ }
+ 
+@@ -832,6 +865,45 @@ static void html_object_leave_boxes(struct box *box)
+ }
+ 
+ 
++/* exported interface documented in html/object.h */
++void html_object_keep_previous(html_content *c, struct box *box,
++		struct dom_node *node)
++{
++	struct content_html_object *object = c->object_list;
++	struct content_html_object *old;
++
++	if (box->object != NULL || object == NULL || object->box != box ||
++			object->content == NULL || object->previous != NULL) {
++		return;
++	}
++
++	/* Old boxes are still there while new ones are made */
++	for (old = c->old_objects; old != NULL; old = old->next) {
++		if (old->box != NULL && old->box->node == node &&
++				!old->background) {
++			break;
++		}
++	}
++	if (old == NULL) {
++		return;
++	}
++
++	/* The page knows already that it is ready */
++	if (old->content != NULL && old->box->object == old->content) {
++		object->previous = old->content;
++		old->content = NULL;
++	} else {
++		object->previous = old->previous;
++		old->previous = NULL;
++	}
++	if (object->previous != NULL) {
++		(void) hlcache_handle_replace_callback(object->previous,
++				html_object_previous_callback, NULL);
++		box->object = object->previous;
++	}
++}
++
++
+ /* exported interface documented in html/object.h */
+ void html_object_return_objects(html_content *c)
+ {
+diff --git a/lib/netsurf/content/handlers/html/object.h b/lib/netsurf/content/handlers/html/object.h
+index 62e943f8b..b722e0e7c 100644
+--- a/lib/netsurf/content/handlers/html/object.h
++++ b/lib/netsurf/content/handlers/html/object.h
+@@ -25,6 +25,7 @@
+ #define NETSURF_HTML_OBJECT_H
+ 
+ struct html_content;
++struct dom_node;
+ struct browser_window;
+ struct box;
+ struct nsurl;
+@@ -47,6 +48,14 @@ struct css_unit_ctx;
+  */
+ bool html_fetch_object(struct html_content *c, struct nsurl *url, struct box *box, content_type permitted_types, bool background);
+ 
++/**
++ * Show the previous picture of an element until the new one is ready.
++ *
++ * It is called right after html_fetch_object() when boxes are made again.
++ */
++void html_object_keep_previous(struct html_content *c, struct box *box,
++		struct dom_node *node);
++
+ /**
+  * release memory of content objects associated with a HTML content
+  *
+diff --git a/lib/netsurf/content/handlers/html/svg.c b/lib/netsurf/content/handlers/html/svg.c
+new file mode 100644
+index 000000000..f06001ea5
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/svg.c
+@@ -0,0 +1,302 @@
++/*
++ * Copyright 2026 Manuele Conti <conti.manuele@gmail.com>
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Pictures SVG which are written in a page
++ *
++ * The element is written to a text again and it is used like a picture from
++ * another file. Equal ones have equal addresses, so they are not read again
++ * when the page is changed.
++ */
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <strings.h>
++#include <dom/dom.h>
++#include <nsutils/base64.h>
++
++#include "utils/corestrings.h"
++#include "utils/nsurl.h"
++#include "html/svg.h"
++
++/** Most elements inside each other */
++#define MAX_DEPTH 64
++/** Most elements from other places of the page */
++#define MAX_LINKS 32
++
++struct writer {
++	char *data;
++	size_t size;
++	size_t capacity;
++	bool failed;
++	dom_node *root;
++	/** Elements which are used, but they are somewhere else */
++	dom_node *links[MAX_LINKS];
++	int link_count;
++};
++
++
++static void add(struct writer *w, const char *text, size_t size)
++{
++	if (w->failed) {
++		return;
++	}
++	if (w->size + size > w->capacity) {
++		size_t capacity = (w->size + size) * 2 + 256;
++		char *data = realloc(w->data, capacity);
++
++		if (data == NULL) {
++			w->failed = true;
++			return;
++		}
++		w->data = data;
++		w->capacity = capacity;
++	}
++	memcpy(w->data + w->size, text, size);
++	w->size += size;
++}
++
++
++static void add_text(struct writer *w, const char *text)
++{
++	add(w, text, strlen(text));
++}
++
++
++/** Add a text without letters which mean something else. */
++static void add_escaped(struct writer *w, dom_string *s)
++{
++	const char *text = dom_string_data(s);
++	size_t size = dom_string_byte_length(s);
++	size_t start = 0;
++
++	for (size_t i = 0; i < size; i++) {
++		const char *to = text[i] == '&' ? "&amp;" :
++				text[i] == '<' ? "&lt;" :
++				text[i] == '"' ? "&quot;" : NULL;
++
++		if (to != NULL) {
++			add(w, text + start, i - start);
++			add_text(w, to);
++			start = i + 1;
++		}
++	}
++	add(w, text + start, size - start);
++}
++
++
++/** Remember an element from another part of the page. */
++static void add_link(struct writer *w, dom_node *node, dom_string *href)
++{
++	dom_document *document = NULL;
++	dom_element *to = NULL;
++	dom_string *id = NULL;
++	dom_node *parent;
++	const char *text = dom_string_data(href);
++
++	if (*text != '#' || w->link_count == MAX_LINKS ||
++			dom_node_get_owner_document(node, &document) !=
++			DOM_NO_ERR || document == NULL) {
++		return;
++	}
++	if (dom_string_create((const uint8_t *) text + 1, strlen(text) - 1,
++			&id) == DOM_NO_ERR) {
++		(void) dom_document_get_element_by_id(document, id, &to);
++		dom_string_unref(id);
++	}
++	dom_node_unref(document);
++	if (to == NULL) {
++		return;
++	}
++
++	for (int i = 0; i < w->link_count; i++) {
++		if (w->links[i] == (dom_node *) to) {
++			dom_node_unref(to);
++			return;
++		}
++	}
++
++	/* Those which are inside are written anyway */
++	parent = dom_node_ref((dom_node *) to);
++	while (parent != NULL && parent != w->root) {
++		dom_node *next = NULL;
++
++		(void) dom_node_get_parent_node(parent, &next);
++		dom_node_unref(parent);
++		parent = next;
++	}
++	if (parent != NULL) {
++		dom_node_unref(parent);
++		dom_node_unref(to);
++		return;
++	}
++	w->links[w->link_count++] = (dom_node *) to;
++}
++
++
++static void write_node(struct writer *w, dom_node *node, uint32_t colour,
++		int depth)
++{
++	dom_node_type type = 0;
++	dom_namednodemap *map = NULL;
++	dom_node *child = NULL;
++	dom_ulong count = 0;
++	dom_string *name = NULL;
++	dom_string *s = NULL;
++
++	(void) dom_node_get_node_type(node, &type);
++	if (type == DOM_TEXT_NODE || type == DOM_CDATA_SECTION_NODE) {
++		if (dom_node_get_node_value(node, &s) == DOM_NO_ERR &&
++				s != NULL) {
++			add_escaped(w, s);
++			dom_string_unref(s);
++		}
++		return;
++	}
++	if (type != DOM_ELEMENT_NODE || depth > MAX_DEPTH ||
++			dom_node_get_node_name(node, &name) != DOM_NO_ERR ||
++			name == NULL) {
++		return;
++	}
++
++	add_text(w, "<");
++	add(w, dom_string_data(name), dom_string_byte_length(name));
++	if (node == w->root) {
++		char text[24];
++
++		snprintf(text, sizeof(text), " color=\"#%06x\"",
++				(unsigned) (colour & 0xffffff));
++		add_text(w, text);
++	}
++	if (dom_node_get_attributes(node, &map) == DOM_NO_ERR && map != NULL) {
++		(void) dom_namednodemap_get_length(map, &count);
++		for (dom_ulong i = 0; i < count; i++) {
++			dom_attr *attr = NULL;
++			dom_string *key = NULL;
++
++			if (dom_namednodemap_item(map, i, (void *) &attr) !=
++					DOM_NO_ERR || attr == NULL) {
++				continue;
++			}
++			s = NULL;
++			(void) dom_attr_get_name(attr, &key);
++			(void) dom_attr_get_value(attr, &s);
++			if (key != NULL && s != NULL) {
++				const char *k = dom_string_data(key);
++
++				add_text(w, " ");
++				add_text(w, k);
++				add_text(w, "=\"");
++				add_escaped(w, s);
++				add_text(w, "\"");
++				if (strcasecmp(k, "href") == 0 ||
++						strcasecmp(k, "xlink:href") ==
++						0) {
++					add_link(w, node, s);
++				}
++			}
++			if (key != NULL) {
++				dom_string_unref(key);
++			}
++			if (s != NULL) {
++				dom_string_unref(s);
++			}
++			dom_node_unref(attr);
++		}
++		dom_namednodemap_unref(map);
++	}
++	add_text(w, ">");
++
++	(void) dom_node_get_first_child(node, &child);
++	while (child != NULL) {
++		dom_node *next = NULL;
++
++		write_node(w, child, colour, depth + 1);
++		(void) dom_node_get_next_sibling(child, &next);
++		dom_node_unref(child);
++		child = next;
++	}
++
++	if (node == w->root && w->link_count > 0) {
++		add_text(w, "<defs>");
++		/* They can add more of them */
++		for (int i = 0; i < w->link_count; i++) {
++			write_node(w, w->links[i], colour, depth + 1);
++		}
++		add_text(w, "</defs>");
++	}
++
++	add_text(w, "</");
++	add(w, dom_string_data(name), dom_string_byte_length(name));
++	add_text(w, ">");
++	dom_string_unref(name);
++}
++
++
++/* exported function documented in html/svg.h */
++bool html_is_svg(struct dom_node *node)
++{
++	dom_string *name = NULL;
++	bool result;
++
++	if (dom_node_get_node_name(node, &name) != DOM_NO_ERR ||
++			name == NULL) {
++		return false;
++	}
++	result = strcasecmp(dom_string_data(name), "svg") == 0;
++	dom_string_unref(name);
++
++	return result;
++}
++
++
++/* exported function documented in html/svg.h */
++struct nsurl *html_svg_url(struct dom_node *node, uint32_t colour)
++{
++	static const char start[] = "data:image/svg+xml;base64,";
++	struct writer w = { .root = node };
++	nsurl *url = NULL;
++	char *text;
++	size_t size;
++
++	write_node(&w, node, colour, 0);
++	for (int i = 0; i < w.link_count; i++) {
++		dom_node_unref(w.links[i]);
++	}
++	if (!w.failed) {
++		size = (w.size + 2) / 3 * 4 + 1;
++		text = malloc(sizeof(start) + size);
++		if (text != NULL) {
++			strcpy(text, start);
++			if (nsu_base64_encode((const uint8_t *) w.data, w.size,
++					(uint8_t *) text + sizeof(start) - 1,
++					&size) == NSUERROR_OK) {
++				text[sizeof(start) - 1 + size] = '\0';
++				if (nsurl_create(text, &url) != NSERROR_OK) {
++					url = NULL;
++				}
++			}
++			free(text);
++		}
++	}
++	free(w.data);
++
++	return url;
++}
+diff --git a/lib/netsurf/content/handlers/html/svg.h b/lib/netsurf/content/handlers/html/svg.h
+new file mode 100644
+index 000000000..b6612a077
+--- /dev/null
++++ b/lib/netsurf/content/handlers/html/svg.h
+@@ -0,0 +1,45 @@
++/*
++ * Copyright 2026 Manuele Conti <conti.manuele@gmail.com>
++ *
++ * This file is part of NetSurf, http://www.netsurf-browser.org/
++ *
++ * NetSurf is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation; version 2 of the License.
++ *
++ * NetSurf is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/**
++ * \file
++ * Pictures SVG which are written in a page
++ */
++
++#ifndef NETSURF_HTML_SVG_H
++#define NETSURF_HTML_SVG_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++struct dom_node;
++struct nsurl;
++
++/** Is a node the element svg? */
++bool html_is_svg(struct dom_node *node);
++
++/**
++ * Make an address which holds a picture written in a page.
++ *
++ * \param node    The element svg
++ * \param colour  0xAARRGGBB, color of text around it
++ * \return Address or NULL if there is no memory
++ */
++struct nsurl *html_svg_url(struct dom_node *node, uint32_t colour);
++
++#endif
+diff --git a/lib/netsurf/desktop/scrollbar.c b/lib/netsurf/desktop/scrollbar.c
+index 35daef107..2aad95e54 100644
+--- a/lib/netsurf/desktop/scrollbar.c
++++ b/lib/netsurf/desktop/scrollbar.c
+@@ -35,8 +35,8 @@
+ #include "netsurf/mouse.h"
+ #include "netsurf/plotters.h"
+ 
+-#include "desktop/system_colour.h"
+ #include "desktop/scrollbar.h"
++#include "netsurf_port.h"
+ 
+ /**
+  * Scrollbar context
+@@ -116,7 +116,7 @@ scrollbar_create(bool horizontal,
+ 	scrollbar->pair = NULL;
+ 	scrollbar->pair_drag = false;
+ 
+-	well_length = length - 2 * SCROLLBAR_WIDTH;
++	well_length = length - 2 * SCROLLBAR_ENDS;
+ 	scrollbar->bar_len = (full_size == 0) ? 0 :
+ 		((well_length * visible_size) / full_size);
+ 
+@@ -144,94 +144,6 @@ void scrollbar_destroy(struct scrollbar *s)
+ }
+ 
+ 
+-/**
+- * Draw an outline rectangle common to several scrollbar elements.
+- *
+- * \param ctx current redraw context
+- * \param area the area of the scrollbar
+- * \param c base colour of the outline, the other colours are created by
+- *		lightening or darkening this one
+- * \param inset true for inset outline, false for an outset one
+- * \return NSERROR_OK on success else error code
+- */
+-static inline nserror
+-scrollbar_rectangle(const struct redraw_context *ctx,
+-		    struct rect *area,
+-		    colour c,
+-		    bool inset)
+-{
+-	struct rect line;
+-	nserror res;
+-
+-	static plot_style_t c0 = {
+-		.stroke_type = PLOT_OP_TYPE_SOLID,
+-		.stroke_width = plot_style_int_to_fixed(1),
+-	};
+-
+-	static plot_style_t c1 = {
+-		.stroke_type = PLOT_OP_TYPE_SOLID,
+-		.stroke_width = plot_style_int_to_fixed(1),
+-	};
+-
+-	static plot_style_t c2 = {
+-		.stroke_type = PLOT_OP_TYPE_SOLID,
+-		.stroke_width = plot_style_int_to_fixed(1),
+-	};
+-
+-	if (inset) {
+-		c0.stroke_colour = darken_colour(c);
+-		c1.stroke_colour = lighten_colour(c);
+-	} else {
+-		c0.stroke_colour = lighten_colour(c);
+-		c1.stroke_colour = darken_colour(c);
+-	}
+-	c2.stroke_colour = blend_colour(c0.stroke_colour, c1.stroke_colour);
+-
+-	/* Plot the outline */
+-
+-	line.x0 = area->x0; line.y0 = area->y0;
+-	line.x1 = area->x1; line.y1 = area->y0;
+-	res = ctx->plot->line(ctx, &c0, &line);
+-	if (res != NSERROR_OK) {
+-		return res;
+-	}
+-
+-	line.x0 = area->x1; line.y0 = area->y0;
+-	line.x1 = area->x1; line.y1 = area->y1 + 1;
+-	res = ctx->plot->line(ctx, &c1, &line);
+-	if (res != NSERROR_OK) {
+-		return res;
+-	}
+-
+-	line.x0 = area->x1; line.y0 = area->y0;
+-	line.x1 = area->x1; line.y1 = area->y0 + 1;
+-	res = ctx->plot->line(ctx, &c2, &line);
+-	if (res != NSERROR_OK) {
+-		return res;
+-	}
+-
+-	line.x0 = area->x1; line.y0 = area->y1;
+-	line.x1 = area->x0; line.y1 = area->y1;
+-	res = ctx->plot->line(ctx, &c1, &line);
+-	if (res != NSERROR_OK) {
+-		return res;
+-	}
+-
+-	line.x0 = area->x0; line.y0 = area->y1;
+-	line.x1 = area->x0; line.y1 = area->y0;
+-	res = ctx->plot->line(ctx, &c0, &line);
+-	if (res != NSERROR_OK) {
+-		return res;
+-	}
+-
+-	line.x0 = area->x0; line.y0 = area->y1;
+-	line.x1 = area->x0; line.y1 = area->y1 + 1;
+-	res = ctx->plot->line(ctx, &c2, &line);
+-
+-	return res;
+-}
+-
+-
+ /*
+  * Exported interface.  Documented in scrollbar.h
+  */
+@@ -242,264 +154,52 @@ scrollbar_redraw(struct scrollbar *s,
+ 		 float scale,
+ 		 const struct redraw_context *ctx)
+ {
+-	int w = SCROLLBAR_WIDTH;
+-	int bar_pos, bar_c0, bar_c1;
+-	int v[6]; /* array of triangle vertices */
+-	struct rect area;
+-	struct rect rect;
+-	nserror res;
+-
+-	plot_style_t bg_fill_style = {
+-		.fill_type = PLOT_OP_TYPE_SOLID,
+-		.fill_colour = nscolours[NSCOLOUR_SCROLL_WELL],
+-	};
+-	plot_style_t fg_fill_style = {
+-		.fill_type = PLOT_OP_TYPE_SOLID,
+-		.fill_colour = nscolours[NSCOLOUR_BUTTON_BG],
+-	};
+-	plot_style_t arrow_fill_style = {
+-		.fill_type = PLOT_OP_TYPE_SOLID,
+-		.fill_colour = nscolours[NSCOLOUR_BUTTON_FG],
+-	};
+-
+-	area.x0 = x;
+-	area.y0 = y;
+-	area.x1 = x + (s->horizontal ? s->length : SCROLLBAR_WIDTH) - 1;
+-	area.y1 = y + (s->horizontal ? SCROLLBAR_WIDTH : s->length) - 1;
+-	bar_pos = s->bar_pos;
+-	bar_c1 = (s->horizontal ? area.x0 : area.y0) + SCROLLBAR_WIDTH +
+-		s->bar_pos + s->bar_len - 1;
++	/* Only the bar is drawn, over what is there */
++	const int border = 2;
++	const uint32_t colour = 0x7f707070;
++	struct rect bar;
++	float radii[8];
+ 
+-	if (scale != 1.0) {
+-		w *= scale;
+-		area.x0 *= scale;
+-		area.y0 *= scale;
+-		area.x1 *= scale;
+-		area.y1 *= scale;
+-		bar_pos *= scale;
+-		bar_c1 *= scale;
++	if (s->full_size <= s->visible_size || !ctx->interactive) {
++		return NSERROR_OK;
+ 	}
+ 
+-	bar_c0 = (s->horizontal ? area.x0 : area.y0) + w + bar_pos;
++	if (s->horizontal) {
++		bar.x0 = x + SCROLLBAR_ENDS + s->bar_pos;
++		bar.x1 = bar.x0 + s->bar_len;
++		bar.y0 = y + border;
++		bar.y1 = y + SCROLLBAR_WIDTH - border;
++	} else {
++		bar.x0 = x + border;
++		bar.x1 = x + SCROLLBAR_WIDTH - border;
++		bar.y0 = y + SCROLLBAR_ENDS + s->bar_pos;
++		bar.y1 = bar.y0 + s->bar_len;
++	}
++	if (scale != 1.0) {
++		bar.x0 *= scale;
++		bar.y0 *= scale;
++		bar.x1 *= scale;
++		bar.y1 *= scale;
++	}
+ 
+ 	/* if scrollbar is outside the clipping rectangle, nothing to render */
+-	if ((area.x1 < clip->x0) ||
+-	    (area.y1 < clip->y0) ||
+-	    (clip->x1 < area.x0) ||
+-	    (clip->y1 < area.y0)) {
++	if (bar.x1 <= clip->x0 || bar.y1 <= clip->y0 ||
++			clip->x1 <= bar.x0 || clip->y1 <= bar.y0) {
+ 		return NSERROR_OK;
+ 	}
+ 
+-	if (s->horizontal) {
+-		/* scrollbar is horizontal */
+-
+-		/* scrollbar outline */
+-		res = scrollbar_rectangle(ctx, &area,
+-					  bg_fill_style.fill_colour, true);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* left arrow icon border */
+-		rect.x0 = area.x0 + 1;
+-		rect.y0 = area.y0 + 1;
+-		rect.x1 = area.x0 + w - 2;
+-		rect.y1 = area.y1 - 1;
+-		res = scrollbar_rectangle(ctx, &rect,
+-					  fg_fill_style.fill_colour, false);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* left arrow icon background */
+-		rect.x0 = area.x0 + 2;
+-		rect.y0 = area.y0 + 2;
+-		rect.x1 = area.x0 + w - 2;
+-		rect.y1 = area.y1 - 1;
+-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* left arrow */
+-		v[0] = area.x0 + w / 4;
+-		v[1] = area.y0 + w / 2;
+-		v[2] = area.x0 + w * 3 / 4;
+-		v[3] = area.y0 + w / 4;
+-		v[4] = area.x0 + w * 3 / 4;
+-		v[5] = area.y0 + w * 3 / 4;
+-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* scrollbar well background */
+-		rect.x0 = area.x0 + w - 1;
+-		rect.y0 = area.y0 + 1;
+-		rect.x1 = area.x1 - w + 2;
+-		rect.y1 = area.y1;
+-		res = ctx->plot->rectangle(ctx, &bg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* scrollbar position indicator bar */
+-		rect.x0 = bar_c0;
+-		rect.y0 = area.y0 + 1;
+-		rect.x1 = bar_c1;
+-		rect.y1 = area.y1 - 1;
+-		res = scrollbar_rectangle(ctx, &rect,
+-					  fg_fill_style.fill_colour, false);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		rect.x0 = bar_c0 + 1;
+-		rect.y0 = area.y0 + 2;
+-		rect.x1 = bar_c1;
+-		rect.y1 = area.y1 - 1;
+-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* right arrow icon border */
+-		rect.x0 = area.x1 - w + 2;
+-		rect.y0 = area.y0 + 1;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = area.y1 - 1;
+-		res = scrollbar_rectangle(ctx, &rect,
+-					  fg_fill_style.fill_colour, false);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* right arrow icon background */
+-		rect.x0 = area.x1 - w + 3;
+-		rect.y0 = area.y0 + 2;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = area.y1 - 1;
+-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* right arrow */
+-		v[0] = rect.x1 - w / 4 + 1;
+-		v[1] = rect.y0 + w / 2;
+-		v[2] = rect.x1 - w * 3 / 4 + 1;
+-		v[3] = rect.y0 + w / 4;
+-		v[4] = rect.x1 - w * 3 / 4 + 1;
+-		v[5] = rect.y0 + w * 3 / 4;
+-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
+-		if (res != NSERROR_OK) {
+-			return res;
++	if (port_paint.fill != NULL) {
++		for (int i = 0; i < 8; i++) {
++			radii[i] = (SCROLLBAR_WIDTH - 2 * border) * scale / 2;
+ 		}
++		port_paint.fill(ctx, &bar, radii, colour, NULL);
+ 	} else {
+-		/* scrollbar is vertical */
+-
+-		/* outline */
+-		res = scrollbar_rectangle(ctx, &area,
+-					  bg_fill_style.fill_colour, true);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
++		plot_style_t style = {
++			.fill_type = PLOT_OP_TYPE_SOLID,
++			.fill_colour = colour & 0xffffff,
++		};
+ 
+-		/* top arrow border */
+-		rect.x0 = area.x0 + 1;
+-		rect.y0 = area.y0 + 1;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = area.y0 + w - 2;
+-		res = scrollbar_rectangle(ctx, &rect,
+-					  fg_fill_style.fill_colour, false);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* top arrow background */
+-		rect.x0 = area.x0 + 2;
+-		rect.y0 = area.y0 + 2;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = area.y0 + w - 2;
+-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* up arrow */
+-		v[0] = area.x0 + w / 2;
+-		v[1] = area.y0 + w / 4;
+-		v[2] = area.x0 + w / 4;
+-		v[3] = area.y0 + w * 3 / 4;
+-		v[4] = area.x0 + w * 3 / 4;
+-		v[5] = area.y0 + w * 3 / 4;
+-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* scrollbar well background */
+-		rect.x0 = area.x0 + 1;
+-		rect.y0 = area.y0 + w - 1;
+-		rect.x1 = area.x1;
+-		rect.y1 = area.y1 - w + 2;
+-		res = ctx->plot->rectangle(ctx, &bg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* scrollbar position indicator bar */
+-		rect.x0 = area.x0 + 1;
+-		rect.y0 = bar_c0;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = bar_c1;
+-		res = scrollbar_rectangle(ctx, &rect,
+-					  fg_fill_style.fill_colour, false);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		rect.x0 = area.x0 + 2;
+-		rect.y0 = bar_c0 + 1;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = bar_c1;
+-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* down arrow icon border */
+-		rect.x0 = area.x0 + 1;
+-		rect.y0 = area.y1 - w + 2;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = area.y1 - 1;
+-		res = scrollbar_rectangle(ctx, &rect,
+-					  fg_fill_style.fill_colour, false);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* down arrow icon background */
+-		rect.x0 = area.x0 + 2;
+-		rect.y0 = area.y1 - w + 3;
+-		rect.x1 = area.x1 - 1;
+-		rect.y1 = area.y1 - 1;
+-		res = ctx->plot->rectangle(ctx, &fg_fill_style, &rect);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
+-
+-		/* down arrow */
+-		v[0] = area.x0 + w / 2;
+-		v[1] = area.y1 - w / 4 + 1;
+-		v[2] = area.x0 + w / 4;
+-		v[3] = area.y1 - w * 3 / 4 + 1;
+-		v[4] = area.x0 + w * 3 / 4;
+-		v[5] = area.y1 - w * 3 / 4 + 1;
+-		res = ctx->plot->polygon(ctx, &arrow_fill_style, v, 3);
+-		if (res != NSERROR_OK) {
+-			return res;
+-		}
++		return ctx->plot->rectangle(ctx, &style, &bar);
+ 	}
+ 
+ 	return NSERROR_OK;
+@@ -523,7 +223,7 @@ void scrollbar_set(struct scrollbar *s, int value, bool bar_pos)
+ 		return;
+ 	}
+ 
+-	well_length = s->length - 2 * SCROLLBAR_WIDTH;
++	well_length = s->length - 2 * SCROLLBAR_ENDS;
+ 	if (bar_pos) {
+ 		if (value > well_length - s->bar_len) {
+ 			s->bar_pos = well_length - s->bar_len;
+@@ -609,7 +309,7 @@ bool scrollbar_scroll(struct scrollbar *s, int change)
+ 	}
+ 
+ 	/* Update scrollbar */
+-	well_length = s->length - 2 * SCROLLBAR_WIDTH;
++	well_length = s->length - 2 * SCROLLBAR_ENDS;
+ 	s->bar_pos = (s->full_size < 1) ? 0 :
+ 		((well_length * s->offset) / s->full_size);
+ 
+@@ -672,7 +372,7 @@ void scrollbar_set_extents(struct scrollbar *s, int length,
+ 		s->offset = (full_size - visible_size) * s->offset / cur_excess;
+ 	}
+ 
+-	well_length = s->length - 2 * SCROLLBAR_WIDTH;
++	well_length = s->length - 2 * SCROLLBAR_ENDS;
+ 
+ 	if (s->full_size < 1) {
+ 		s->bar_len = well_length;
+@@ -824,7 +524,7 @@ scrollbar_mouse_action(struct scrollbar *s,
+ 		return status;
+ 	}
+ 
+-	if (val < SCROLLBAR_WIDTH) {
++	if (val < SCROLLBAR_ENDS) {
+ 		/* left/up arrow */
+ 
+ 		status = h ? SCROLLBAR_MOUSE_LFT : SCROLLBAR_MOUSE_UP;
+@@ -833,7 +533,7 @@ scrollbar_mouse_action(struct scrollbar *s,
+ 		} else if (but2) {
+ 			scrollbar_set(s, s->offset + SCROLLBAR_WIDTH, false);
+ 		}
+-	} else if (val < SCROLLBAR_WIDTH + s->bar_pos) {
++	} else if (val < SCROLLBAR_ENDS + s->bar_pos) {
+ 		/* well between left/up arrow and bar */
+ 
+ 		status = h ? SCROLLBAR_MOUSE_PLFT : SCROLLBAR_MOUSE_PUP;
+@@ -843,7 +543,7 @@ scrollbar_mouse_action(struct scrollbar *s,
+ 		} else if (but2) {
+ 			scrollbar_set(s, s->offset + s->length, false);
+ 		}
+-	} else if (val > s->length - SCROLLBAR_WIDTH) {
++	} else if (val > s->length - SCROLLBAR_ENDS) {
+ 		/* right/down arrow */
+ 
+ 		status = h ? SCROLLBAR_MOUSE_RGT : SCROLLBAR_MOUSE_DWN;
+@@ -853,7 +553,7 @@ scrollbar_mouse_action(struct scrollbar *s,
+ 		} else if (but2) {
+ 			scrollbar_set(s, s->offset - SCROLLBAR_WIDTH, false);
+ 		}
+-	} else if (val > SCROLLBAR_WIDTH + s->bar_pos +	s->bar_len) {
++	} else if (val > SCROLLBAR_ENDS + s->bar_pos +	s->bar_len) {
+ 		/* well between right/down arrow and bar */
+ 
+ 		status = h ? SCROLLBAR_MOUSE_PRGT : SCROLLBAR_MOUSE_PDWN;
+@@ -870,8 +570,8 @@ scrollbar_mouse_action(struct scrollbar *s,
+ 
+ 
+ 	if (mouse & (BROWSER_MOUSE_DRAG_1 | BROWSER_MOUSE_DRAG_2) &&
+-	    (val >= SCROLLBAR_WIDTH + s->bar_pos
+-	     && val < SCROLLBAR_WIDTH + s->bar_pos +
++	    (val >= SCROLLBAR_ENDS + s->bar_pos
++	     && val < SCROLLBAR_ENDS + s->bar_pos +
+ 	     s->bar_len)) {
+ 		/* The mouse event is a drag start on the scrollbar position
+ 		 * indication bar. */
+diff --git a/lib/netsurf/desktop/scrollbar.h b/lib/netsurf/desktop/scrollbar.h
+index 796520724..f30386206 100644
+--- a/lib/netsurf/desktop/scrollbar.h
++++ b/lib/netsurf/desktop/scrollbar.h
+@@ -29,7 +29,9 @@
+ #include <stdbool.h>
+ #include <limits.h>
+ 
+-#define SCROLLBAR_WIDTH 16
++#define SCROLLBAR_WIDTH 10
++/** Empty places at the ends, there are no arrows */
++#define SCROLLBAR_ENDS 2
+ 
+ /* Region dependent values for scrollbar_scroll function */
+ #define SCROLL_TOP	 INT_MIN
+diff --git a/lib/netsurf/meson.build b/lib/netsurf/meson.build
+index c27c96a34..d4b4d969e 100644
+--- a/lib/netsurf/meson.build
++++ b/lib/netsurf/meson.build
+@@ -54,6 +54,7 @@ src = files(
+ 	'content/handlers/html/object.c',
+ 	'content/handlers/html/rebuild.c',
+ 	'content/handlers/html/paint.c',
++	'content/handlers/html/svg.c',
+ 	'content/handlers/html/redraw.c',
+ 	'content/handlers/html/redraw_border.c',
+ 	'content/handlers/html/script.c',
+diff --git a/lib/nscss/src/parse/properties/font_weight.c b/lib/nscss/src/parse/properties/font_weight.c
+index 77ec9a16d..e436ce6da 100644
+--- a/lib/nscss/src/parse/properties/font_weight.c
++++ b/lib/nscss/src/parse/properties/font_weight.c
+@@ -80,17 +80,22 @@ css_error css__parse_font_weight(css_language *c,
+ 			return CSS_INVALID;
+ 		}
+ 
+-		switch (FIXTOINT(num)) {
+-		case 100: value = FONT_WEIGHT_100; break;
+-		case 200: value = FONT_WEIGHT_200; break;
+-		case 300: value = FONT_WEIGHT_300; break;
+-		case 400: value = FONT_WEIGHT_400; break;
+-		case 500: value = FONT_WEIGHT_500; break;
+-		case 600: value = FONT_WEIGHT_600; break;
+-		case 700: value = FONT_WEIGHT_700; break;
+-		case 800: value = FONT_WEIGHT_800; break;
+-		case 900: value = FONT_WEIGHT_900; break;
+-		default: *ctx = orig_ctx; return CSS_INVALID;
++		/* All numbers are possible, the nearest known one is used */
++		if (num < INTTOFIX(1) || num > INTTOFIX(1000)) {
++			*ctx = orig_ctx;
++			return CSS_INVALID;
++		}
++		switch ((FIXTOINT(num) + 50) / 100) {
++		case 0:
++		case 1: value = FONT_WEIGHT_100; break;
++		case 2: value = FONT_WEIGHT_200; break;
++		case 3: value = FONT_WEIGHT_300; break;
++		case 4: value = FONT_WEIGHT_400; break;
++		case 5: value = FONT_WEIGHT_500; break;
++		case 6: value = FONT_WEIGHT_600; break;
++		case 7: value = FONT_WEIGHT_700; break;
++		case 8: value = FONT_WEIGHT_800; break;
++		default: value = FONT_WEIGHT_900; break;
+ 		}
+ 	} else if ((lwc_string_caseless_isequal(
+ 			token->idata, c->strings[NORMAL],
+diff --git a/lib/parserutils/src/input/filter.c b/lib/parserutils/src/input/filter.c
+index 00ee7eb0d..5dd311243 100644
+--- a/lib/parserutils/src/input/filter.c
++++ b/lib/parserutils/src/input/filter.c
+@@ -233,6 +233,8 @@ parserutils_error parserutils__filter_process_chunk(parserutils_filter *input,
+ 
+ 	return PARSERUTILS_OK;
+ #else
++	parserutils_error read_error = PARSERUTILS_OK;
++
+ 	if (input->leftover) {
+ 		parserutils_error write_error;
+ 
+@@ -255,8 +257,10 @@ parserutils_error parserutils__filter_process_chunk(parserutils_filter *input,
+ 		input->leftover = false;
+ 	}
+ 
+-	while (*len > 0) {
+-		parserutils_error read_error, write_error;
++	/* The codec keeps a character for which there was no space, it has to be
++	 * read even if there is no more input */
++	while (*len > 0 || read_error == PARSERUTILS_NOMEM) {
++		parserutils_error write_error;
+ 		size_t pivot_len = sizeof(input->pivot_buf);
+ 		uint8_t *pivot = (uint8_t *) input->pivot_buf;
+ 

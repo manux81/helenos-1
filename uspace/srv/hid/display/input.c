@@ -52,6 +52,7 @@ static errno_t ds_input_ev_abs_move(input_t *, unsigned, unsigned, unsigned,
     unsigned, unsigned);
 static errno_t ds_input_ev_button(input_t *, unsigned, int, int);
 static errno_t ds_input_ev_dclick(input_t *, unsigned, int);
+static errno_t ds_input_ev_wheel(input_t *, unsigned, int);
 
 static input_ev_ops_t ds_input_ev_ops = {
 	.active = ds_input_ev_active,
@@ -60,7 +61,8 @@ static input_ev_ops_t ds_input_ev_ops = {
 	.move = ds_input_ev_move,
 	.abs_move = ds_input_ev_abs_move,
 	.button = ds_input_ev_button,
-	.dclick = ds_input_ev_dclick
+	.dclick = ds_input_ev_dclick,
+	.wheel = ds_input_ev_wheel
 };
 
 static errno_t ds_input_ev_active(input_t *input)
@@ -159,6 +161,24 @@ static errno_t ds_input_ev_dclick(input_t *input, unsigned pos_id, int bnum)
 	event.pos_id = pos_id;
 	event.type = PTD_DCLICK;
 	event.btn_num = bnum;
+	event.dmove.x = 0;
+	event.dmove.y = 0;
+
+	ds_display_lock(disp);
+	rc = ds_ievent_post_ptd(disp, &event);
+	ds_display_unlock(disp);
+	return rc;
+}
+
+static errno_t ds_input_ev_wheel(input_t *input, unsigned pos_id, int steps)
+{
+	ds_display_t *disp = (ds_display_t *) input->user;
+	ptd_event_t event;
+	errno_t rc;
+
+	event.pos_id = pos_id;
+	event.type = PTD_WHEEL;
+	event.btn_num = steps;
 	event.dmove.x = 0;
 	event.dmove.y = 0;
 

@@ -4,7 +4,7 @@ local ui = require "ui"
 local settings = require "helenos.settings"
 local try = require("settings.view").try
 
-local SAMPLE = "/demo.wav"
+local MUSIC = "/usr/share/music/demo.xm"
 
 return { name = "Sound", icon = "sound",
 	keywords = "volume audio loudness speakers mixer",
@@ -19,12 +19,22 @@ return { name = "Sound", icon = "sound",
 		end
 		p:group("Volume")
 		p:setting("sound.volume")
-		local file = io.open(SAMPLE)
-		if file then
-			file:close()
-			p:button { title = "Try it", button = "Play", on_click = function()
-				ui.run_program("/app/wavplay " .. SAMPLE)
-			end }
+		p:setting("sound.mute")
+		p:setting("sound.startup")
+		p:button { title = "Try it", button = "Play", on_click = function()
+			ui.run_program("/app/lua -g /usr/share/lua/music.lua " .. MUSIC)
+		end }
+
+		if #sound.programs > 0 then
+			p:group("Programs", "What plays now")
+		end
+		for _, l in ipairs(sound.programs) do
+			p:slider { title = l.name:match("([^/:]+)/*$") or l.name,
+				value = l.volume,
+				min = 0, max = 100, on_change = function(value)
+					return try(settings.set_program_volume(l.name, value,
+						false))
+				end }
 		end
 
 		if #sound.levels > 0 then p:group("Mixer") end

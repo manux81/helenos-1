@@ -39,7 +39,6 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <tinput.h>
-#include <adt/odict.h>
 
 #include "config.h"
 #include "compl.h"
@@ -66,27 +65,27 @@ typedef struct alias_chain {
 	const struct alias_chain *parent;
 } alias_chain_t;
 
-static errno_t execute(const char *, cliuser_t *, iostate_t *, const alias_chain_t *);
+static errno_t execute(const char *, cliuser_t *, iostate_t *,
+    const alias_chain_t *, int *);
 
 /** Expand the alias once per chain. Quote the already parsed arguments
  * before reparsing so a filename cannot become an operator.
  */
 static errno_t run_command(char **argv, cliuser_t *usr, iostate_t *io,
-    const alias_chain_t *chain)
+    const alias_chain_t *chain, int *status)
 {
-	odlink_t *link = odict_find_eq(&alias_dict, argv[0], NULL);
+	alias_t *alias = alias_lookup(argv[0]);
 	size_t depth = 0;
 	for (const alias_chain_t *p = chain; p; p = p->parent) {
 		if (!str_cmp(p->name, argv[0]))
-			link = NULL;
+			alias = NULL;
 		depth++;
 	}
-	if (link) {
+	if (alias) {
 		if (depth >= HUBS_MAX) {
 			cli_error(CL_EFAIL, "Too many nested aliases");
 			return ELIMIT;
 		}
-		alias_t *alias = odict_get_instance(link, alias_t, odict);
 		size_t len = str_size(alias->value) + 1;
 		for (size_t i = 1; argv[i]; i++)
 			len += 2 * str_size(argv[i]) + 3;
@@ -105,25 +104,31 @@ static errno_t run_command(char **argv, cliuser_t *usr, iostate_t *io,
 			free(escaped);
 		}
 		alias_chain_t current = { argv[0], chain };
-		errno_t rc = execute(line, usr, io, &current);
+		errno_t rc = execute(line, usr, io, &current, status);
 		free(line);
 		return rc;
 	}
 
 	int id = is_builtin(argv[0]);
-	if (id >= 0)
-		return run_builtin(id, argv, usr, io) == CMD_SUCCESS ? EOK : EINVAL;
+	if (id >= 0) {
+		*status = run_builtin(id, argv, usr, io);
+		return EOK;
+	}
 	id = is_module(argv[0]);
-	if (id >= 0)
-		return run_module(id, argv, io) == CMD_SUCCESS ? EOK : EINVAL;
-	return try_exec(argv[0], argv, io) == 0 ? EOK : EINVAL;
+	if (id >= 0) {
+		*status = run_module(id, argv, io);
+		return EOK;
+	}
+	return try_exec(argv[0], argv, io, status);
 }
 
 /** HelenOS has no streaming pipe. Hand completed output to the next
  * command through an anonymous file. At most two stages are open at once.
+ * A nonzero exit can still produce useful output (e.g. diff). Only a
+ * shell error stops the pipeline. Its last stage supplies the status.
  */
 static errno_t pipeline(command_t *cmd, command_t *last, cliuser_t *usr,
-    iostate_t *base, const alias_chain_t *chain)
+    iostate_t *base, const alias_chain_t *chain, int *status)
 {
 	FILE *in = NULL;
 	FILE *out = NULL;
@@ -154,7 +159,7 @@ static errno_t pipeline(command_t *cmd, command_t *last, cliuser_t *usr,
 		if (out)
 			io.stdout = out;
 		fflush(base->stdout);
-		rc = run_command(cmd->argv, usr, &io, chain);
+		rc = run_command(cmd->argv, usr, &io, chain, status);
 		if (in) {
 			fclose(in);
 			in = NULL;
@@ -180,7 +185,7 @@ static errno_t pipeline(command_t *cmd, command_t *last, cliuser_t *usr,
 }
 
 static errno_t execute(const char *line, cliuser_t *usr, iostate_t *io,
-    const alias_chain_t *chain)
+    const alias_chain_t *chain, int *status)
 {
 	size_t count;
 	tokenizer_t tok;
@@ -204,15 +209,17 @@ static errno_t execute(const char *line, cliuser_t *usr, iostate_t *io,
 		return rc;
 	}
 
+	*status = CMD_SUCCESS;
 	token_type_t op = TOKTYPE_SEMI;
 	for (size_t i = 0; i < list.count && !cli_quit; i++) {
 		command_t *first = &list.commands[i];
 		while (list.commands[i].next == TOKTYPE_PIPE)
 			i++;
 		command_t *last = &list.commands[i];
-		if (op == TOKTYPE_SEMI || (op == TOKTYPE_AND && rc == EOK) ||
-		    (op == TOKTYPE_OR && rc != EOK))
-			rc = pipeline(first, last, usr, io, chain);
+		bool success = rc == EOK && *status == CMD_SUCCESS;
+		if (op == TOKTYPE_SEMI || (op == TOKTYPE_AND && success) ||
+		    (op == TOKTYPE_OR && !success))
+			rc = pipeline(first, last, usr, io, chain, status);
 		op = last->next;
 	}
 
@@ -221,14 +228,15 @@ static errno_t execute(const char *line, cliuser_t *usr, iostate_t *io,
 	return rc;
 }
 
-errno_t process_input(cliuser_t *usr)
+int process_input(cliuser_t *usr)
 {
+	int status;
 	if (!usr->line)
-		return EINVAL;
-	errno_t rc = execute(usr->line, usr, get_iostate(), NULL);
+		return CMD_FAILURE;
+	errno_t rc = execute(usr->line, usr, get_iostate(), NULL, &status);
 	free(usr->line);
 	usr->line = NULL;
-	return rc;
+	return rc == EOK ? status : CMD_FAILURE;
 }
 
 /** Color the line without doing a filesystem lookup on every keystroke. */
@@ -322,7 +330,7 @@ void input_clear(void)
 void get_input(cliuser_t *usr)
 {
 	char *str;
-	tinput_set_highlighter(tinput, usr->lasterr == EOK ? prompt_color :
+	tinput_set_highlighter(tinput, usr->last_status == CMD_SUCCESS ? prompt_color :
 	    COLOR_RED, input_colors() ? highlight : NULL);
 	errno_t rc = tinput_set_prompt(tinput, usr->prompt);
 	if (rc == EOK)

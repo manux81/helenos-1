@@ -364,7 +364,73 @@ static int desktop_task_windows(lua_State *L)
 	return 1;
 }
 
+/** piece(id): { window, task, title, x, y, w, h, left, top, right, bottom }, the
+ * rectangle is in the window, the rest is on the display. Nothing if it was
+ * removed.
+ */
+static int desktop_piece(lua_State *L)
+{
+	wndmgt_window_info_t *info;
+	wndmgt_piece_t piece;
+	wndmgt_t *wndmgt;
+
+	if (wndmgt_open(WNDMGT_DEFAULT, NULL, NULL, &wndmgt) != EOK)
+		return 0;
+	if (wndmgt_get_piece(wndmgt, luaL_checkinteger(L, 1), &piece) != EOK) {
+		wndmgt_close(wndmgt);
+		return 0;
+	}
+	lua_newtable(L);
+	if (piece.wnd_id != 0 && wndmgt_get_window_info(wndmgt, piece.wnd_id,
+	    &info) == EOK) {
+		lua_pushinteger(L, piece.wnd_id);
+		lua_setfield(L, -2, "window");
+		lua_pushstring(L, info->caption);
+		lua_setfield(L, -2, "title");
+		wndmgt_free_window_info(info);
+	}
+	wndmgt_close(wndmgt);
+
+	const struct {
+		const char *name;
+		lua_Integer value;
+	} fields[] = {
+		{ "task", piece.task_id },
+		{ "x", piece.rect.p0.x }, { "y", piece.rect.p0.y },
+		{ "w", piece.rect.p1.x - piece.rect.p0.x },
+		{ "h", piece.rect.p1.y - piece.rect.p0.y },
+		{ "left", piece.place.p0.x }, { "top", piece.place.p0.y },
+		{ "right", piece.place.p1.x }, { "bottom", piece.place.p1.y }
+	};
+
+	for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+		lua_pushinteger(L, fields[i].value);
+		lua_setfield(L, -2, fields[i].name);
+	}
+	return 1;
+}
+
+/** piece_action(id, action): "calm", "alert" or "remove" */
+static int desktop_piece_action(lua_State *L)
+{
+	static const char *const actions[] = {
+		"calm", "alert", "remove", NULL
+	};
+	int action = luaL_checkoption(L, 2, NULL, actions);
+	wndmgt_t *wndmgt;
+	errno_t rc = wndmgt_open(WNDMGT_DEFAULT, NULL, NULL, &wndmgt);
+
+	if (rc == EOK) {
+		rc = wndmgt_piece_action(wndmgt, luaL_checkinteger(L, 1),
+		    action);
+		wndmgt_close(wndmgt);
+	}
+	return push_result(L, rc);
+}
+
 static const luaL_Reg desktop_functions[] = {
+	{ "piece", desktop_piece },
+	{ "piece_action", desktop_piece_action },
 	{ "run", desktop_run },
 	{ "program", desktop_program },
 	{ "extension", desktop_extension },

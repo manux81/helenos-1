@@ -55,6 +55,7 @@
 #include <str_error.h>
 #include <task.h>
 #include <time.h>
+#include <ui/command.h>
 #include <ui/control.h>
 #include <ui/entry.h>
 #include <ui/fixed.h>
@@ -1388,6 +1389,61 @@ static errno_t create_controls(taskmgr_t *tm)
 	return EOK;
 }
 
+/** Tell which parts of the window can be used by other programs. */
+static errno_t cmd_parts(void *arg, const port_request_t *request,
+    char **answer)
+{
+	taskmgr_t *tm = arg;
+	const gfx_coord_t gw = samples_max * sample_w;
+	unsigned user = 0;
+	unsigned system = 0;
+	gfx_rect_t rect;
+	char value[64];
+	char *text;
+
+	(void) request;
+	if (tm->nsamples > 0) {
+		user = tm->user_hist[tm->nsamples - 1];
+		system = tm->system_hist[tm->nsamples - 1];
+	}
+	text = ui_port_add_window(NULL, tm->window);
+
+	/* Graphs with their titles */
+	rect.p0.x = tm->rect.p0.x + margin;
+	rect.p0.y = tm->rect.p0.y + graph_y - 21;
+	rect.p1.x = rect.p0.x + gw + 2;
+	rect.p1.y = tm->rect.p0.y + graph_y + graph_h + 1;
+	snprintf(value, sizeof(value), "%u.%u%%", (user + system) / 10,
+	    (user + system) % 10);
+	text = ui_port_add_part(text, &rect, "CPU", value);
+
+	rect.p0.x = tm->rect.p0.x + app_width - margin - 2 - gw;
+	rect.p1.x = rect.p0.x + gw + 2;
+	snprintf(value, sizeof(value), "%" PRIu64 " MiB", tm->mem_used >> 20);
+	text = ui_port_add_part(text, &rect, "Memory", value);
+
+	rect.p0.x = tm->rect.p0.x + margin - 1;
+	rect.p0.y = tm->rect.p0.y + list_y - 1;
+	rect.p1.x = tm->rect.p0.x + app_width - margin - sbar_w;
+	rect.p1.y = rect.p0.y + header_h + rows * row_h + 2;
+	snprintf(value, sizeof(value), "%zu tasks", tm->ntasks);
+	text = ui_port_add_part(text, &rect, "Tasks", value);
+
+	*answer = text;
+	return text != NULL ? EOK : ENOMEM;
+}
+
+static const ui_command_t commands[] = {
+	{
+		.name = "parts",
+		.args = "",
+		.text = "Get x, y, width, height, name and value of graphs and "
+		    "the list of tasks",
+		.read = true,
+		.run = cmd_parts
+	}
+};
+
 int main(int argc, char *argv[])
 {
 	const char *display_spec = UI_ANY_DEFAULT;
@@ -1457,6 +1513,7 @@ int main(int argc, char *argv[])
 		return 1;
 	}
 
+	ui_set_commands(tm.ui, commands, 1, &tm);
 	sample(&tm);
 	ui_entry_activate(tm.search);
 

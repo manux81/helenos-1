@@ -80,17 +80,22 @@ css_error css__parse_font_weight(css_language *c,
 			return CSS_INVALID;
 		}
 
-		switch (FIXTOINT(num)) {
-		case 100: value = FONT_WEIGHT_100; break;
-		case 200: value = FONT_WEIGHT_200; break;
-		case 300: value = FONT_WEIGHT_300; break;
-		case 400: value = FONT_WEIGHT_400; break;
-		case 500: value = FONT_WEIGHT_500; break;
-		case 600: value = FONT_WEIGHT_600; break;
-		case 700: value = FONT_WEIGHT_700; break;
-		case 800: value = FONT_WEIGHT_800; break;
-		case 900: value = FONT_WEIGHT_900; break;
-		default: *ctx = orig_ctx; return CSS_INVALID;
+		/* All numbers are possible, the nearest known one is used */
+		if (num < INTTOFIX(1) || num > INTTOFIX(1000)) {
+			*ctx = orig_ctx;
+			return CSS_INVALID;
+		}
+		switch ((FIXTOINT(num) + 50) / 100) {
+		case 0:
+		case 1: value = FONT_WEIGHT_100; break;
+		case 2: value = FONT_WEIGHT_200; break;
+		case 3: value = FONT_WEIGHT_300; break;
+		case 4: value = FONT_WEIGHT_400; break;
+		case 5: value = FONT_WEIGHT_500; break;
+		case 6: value = FONT_WEIGHT_600; break;
+		case 7: value = FONT_WEIGHT_700; break;
+		case 8: value = FONT_WEIGHT_800; break;
+		default: value = FONT_WEIGHT_900; break;
 		}
 	} else if ((lwc_string_caseless_isequal(
 			token->idata, c->strings[NORMAL],

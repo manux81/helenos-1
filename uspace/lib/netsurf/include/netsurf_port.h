@@ -72,6 +72,55 @@ extern void *(*port_group_start)(const struct redraw_context *,
  */
 extern void (*port_group_end)(const struct redraw_context *, void *, int);
 
+/** Color of a gradient */
+typedef struct {
+	/** From 0 at the start to 1 at the end, it can be larger */
+	float position;
+	/** 0xAARRGGBB */
+	uint32_t color;
+} port_stop_t;
+
+#define PORT_STOPS 16
+
+typedef struct {
+	bool radial;
+	/** Start of a linear gradient or the center */
+	float x0, y0;
+	/** End of a linear gradient or radii */
+	float x1, y1;
+	int count;
+	port_stop_t stops[PORT_STOPS];
+} port_gradient_t;
+
+typedef struct {
+	bool inside;
+	/** 0xAARRGGBB */
+	uint32_t color;
+	float x, y, blur, spread;
+} port_shadow_t;
+
+/** Drawing of boxes with round corners. Functions can be NULL.
+ *
+ * Radii are x and y for each corner, clockwise from the top left one.
+ */
+typedef struct {
+	/** Fill a rectangle by a color of NetSurf, or by a gradient */
+	void (*fill)(const struct redraw_context *, const struct rect *,
+	    const float *, uint32_t, const port_gradient_t *);
+	/** Widths and colors 0xAARRGGBB are for top, right, bottom and left */
+	void (*border)(const struct redraw_context *, const struct rect *,
+	    const float *, const int *, const uint32_t *);
+	void (*shadow)(const struct redraw_context *, const struct rect *,
+	    const float *, const port_shadow_t *);
+	/** Remember corners, so that nothing is drawn outside of them */
+	void *(*corners_start)(const struct redraw_context *,
+	    const struct rect *, const float *);
+	/** The argument can be NULL */
+	void (*corners_end)(const struct redraw_context *, void *);
+} port_paint_t;
+
+extern port_paint_t port_paint;
+
 /** Answer of a server for a script */
 typedef struct {
 	/** Status of HTTP */
@@ -126,14 +175,30 @@ extern void (*port_socket_close)(void *, int, const char *);
 extern void (*port_socket_drop)(void *);
 /** Get random bytes which can not be guessed. */
 extern bool (*port_random)(uint8_t *, size_t);
+/** Find a script which was read by the engine before.
+ *
+ * Arguments are its name, the source and places for the code, which has to be
+ * freed.
+ */
+extern bool (*port_code_find)(const char *, const char *, size_t, uint8_t **,
+    size_t *);
+/** Remember a script after it was read: name, source and code. */
+extern void (*port_code_store)(const char *, const char *, size_t,
+    const uint8_t *, size_t);
 /** A window was scrolled. */
 struct browser_window;
 extern void port_scrolled(struct browser_window *);
+/** Get area of the window which stays there while its page is scrolled, by
+ * its number from 0. */
+struct rect;
+extern bool port_fixed_area(struct browser_window *, unsigned, struct rect *);
 
 /** Work which takes time */
 typedef enum {
 	port_work_html,
 	port_work_css,
+	/** Reading of a module, before it runs */
+	port_work_compile,
 	port_work_script,
 	/** Finding of styles and making of boxes */
 	port_work_boxes,

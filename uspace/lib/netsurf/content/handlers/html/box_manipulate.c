@@ -164,6 +164,8 @@ box_create(css_select_results *styles,
 	box->object = NULL;
 	box->object_params = NULL;
 	box->iframe = NULL;
+	box->next_fixed = NULL;
+	box->fixed_x = box->fixed_y = 0;
 	box->node = NULL;
 
 	return box;

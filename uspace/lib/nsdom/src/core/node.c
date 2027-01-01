@@ -817,11 +817,11 @@ dom_exception _dom_node_insert_before(dom_node_internal *node,
 	/* DocumentType nodes are created outside the Document so, 
 	 * if we're trying to attach a DocumentType node, then we
 	 * also need to set its owner. */
-	if (node->type == DOM_DOCUMENT_NODE &&
-			new_child->type == DOM_DOCUMENT_TYPE_NODE) {
+	if (new_child->type == DOM_DOCUMENT_TYPE_NODE) {
 		/* See long comment in _dom_node_initialise as to why 
 		 * we don't ref the document here */
-		new_child->owner = (struct dom_document *) node;
+		new_child->owner = node->type == DOM_DOCUMENT_NODE ?
+				(struct dom_document *) node : node->owner;
 	}
 
 	/** \todo Is it correct to return DocumentFragments? */
@@ -1958,6 +1958,10 @@ bool _dom_node_permitted_child(const dom_node_internal *parent,
 			 child->type == DOM_PROCESSING_INSTRUCTION_NODE || 
 			 child->type == DOM_CDATA_SECTION_NODE || 
 			 child->type == DOM_ENTITY_REFERENCE_NODE);
+		/* Fragments can hold all of another document */
+		if (parent->type == DOM_DOCUMENT_FRAGMENT_NODE &&
+				child->type == DOM_DOCUMENT_TYPE_NODE)
+			valid = true;
 		break;
 
 	case DOM_ATTRIBUTE_NODE:
@@ -2115,6 +2119,9 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 {
 	bool success;
 	dom_node_internal *n;
+	dom_node_internal *single;
+	dom_node_internal **nodes;
+	size_t count = 0, i = 0;
 
 	/* Sanity */
 	assert((first->parent == NULL && last->parent == NULL) ||
@@ -2141,10 +2148,27 @@ dom_exception _dom_node_attach_range(dom_node_internal *first,
 
 	for (n = first; n != last->next; n = n->next) {
 		n->parent = parent;
+		count++;
+	}
+
+	/* Scripts run as a result of the event and they can move or remove
+	 * any of the nodes, so their list must not be used meanwhile. */
+	nodes = count > 1 ? malloc(count * sizeof(*nodes)) : &single;
+	for (n = first; nodes != NULL && i < count; n = n->next) {
+		nodes[i++] = (dom_node_internal *) dom_node_ref(n);
+	}
+	for (i = 0; nodes != NULL && i < count; i++) {
 		/* Dispatch a DOMNodeInserted event: we care not if it fails */
 		success = true;
-		(void) dom_node_dispatch_node_change_event(parent->owner,
-				n, parent, DOM_MUTATION_ADDITION, &success);
+		if (nodes[i]->parent == parent) {
+			(void) dom_node_dispatch_node_change_event(
+					parent->owner, nodes[i], parent,
+					DOM_MUTATION_ADDITION, &success);
+		}
+		dom_node_unref(nodes[i]);
+	}
+	if (nodes != &single) {
+		free(nodes);
 	}
 
 	/* Dispatch a DOMSubtreeModified event: we care not if it fails */
@@ -2484,6 +2508,7 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	dom_document_event_internal *dei = NULL;
 	dom_event_target **targets;
 	uint32_t ntargets, ntargets_allocated, targetnr;
+	bool mutation;
 	void *pw;
 
 	assert(et != NULL);
@@ -2508,7 +2533,8 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	}
 
 	/* Increment semaphore if mutation event (c.f. _dom_node_readonly) */
-	if (_event_is_mutation(doc, evt)) {
+	mutation = _event_is_mutation(doc, evt);
+	if (mutation) {
 		doc->dispatching_mutation++;
 	}
 
@@ -2621,6 +2647,14 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	if (dei->actions == NULL)
 		goto cleanup;
 
+	/* Listeners have finished. The default action of an inserted script is
+	 * to run, which has to be able to change the document. */
+	if (mutation && dom_string_isequal(evt->type,
+			doc->_memo_domnodeinserted)) {
+		doc->dispatching_mutation--;
+		mutation = false;
+	}
+
 	if (dei->actions != NULL) {
 		dom_default_action_phase phase = DOM_DEFAULT_ACTION_END;
 		if (evt->prevent_default == true)
@@ -2633,7 +2667,7 @@ dom_exception _dom_node_dispatch_event(dom_event_target *et,
 	}
 
 cleanup:
-	if (_event_is_mutation(doc, evt)) {
+	if (mutation) {
 		doc->dispatching_mutation--;
 	}
 

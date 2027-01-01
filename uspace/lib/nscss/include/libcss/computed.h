@@ -444,6 +444,49 @@ uint8_t css_computed_transform(
 		css_fixed *y, css_unit *yunit,
 		css_fixed *xscale, css_fixed *yscale);
 
+/**
+ * Get shadows of a box.
+ *
+ * They are divided by semicolons. Each of them is "o" outside or "i" inside,
+ * a color as 8 hexadecimal digits AARRGGBB or "x" for the color of the text,
+ * and 4 lengths: x, y, blur and spread. After each length there is a letter: p
+ * for pixels, e for the size of the font, r for that of the root element,
+ * % for percents.
+ *
+ * Gradients are in the background image as "gradient:" and layers divided by
+ * "|", the first one is on the top. "l" with an angle in degrees, "t" with
+ * directions x and y to a corner, or "r" with 1 for a circle and the lengths of
+ * the center. Then there are colors, each one after a semicolon, with a length
+ * or "-".
+ */
+uint8_t css_computed_box_shadow(
+		const css_computed_style *style,
+		lwc_string **text);
+
+/** Get radii of a corner, 0 is the top left one, clockwise: two lengths */
+uint8_t css_computed_corner(
+		const css_computed_style *style, int corner,
+		lwc_string **text);
+
+/**
+ * Get a text about a grid, CSS_PAINT_SET with NULL is the initial value.
+ *
+ * Templates have tracks divided by spaces, each of them is the smallest and the
+ * largest size with "/" between them. Sizes are lengths like in shadows, "a"
+ * for auto, "m" for min-content, "M" for max-content, or a number with "f" for
+ * fr. Tracks between "F" or "f" and "." are repeated to fill or to fit the
+ * width. Positions are 2 lines, each of them is a number, "s" with the number
+ * of tracks, or "a". Justify is "c", "s" or "e" for center, start and end.
+ */
+uint8_t css_computed_grid(
+		const css_computed_style *style, enum css_grid_e what,
+		lwc_string **text);
+
+/** Get object-fit: "contain", "cover", "none" or "scale-down" */
+uint8_t css_computed_object_fit(
+		const css_computed_style *style,
+		lwc_string **text);
+
 uint8_t css_computed_pointer_events(
 		const css_computed_style *style);
 

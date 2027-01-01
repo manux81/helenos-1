@@ -37,55 +37,35 @@
 #ifndef _UI_PRIVATE_FILEDIALOG_H
 #define _UI_PRIVATE_FILEDIALOG_H
 
-#include <gfx/coord.h>
+#include <gfx/bitmap.h>
+#include <ui/filedialog.h>
+#include <ui/fileview.h>
 
-/** Actual structure of file dialog.
- *
- * This is private to libui.
- */
 struct ui_file_dialog {
-	/** Dialog window */
 	struct ui_window *window;
-	/** File name entry */
 	struct ui_entry *ename;
-	/** File list */
-	struct ui_file_list *flist;
-	/** Directory label */
-	struct ui_label *ldir;
-	/** Directory entry */
-	struct ui_entry *edir;
-	/** OK button */
+	struct ui_label *lname;
 	struct ui_pbutton *bok;
-	/** Cancel button */
 	struct ui_pbutton *bcancel;
-	/** File dialog callbacks */
-	struct ui_file_dialog_cb *cb;
-	/** Callback argument */
+	ui_file_dialog_cb_t *cb;
 	void *arg;
-};
 
-/** File dialog geometry.
- *
- * Computed geometry of file dialog.
- */
-typedef struct {
-	/** File name label rectangle */
-	gfx_rect_t fname_label_rect;
-	/** File name entry rectangle */
-	gfx_rect_t fname_entry_rect;
-	/** Files label rectangle */
-	gfx_rect_t files_label_rect;
-	/** File list rectangle */
-	gfx_rect_t flist_rect;
-	/** Directory label rectangle */
-	gfx_rect_t dir_label_rect;
-	/** Directory entry rectangle */
-	gfx_rect_t dir_entry_rect;
-	/** OK button rectangle */
-	gfx_rect_t bok_rect;
-	/** Cancle button rectangle */
-	gfx_rect_t bcancel_rect;
-} ui_file_dialog_geom_t;
+	ui_file_dialog_mode_t mode;
+	bool confirm_overwrite;
+	char *default_extension;
+	struct ui_msg_dialog *confirm;
+	char *pending;
+
+	ui_file_view_t view;
+	gfx_rect_t area;
+	gfx_rect_t name_rect;
+	gfx_bitmap_t *bitmap;
+	bool scrolling;
+	bool name_focus;
+	/** Text-mode controls for the same directory model. */
+	struct ui_list *list;
+	struct ui_entry *location;
+};
 
 #endif
 

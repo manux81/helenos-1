@@ -42,7 +42,9 @@ typedef enum {
 	PTD_ABS_MOVE,
 	PTD_PRESS,
 	PTD_RELEASE,
-	PTD_DCLICK
+	PTD_DCLICK,
+	/** Wheel was turned, btn_num are steps */
+	PTD_WHEEL
 } ptd_event_type_t;
 
 /** Pointing device event */

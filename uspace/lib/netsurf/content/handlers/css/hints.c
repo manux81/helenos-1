@@ -26,6 +26,7 @@
 #include "utils/utils.h"
 
 #include "css/hints.h"
+#include "html/svg.h"
 #include "css/select.h"
 
 #define LOG_STATS
@@ -1723,6 +1724,12 @@ css_error node_presentational_hint(void *pw, void *node,
 		break;
 	case DOM_HTML_ELEMENT_TYPE_OL:
 		css_hint_list(pw, node);
+		break;
+	case DOM_HTML_ELEMENT_TYPE__UNKNOWN:
+		if (html_is_svg(node)) {
+			css_hint_height(pw, node);
+			css_hint_width(pw, node);
+		}
 		break;
 	default:
 		break;

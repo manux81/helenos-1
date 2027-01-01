@@ -340,8 +340,11 @@ static void ui_msg_dialog_btn_clicked(ui_pbutton_t *pbutton, void *arg)
 
 	if (dialog->cb != NULL && dialog->cb->button != NULL) {
 		for (i = 0; i < ui_msg_dialog_maxbtn; i++) {
-			if (dialog->btn[i] == pbutton)
+			if (dialog->btn[i] == pbutton) {
 				dialog->cb->button(dialog, dialog->arg, i);
+				/* The callback may have destroyed the dialog. */
+				return;
+			}
 		}
 	} else {
 		ui_msg_dialog_destroy(dialog);

@@ -45,10 +45,35 @@
 #include <str_error.h>
 #include <task.h>
 #include <time.h>
+#include <ui/filedialog.h>
 #include <vfs/vfs.h>
 #include "system.h"
 
 #define WORK "helenos.work"
+
+/** Show the native chooser on a separate display connection. */
+static int system_file_dialog(lua_State *L)
+{
+	ui_file_dialog_params_t params;
+	char *path;
+
+	ui_file_dialog_params_init(&params);
+	params.mode = lua_toboolean(L, 1) ? ui_fd_save : ui_fd_open;
+	params.caption = luaL_optstring(L, 2, NULL);
+	params.ifname = luaL_optstring(L, 3, "");
+	params.extensions = luaL_optstring(L, 4, NULL);
+	params.default_extension = luaL_optstring(L, 5, NULL);
+
+	errno_t rc = ui_file_dialog_run(&params, &path);
+	if (rc != EOK) {
+		luaL_pushfail(L);
+		lua_pushstring(L, str_error(rc));
+		return 2;
+	}
+	lua_pushstring(L, path);
+	free(path);
+	return 1;
+}
 
 /** list_dir(path): returns a table of { name, dir, size } or nil and a message */
 static int system_list_dir(lua_State *L)
@@ -335,6 +360,7 @@ static const luaL_Reg functions[] = {
 	{ "start", system_start },
 	{ "is_running", system_is_running },
 	{ "list_dir", system_list_dir },
+	{ "file_dialog", system_file_dialog },
 	{ "make_dir", system_make_dir },
 	{ "sync", system_sync },
 	{ "sleep", system_sleep },

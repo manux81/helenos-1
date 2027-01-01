@@ -1,8 +1,8 @@
 # Lua interpreter with windows
 
-deps = [ 'webview', 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
+deps = [ 'ui', 'webview', 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
-    'deskcfg', 'inet', 'settings', 'ssh', 'wndmgt' ]
+    'deskcfg', 'hound', 'pcm', 'trackmod', 'inet', 'settings', 'ssh', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 c_args += [ '-DHELENOS_RELEASE=' + HELENOS_RELEASE, '-DHELENOS_COPYRIGHT=' + HELENOS_COPYRIGHT, '-DHELENOS_CODENAME=' + HELENOS_CODENAME ]
 src = files(
@@ -16,6 +16,7 @@ src = files(
 	'settings.c',
 	'style.c',
 	'system.c',
+	'luaaudio.c',
 	'luaimage.c',
 	'luaport.c',
 	'luascreen.c',
@@ -43,6 +44,7 @@ installed_data += [
 	{ 'src': 'share/printers.lua', 'name': 'printers.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/system-report.lua', 'name': 'system-report.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/startup-ask.lua', 'name': 'startup-ask.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/about.lua', 'name': 'about.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings.lua', 'name': 'settings.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/screen-ask.lua', 'name': 'screen-ask.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings-ask.lua', 'name': 'settings-ask.lua', 'dir': '/usr/share/lua' },
@@ -51,6 +53,7 @@ installed_data += [
 	{ 'src': 'share/settings/appearance.lua', 'name': 'appearance.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/desktop.lua', 'name': 'desktop.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/multitasking.lua', 'name': 'multitasking.lua', 'dir': '/usr/share/lua/settings' },
+	{ 'src': 'share/piece.lua', 'name': 'piece.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/settings/snapping.lua', 'name': 'snapping.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/display.lua', 'name': 'display.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/sound.lua', 'name': 'sound.lua', 'dir': '/usr/share/lua/settings' },
@@ -64,10 +67,14 @@ installed_data += [
 	{ 'src': 'share/settings/system.lua', 'name': 'system.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/view.lua', 'name': 'view.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/image.lua', 'name': 'image.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/music.lua', 'name': 'music.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/audio.txt', 'name': 'audio.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/image-lab.lua', 'name': 'image-lab.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/image.txt', 'name': 'image.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/browser.lua', 'name': 'browser.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/devtools.lua', 'name': 'devtools.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/webtest.lua', 'name': 'webtest.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/webtest.html', 'name': 'webtest.html', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/web.lua', 'name': 'web.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/web.txt', 'name': 'web.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },

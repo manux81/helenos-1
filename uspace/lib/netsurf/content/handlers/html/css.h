@@ -46,6 +46,14 @@ void html_css_fini(void);
 nserror html_css_new_selection_context(struct html_content *c, css_select_ctx **select_ctx);
 
 /**
+ * Free a context for selection and sheets which were made only for it.
+ *
+ * \param c          The html content
+ * \param select_ctx  The context, it is not valid any more
+ */
+void html_css_free_selection_context(struct html_content *c, css_select_ctx *select_ctx);
+
+/**
  * Initialise core stylesheets for a content
  *
  * \param c content structure to update

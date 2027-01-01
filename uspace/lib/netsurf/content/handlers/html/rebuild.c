@@ -60,6 +60,9 @@
 /** Shortest delay between a change and its display, in milliseconds */
 #define REBUILD_DELAY 20
 
+/** How long a page can make boxes while it is being loaded, in milliseconds */
+#define EARLY_LIMIT 5000
+
 /** Parts of the page which belong to its boxes */
 struct box_state {
 	int *bctx;
@@ -205,7 +208,7 @@ static void html_rebuild(void *p)
 	if (html->styles_changed || html_css_sheets_changed(html)) {
 		if (html_css_new_selection_context(html, &select_ctx) ==
 				NSERROR_OK) {
-			css_select_ctx_destroy(html->select_ctx);
+			html_css_free_selection_context(html, html->select_ctx);
 			html->select_ctx = select_ctx;
 			html_announce_fonts(html);
 		}
@@ -298,12 +301,127 @@ static void html_rebuild(void *p)
 
 
 /* exported function documented in html/rebuild.h */
+void html_leave_early(html_content *html)
+{
+	struct box_state old;
+
+	if (!html->early) {
+		return;
+	}
+
+	old.bctx = html->bctx;
+	old.layout = html->layout;
+	old.forms = html->forms;
+	old.iframe = html->iframe;
+	html->bctx = NULL;
+	html->layout = NULL;
+	html->forms = NULL;
+	html->iframe = NULL;
+	html_rebuild_free_state(&old);
+
+	html_css_free_selection_context(html, html->select_ctx);
+	html->select_ctx = NULL;
+	html->unit_len_ctx.root_style = NULL;
+	html->had_initial_layout = false;
+	html->early = false;
+}
+
+
+/* exported function documented in html/rebuild.h */
+void html_layout_early(html_content *html)
+{
+	dom_node *root = NULL;
+	dom_string *name = NULL;
+	char *encoding = html->encoding;
+	uint64_t start, end;
+	bool usable;
+
+	if (html->early && (!html->early_old ||
+	    html->early_time > EARLY_LIMIT)) {
+		return;
+	}
+	if ((!html->early && (html->layout != NULL ||
+	    html->select_ctx != NULL)) || html->rebuilding ||
+	    html->box_conversion_context != NULL || html->aborted ||
+	    html->bw != NULL || html->frameset != NULL ||
+	    html->base.status != CONTENT_STATUS_LOADING ||
+	    html->stylesheet_count == 0 ||
+	    html->stylesheets[STYLESHEET_BASE].sheet == NULL) {
+		return;
+	}
+	if (dom_document_get_document_element(html->document, &root) !=
+			DOM_NO_ERR || root == NULL) {
+		return;
+	}
+	usable = dom_node_get_node_name(root, &name) == DOM_NO_ERR &&
+			name != NULL && dom_string_caseless_lwc_isequal(name,
+			corestring_lwc_html);
+	if (name != NULL) {
+		dom_string_unref(name);
+	}
+	if (!usable) {
+		dom_node_unref(root);
+		return;
+	}
+
+	nsu_getmonotonic_ms(&start);
+	html_leave_early(html);
+	if (html_css_new_selection_context(html, &html->select_ctx) !=
+			NSERROR_OK) {
+		html->select_ctx = NULL;
+		dom_node_unref(root);
+		return;
+	}
+
+	/* Nothing of this is shown, so there is nobody to tell about it */
+	html->rebuilding = true;
+	html->early = true;
+	html->rebuilds++;
+	html->early_old = false;
+	html->styles_changed = false;
+	html_get_dimensions(html);
+
+	if (html->encoding == NULL) {
+		html->encoding = strdup("UTF-8");
+	}
+	html->forms = html_forms_get_forms(html->encoding,
+			(dom_html_document *) html->document);
+	for (struct form *f = html->forms; f != NULL; f = f->prev) {
+		(void) html_resolve_form(html, f);
+	}
+	converted = false;
+	if (dom_to_box_now(root, html, html_rebuild_converted,
+			&html->box_conversion_context) != NSERROR_OK ||
+			!converted || html->layout == NULL) {
+		html_leave_early(html);
+	} else {
+		html_layout(html, FIXTOINT(html->media.width),
+				FIXTOINT(html->media.height));
+	}
+	if (encoding == NULL) {
+		/* The right one is known at the end of the document */
+		free(html->encoding);
+		html->encoding = NULL;
+	}
+	dom_node_unref(root);
+	html->rebuilding = false;
+
+	nsu_getmonotonic_ms(&end);
+	html->early_time += end - start;
+}
+
+
+/* exported function documented in html/rebuild.h */
 void html_rebuild_later(html_content *html, bool styles)
 {
 	int delay;
 
 	if (styles) {
 		html->styles_changed = true;
+	}
+	if (html->early) {
+		html->early_old = true;
+		return;
 	}
 	if (html->rebuild_pending || html->layout == NULL) {
 		return;

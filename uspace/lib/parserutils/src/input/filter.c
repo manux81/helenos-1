@@ -233,6 +233,8 @@ parserutils_error parserutils__filter_process_chunk(parserutils_filter *input,
 
 	return PARSERUTILS_OK;
 #else
+	parserutils_error read_error = PARSERUTILS_OK;
+
 	if (input->leftover) {
 		parserutils_error write_error;
 
@@ -255,8 +257,10 @@ parserutils_error parserutils__filter_process_chunk(parserutils_filter *input,
 		input->leftover = false;
 	}
 
-	while (*len > 0) {
-		parserutils_error read_error, write_error;
+	/* The codec keeps a character for which there was no space, it has to be
+	 * read even if there is no more input */
+	while (*len > 0 || read_error == PARSERUTILS_NOMEM) {
+		parserutils_error write_error;
 		size_t pivot_len = sizeof(input->pivot_buf);
 		uint8_t *pivot = (uint8_t *) input->pivot_buf;
 

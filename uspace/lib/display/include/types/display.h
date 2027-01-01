@@ -73,6 +73,9 @@ typedef struct {
 	void (*appearance_event)(void *, uint32_t);
 	/** Menu event: entry of the menu of the window was selected */
 	void (*menu_event)(void *, unsigned);
+	/** Wheel event: position and steps, less than zero towards the user.
+	 * If there is no function, the window gets keys Up or Down. */
+	void (*wheel_event)(void *, gfx_coord2_t *, int);
 } display_wnd_cb_t;
 
 #endif

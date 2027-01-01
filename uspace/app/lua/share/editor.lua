@@ -155,11 +155,10 @@ local function write(name)
 end
 
 local function save_as()
-	local name = ui.prompt("Save program", "Path of the file:", path and
+	local name = ui.save_file("Save program", path and
 		not path:find(EXAMPLES, 1, true) and path or
-		(ui.documents_dir() or "/tmp") .. "/")
+		(ui.documents_dir() or "/tmp") .. "/program.lua", { "lua" })
 	if not name then return end
-	if not name:find("%.%w+$") then name = name .. ".lua" end
 	local ok, message = write(name)
 	if ok then
 		path = name
@@ -290,8 +289,7 @@ end
 
 local function ask_open()
 	if not can_leave() then return end
-	local name = ui.prompt("Open program", "Path of the file:", path or
-		EXAMPLES .. "clock.lua")
+	local name = ui.open_file("Open program", { "lua" }, path or EXAMPLES)
 	if name then open(name) end
 end
 

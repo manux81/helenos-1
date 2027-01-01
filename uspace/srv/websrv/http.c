@@ -115,6 +115,8 @@ typedef struct request {
 	char *location;
 	char *realm;
 	bool gzip;
+	/** The answer never changes, so it can be kept */
+	bool immutable;
 	bool have_headers;
 	block_t *first;
 	block_t *last;
@@ -284,6 +286,11 @@ static void on_header(void *arg, const char *name, const char *value)
 		str_cpy(trace_request(r->trace)->type,
 		    sizeof(trace_request(r->trace)->type), value);
 	}
+	if (str_casecmp(name, "Cache-Control") == 0) {
+		r->immutable = strcasestr(value, "immutable") != NULL &&
+		    strcasestr(value, "no-store") == NULL &&
+		    strcasestr(value, "private") == NULL;
+	}
 	strbuf_printf(&r->answer, "%s: %s", name, value);
 	strbuf_add_bytes(&r->answer, "", 1);
 }
@@ -319,6 +326,44 @@ static void set_error(request_t *r, const char *text)
 {
 	free(r->error);
 	r->error = str_dup(text);
+}
+
+/** Determine if an answer from the past is good for the request. */
+static bool can_reuse(const request_t *r)
+{
+	const char *headers = strbuf_get(&r->headers);
+
+	return !r->post && r->body == NULL && (r->method == NULL ||
+	    str_cmp(r->method, "GET") == 0) &&
+	    strcasestr(headers, "Authorization:") == NULL &&
+	    strcasestr(headers, "Range:") == NULL &&
+	    strcasestr(headers, "no-cache") == NULL;
+}
+
+/** Use an answer which was kept.
+ *
+ * @return @c true if there was one
+ */
+static bool answer_from_cache(request_t *r)
+{
+	trace_request_t *trace = trace_request(r->trace);
+	uint8_t *data;
+	size_t size;
+
+	if (!can_reuse(r) || !cache_find(nsurl_access(r->url), &r->answer,
+	    &data, &size))
+		return false;
+	r->status = 200;
+	/* The length in headers is of compressed data */
+	r->gzip = true;
+	add_block(r, data, size);
+	free(data);
+	trace->status = r->status;
+	trace->kept = true;
+	trace->size = size;
+	trace->headers = trace_now();
+	r->have_headers = true;
+	return true;
 }
 
 /** Send the request and receive headers of the response. */
@@ -374,6 +419,25 @@ static https_t *exchange(request_t *r)
 	return NULL;
 }
 
+/** Determine if the answer can be used for next requests.
+ *
+ * It must be the same for everybody.
+ */
+static bool can_keep(const request_t *r)
+{
+	const char *p = r->answer.str;
+	const char *end = p + r->answer.len;
+
+	if (!r->immutable || r->status != 200 || !can_reuse(r) ||
+	    r->answer.failed)
+		return false;
+	for (; p < end; p += str_size(p) + 1) {
+		if (str_lcasecmp(p, "Set-Cookie:", 11) == 0)
+			return false;
+	}
+	return true;
+}
+
 /** Receive the body. */
 static errno_t receive(request_t *r, https_t *https)
 {
@@ -419,6 +483,11 @@ static errno_t receive(request_t *r, https_t *https)
 		    &size);
 		trace_end();
 		trace_request(r->trace)->size = size;
+
+		if (rc == EOK && rc2 == EOK && data != NULL && size > 0 &&
+		    can_keep(r))
+			cache_store(nsurl_access(r->url), &r->answer, data,
+			    size);
 
 		/* Show at least what was read */
 		if (data != NULL && size > 0)
@@ -475,8 +544,10 @@ static void script_answered(void *arg)
 static errno_t request_fibril(void *arg)
 {
 	request_t *r = arg;
-	https_t *https = exchange(r);
+	https_t *https = NULL;
 
+	if (!answer_from_cache(r))
+		https = exchange(r);
 	if (https != NULL) {
 		errno_t rc;
 

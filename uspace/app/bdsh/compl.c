@@ -128,8 +128,13 @@ static errno_t context(compl_t *cs, char *line, size_t pos, size_t *start)
 		cs->path = str_ndup(cs->word, max(1, slash - cs->word));
 	} else if (!redirect && command && !str_cmp(command, "help")) {
 		cs->options = help_topics;
+		cs->alias = odict_first(&alias_dict);
 		cs->module = modules;
 		cs->builtin = builtins;
+		goto out;
+	} else if (!redirect && command && (!str_cmp(command, "alias") ||
+	    !str_cmp(command, "unalias"))) {
+		cs->alias = odict_first(&alias_dict);
 		goto out;
 	} else if (!redirect && command && !str_cmp(command, "color")) {
 		cs->options = color_names;
@@ -250,7 +255,7 @@ static errno_t next_name(compl_t *cs, const char **name, bool *directory)
 				continue;
 		}
 		*name = base;
-		*directory = st.is_directory;
+		*directory = !cs->scripts && st.is_directory;
 		return EOK;
 	}
 }

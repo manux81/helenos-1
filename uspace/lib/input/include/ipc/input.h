@@ -51,7 +51,9 @@ typedef enum {
 	INPUT_EVENT_MOVE,
 	INPUT_EVENT_ABS_MOVE,
 	INPUT_EVENT_BUTTON,
-	INPUT_EVENT_DCLICK
+	INPUT_EVENT_DCLICK,
+	/** Wheel has turned: device, steps, less than zero towards the user */
+	INPUT_EVENT_WHEEL
 } input_notif_t;
 
 #endif

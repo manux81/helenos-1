@@ -35,14 +35,30 @@
 #include <stack.h>
 #include <sysinfo.h>
 
+static size_t stack_size;
+
+/** Get size of stacks of new fibrils. */
 size_t stack_size_get(void)
 {
-	static sysarg_t stack_size = 0;
+	sysarg_t size = 0;
 
-	if (!stack_size)
-		sysinfo_get_value("default.stack_size", &stack_size);
+	if (stack_size == 0) {
+		sysinfo_get_value("default.stack_size", &size);
+		stack_size = size;
+	}
 
-	return (size_t) stack_size;
+	return stack_size;
+}
+
+/** Set size of stacks of new fibrils.
+ *
+ * Only what is really used takes memory.
+ *
+ * @param size Size in bytes
+ */
+void stack_size_set(size_t size)
+{
+	stack_size = size;
 }
 
 /** @}

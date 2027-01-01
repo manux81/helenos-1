@@ -142,6 +142,22 @@ void css__make_style_important(css_style *style)
 					offset += 2;
 				break;
 
+			case CSS_PROP_GRID_TEMPLATE_COLUMNS:
+			case CSS_PROP_GRID_TEMPLATE_ROWS:
+			case CSS_PROP_GRID_COLUMN:
+			case CSS_PROP_GRID_ROW:
+			case CSS_PROP_JUSTIFY_ITEMS:
+			case CSS_PROP_JUSTIFY_SELF:
+			case CSS_PROP_OBJECT_FIT:
+			case CSS_PROP_BOX_SHADOW:
+			case CSS_PROP_BORDER_TOP_LEFT_RADIUS:
+			case CSS_PROP_BORDER_TOP_RIGHT_RADIUS:
+			case CSS_PROP_BORDER_BOTTOM_RIGHT_RADIUS:
+			case CSS_PROP_BORDER_BOTTOM_LEFT_RADIUS:
+				if (value == PAINT_TEXT)
+					offset++; /* number of the text */
+				break;
+
 			case CSS_PROP_TRANSFORM:
 				if (value == TRANSFORM_SET)
 					offset += 6; /* 2 lengths, 2 scales */

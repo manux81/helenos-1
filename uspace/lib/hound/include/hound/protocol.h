@@ -88,6 +88,11 @@ errno_t hound_service_connect_source_sink(hound_sess_t *sess, const char *source
 errno_t hound_service_disconnect_source_sink(hound_sess_t *sess, const char *source,
     const char *sink);
 
+errno_t hound_service_get_volume(hound_sess_t *sess, const char *name,
+    unsigned *percent, bool *mute, unsigned *peak);
+errno_t hound_service_set_volume(hound_sess_t *sess, const char *name,
+    unsigned percent, bool mute);
+
 errno_t hound_service_stream_enter(async_exch_t *exch, hound_context_id_t id,
     int flags, pcm_format_t format, size_t bsize);
 errno_t hound_service_stream_drain(async_exch_t *exch);
@@ -112,6 +117,10 @@ typedef struct hound_server_iface {
 	errno_t (*connect)(void *, const char *, const char *);
 	/** Destroy connection between source and sink */
 	errno_t (*disconnect)(void *, const char *, const char *);
+	/** Get volume and the highest sample, all devices have an empty name */
+	errno_t (*get_volume)(void *, const char *, unsigned *, bool *, unsigned *);
+	/** Set volume */
+	errno_t (*set_volume)(void *, const char *, unsigned, bool);
 	/** Create new stream tied to the context */
 	errno_t (*add_stream)(void *, hound_context_id_t, int, pcm_format_t, size_t,
 	    void **);

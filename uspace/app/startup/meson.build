@@ -28,3 +28,9 @@
 
 deps = [ 'deskcfg', 'display', 'settings', 'wndmgt' ]
 src = files('main.c')
+
+installed_data += {
+	'src': 'data/startup.wav',
+	'name': 'startup.wav',
+	'dir': '/usr/share/sounds',
+}
