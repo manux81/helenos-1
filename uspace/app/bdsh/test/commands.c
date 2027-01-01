@@ -75,4 +75,25 @@ PCUT_TEST(alias_redefinition)
 	    "ls 'a b'; alias ls", 0, "first\nsecond a b\nls='echo second'\n");
 }
 
+PCUT_TEST(normal_nonzero_exit)
+{
+	check_command("lua -e 'print(\"different\") os.exit(1)'", 1,
+	    "different\n");
+	check_command("alias compare='lua -e \"os.exit(2)\"'; compare", 2, "");
+}
+
+PCUT_TEST(exit_status_conditions)
+{
+	check_command("lua -e 'os.exit(1)' && echo equal || echo different",
+	    0, "different\n");
+	check_command("lua -e 'os.exit(0)' && echo equal || echo different",
+	    0, "equal\n");
+}
+
+PCUT_TEST(nonzero_exit_in_pipeline)
+{
+	check_command("lua -e 'print(\"different\") os.exit(1)' | cat",
+	    0, "different\n");
+}
+
 PCUT_EXPORT(commands);

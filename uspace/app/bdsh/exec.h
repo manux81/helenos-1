@@ -34,6 +34,6 @@
 
 extern const char *search_dir[];
 
-extern unsigned int try_exec(char *, char **, iostate_t *);
+extern errno_t try_exec(char *, char **, iostate_t *, int *);
 
 #endif

@@ -88,7 +88,7 @@ int cmd_batch(char **argv, cliuser_t *usr)
 			continue_despite_errors = true;
 	}
 
-	errno_t rc = EOK;
+	int status = CMD_SUCCESS;
 	FILE *batch = fopen(argv[1], "r");
 	if (batch == NULL) {
 		printf("%s - Cannot open file %s\n", cmdname, argv[1]);
@@ -107,18 +107,18 @@ int cmd_batch(char **argv, cliuser_t *usr)
 				*cur = '\0';
 				if (cur == fusr.line) {
 					/* skip empty line */
-					rc = EOK;
+					status = CMD_SUCCESS;
 					free(cur);
 				} else {
 					printf(">%s\n", fusr.line);
-					rc = process_input(&fusr);
+					status = process_input(&fusr);
 					/* fusr->line was freed by process_input() */
-					if ((rc != EOK) && continue_despite_errors) {
+					if (status != CMD_SUCCESS && continue_despite_errors) {
 						/* Mute the error. */
-						rc = EOK;
+						status = CMD_SUCCESS;
 					}
 				}
-				if (rc == 0 && c != EOF) {
+				if (status == CMD_SUCCESS && c != EOF) {
 					fusr.line = malloc(INPUT_MAX + 1);
 					cur = fusr.line;
 					end = fusr.line + INPUT_MAX;
@@ -133,5 +133,5 @@ int cmd_batch(char **argv, cliuser_t *usr)
 		fclose(batch);
 	}
 
-	return CMD_SUCCESS;
+	return status;
 }

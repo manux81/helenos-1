@@ -41,7 +41,7 @@ typedef struct {
 	char *line;
 	char *cwd;
 	char *prompt;
-	errno_t lasterr;
+	int last_status;
 } cliuser_t;
 
 typedef struct {

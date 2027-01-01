@@ -168,7 +168,8 @@ static const char **script_args(const char *script, char **argv)
 	return args;
 }
 
-unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
+/** Return EOK for any normal exit. The command defines what its status means. */
+errno_t try_exec(char *cmd, char **argv, iostate_t *io, int *status)
 {
 	task_id_t tid;
 	task_wait_t twait;
@@ -177,14 +178,14 @@ unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
 	char *script = NULL;
 	const char **args = NULL;
 	errno_t rc;
-	int retval, i;
+	int i;
 	int file_handles[3] = { -1, -1, -1 };
 	FILE *files[3];
 
 	rc = find_command(cmd, &tmp);
 	if (rc != EOK) {
 		cli_error(CL_ENOMEM, "%s: failure executing find_command()", progname);
-		return 1;
+		return rc;
 	}
 
 	if (tmp == NULL) {
@@ -198,14 +199,14 @@ unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
 				free(args);
 				free(tmp);
 				free(script);
-				return 1;
+				return ENOMEM;
 			}
 		}
 	}
 
 	if (tmp == NULL) {
 		cli_error(CL_EEXEC, "%s: Command not found '%s'", progname, cmd);
-		return 1;
+		return ENOENT;
 	}
 
 	files[0] = io->stdin;
@@ -226,22 +227,18 @@ unsigned int try_exec(char *cmd, char **argv, iostate_t *io)
 	if (rc != EOK) {
 		cli_error(CL_EEXEC, "%s: Cannot spawn `%s' (%s)", progname, cmd,
 		    str_error(rc));
-		return 1;
+		return rc;
 	}
 
-	rc = task_wait(&twait, &texit, &retval);
+	rc = task_wait(&twait, &texit, status);
 	if (rc != EOK) {
 		printf("%s: Failed waiting for command (%s)\n", progname,
 		    str_error(rc));
-		return 1;
+		return rc;
 	} else if (texit != TASK_EXIT_NORMAL) {
 		printf("%s: Command failed (unexpectedly terminated)\n", progname);
-		return 1;
-	} else if (retval != 0) {
-		printf("%s: Command failed (exit code %d)\n",
-		    progname, retval);
-		return 1;
+		return EIO;
 	}
 
-	return 0;
+	return EOK;
 }
