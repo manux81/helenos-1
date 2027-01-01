@@ -1,0 +1,1068 @@
+diff --git a/uspace/lib/netsurf/content/handlers/html/box.h b/uspace/lib/netsurf/content/handlers/html/box.h
+index 62f679360..2aecdd7ee 100644
+--- a/uspace/lib/netsurf/content/handlers/html/box.h
++++ b/uspace/lib/netsurf/content/handlers/html/box.h
+@@ -88,7 +88,8 @@ typedef enum {
+ 	REPLACE_DIM = 1 << 9,	/* replaced element has given dimensions */
+ 	IFRAME      = 1 << 10,	/* box contains an iframe */
+ 	CONVERT_CHILDREN = 1 << 11,  /* wanted children converting */
+-	IS_REPLACED = 1 << 12	/* box is a replaced element */
++	IS_REPLACED = 1 << 12,	/* box is a replaced element */
++	IS_FIXED    = 1 << 13	/* box stays where it is in the window */
+ } box_flags;
+ 
+ 
+@@ -457,6 +458,20 @@ struct box {
+ 	 */
+ 	struct browser_window *iframe;
+ 
++
++	/**
++	 * Next box which stays in its place in the window while the page is
++	 * scrolled. The list starts at the root box.
++	 */
++	struct box *next_fixed;
++
++	/**
++	 * Place of such a box in the window, AUTO before the layout if
++	 * it is where it would be without its position.
++	 */
++	int fixed_x;
++	int fixed_y;
++
+ };
+ 
+ 
+diff --git a/uspace/lib/netsurf/content/handlers/html/box_construct.c b/uspace/lib/netsurf/content/handlers/html/box_construct.c
+index 581154835..d7bb12e76 100644
+--- a/uspace/lib/netsurf/content/handlers/html/box_construct.c
++++ b/uspace/lib/netsurf/content/handlers/html/box_construct.c
+@@ -259,6 +259,7 @@ box_get_style(html_content *c,
+ 	css_stylesheet *inline_style = NULL;
+ 	css_select_results *styles;
+ 	nscss_select_ctx ctx;
++	css_unit_ctx units = c->unit_len_ctx;
+ 
+ 	/* Firstly, construct inline stylesheet, if any */
+ 	if (nsoption_bool(author_level_css)) {
+@@ -295,8 +296,8 @@ box_get_style(html_content *c,
+ 	nscss_forget_node(n);
+ 
+ 	/* Select style for element */
+-	styles = nscss_get_style(&ctx, n, &c->media, &c->unit_len_ctx,
+-			inline_style);
++	units.root_style = root_style;
++	styles = nscss_get_style(&ctx, n, &c->media, &units, inline_style);
+ 
+ 	/* No longer need inline style */
+ 	if (inline_style != NULL)
+diff --git a/uspace/lib/netsurf/content/handlers/html/box_inspect.c b/uspace/lib/netsurf/content/handlers/html/box_inspect.c
+index da5bdb917..9f9e9046c 100644
+--- a/uspace/lib/netsurf/content/handlers/html/box_inspect.c
++++ b/uspace/lib/netsurf/content/handlers/html/box_inspect.c
+@@ -667,6 +667,23 @@ bool html_box_is_flat(const struct box *box)
+ }
+ 
+ 
++/* Exported function documented in html/box.h */
++int32_t html_box_fixed_z_index(const struct box *box)
++{
++	int32_t z_index = 0;
++
++	for (; box != NULL; box = box->parent) {
++		int32_t around = html_box_z_index(box);
++
++		if (around != 0) {
++			z_index = around;
++		}
++	}
++
++	return z_index;
++}
++
++
+ /** Does the pointer go through the box? What is in it can still be hit,
+  * also when the box is hidden. */
+ static bool box_ignores_pointer(const struct box *box)
+@@ -744,7 +761,8 @@ box_find_hit(const css_unit_ctx *unit_len_ctx, struct box_hit *hit,
+ 	x += scrollbar_get_offset(box->scroll_x);
+ 	y += scrollbar_get_offset(box->scroll_y);
+ 	for (struct box *c = box->children; c != NULL; c = c->next) {
+-		if (!box_is_float(c)) {
++		if (!box_is_float(c) && ((c->flags & IS_FIXED) == 0 ||
++				html_box_fixed_z_index(c) < 0)) {
+ 			box_find_hit(unit_len_ctx, context, c,
+ 					x - c->x, y - c->y);
+ 		}
+@@ -772,6 +790,39 @@ box_find_hit(const css_unit_ctx *unit_len_ctx, struct box_hit *hit,
+ }
+ 
+ 
++/** Find the box drawn last at a point of those which are fixed. */
++static void box_find_fixed_hit(const css_unit_ctx *unit_len_ctx,
++		struct box_hit *hit, struct box *root, int x, int y)
++{
++	for (struct box *f = root->next_fixed; f != NULL; f = f->next_fixed) {
++		struct box_hit inner = { NULL, NULL, 0 };
++		int32_t z_index = html_box_fixed_z_index(f);
++		const struct box *around = f->parent;
++		struct box *found;
++		int fx, fy;
++
++		while (around != NULL && box_is_drawn(around)) {
++			around = around->parent;
++		}
++		if (z_index < 0 || around != NULL) {
++			continue;
++		}
++		box_coords(f, &fx, &fy);
++		box_find_hit(unit_len_ctx, &inner, f, x - fx, y - fy);
++		found = inner.stacked != NULL ? inner.stacked : inner.flat;
++		if (found == NULL) {
++			continue;
++		}
++		if (z_index == 0) {
++			hit->flat = found;
++		} else if (hit->stacked == NULL || z_index >= hit->z_index) {
++			hit->stacked = found;
++			hit->z_index = z_index;
++		}
++	}
++}
++
++
+ /** Is a box the other one or is it around it? */
+ static bool box_is_around(const struct box *box, const struct box *inner)
+ {
+@@ -792,6 +843,8 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
+ {
+ 	/* It covers others while a point is looked for from the root */
+ 	static struct box *top;
++	/* The fixed one around it, it can be outside of its parents */
++	static struct box *fixed;
+ 	bool skip_children;
+ 	bool physically;
+ 
+@@ -801,12 +854,23 @@ box_at_point(const css_unit_ctx *unit_len_ctx,
+ 		struct box_hit hit = { NULL, NULL, 0 };
+ 
+ 		box_find_hit(unit_len_ctx, &hit, box, x - *box_x, y - *box_y);
++		box_find_fixed_hit(unit_len_ctx, &hit, box,
++				x - *box_x + box->x, y - *box_y + box->y);
+ 		top = hit.stacked != NULL ? hit.stacked : hit.flat;
++		fixed = top;
++		while (fixed != NULL && (fixed->flags & IS_FIXED) == 0) {
++			fixed = fixed->parent;
++		}
+ 	}
+ 
+ 	skip_children = false;
+ 	while ((box = box_next_xy(box, box_x, box_y, skip_children))) {
+-		if (box_is_around(box, top) &&
++		if (fixed != NULL && box != fixed &&
++		    box_is_around(box, fixed)) {
++			*box_x -= scrollbar_get_offset(box->scroll_x);
++			*box_y -= scrollbar_get_offset(box->scroll_y);
++			skip_children = false;
++		} else if (box_is_around(box, top) &&
+ 		    box_contains_point(unit_len_ctx, box, x - *box_x, y - *box_y,
+ 				       &physically)) {
+ 			*box_x -= scrollbar_get_offset(box->scroll_x);
+diff --git a/uspace/lib/netsurf/content/handlers/html/box_inspect.h b/uspace/lib/netsurf/content/handlers/html/box_inspect.h
+index a39678a19..1baafe599 100644
+--- a/uspace/lib/netsurf/content/handlers/html/box_inspect.h
++++ b/uspace/lib/netsurf/content/handlers/html/box_inspect.h
+@@ -61,6 +61,14 @@ bool html_box_transform(const struct box *box,
+  */
+ bool html_box_is_flat(const struct box *box);
+ 
++/**
++ * Get how a fixed box is ordered with others in the window.
++ *
++ * \param box  Box from the list of fixed ones
++ * \return z-index of the box or of what is around it
++ */
++int32_t html_box_fixed_z_index(const struct box *box);
++
+ /**
+  * Find the absolute coordinates of a box.
+  *
+diff --git a/uspace/lib/netsurf/content/handlers/html/box_manipulate.c b/uspace/lib/netsurf/content/handlers/html/box_manipulate.c
+index e62318d4e..657099488 100644
+--- a/uspace/lib/netsurf/content/handlers/html/box_manipulate.c
++++ b/uspace/lib/netsurf/content/handlers/html/box_manipulate.c
+@@ -164,6 +164,8 @@ box_create(css_select_results *styles,
+ 	box->object = NULL;
+ 	box->object_params = NULL;
+ 	box->iframe = NULL;
++	box->next_fixed = NULL;
++	box->fixed_x = box->fixed_y = 0;
+ 	box->node = NULL;
+ 
+ 	return box;
+diff --git a/uspace/lib/netsurf/content/handlers/html/box_special.c b/uspace/lib/netsurf/content/handlers/html/box_special.c
+index 9de69668c..e253f8e56 100644
+--- a/uspace/lib/netsurf/content/handlers/html/box_special.c
++++ b/uspace/lib/netsurf/content/handlers/html/box_special.c
+@@ -1898,6 +1898,57 @@ box_svg(dom_node *n,
+  */
+ 
+ 
++/** Is an element a video? */
++static bool
++is_video(dom_node *n)
++{
++	dom_string *name = NULL;
++	bool result;
++
++	if (dom_node_get_node_name(n, &name) != DOM_NO_ERR || name == NULL) {
++		return false;
++	}
++	result = strcasecmp(dom_string_data(name), "video") == 0;
++	dom_string_unref(name);
++
++	return result;
++}
++
++
++/**
++ * Video, it is not played. Its picture is shown, or a dark place.
++ */
++static bool
++box_video(dom_node *n,
++	  html_content *content,
++	  struct box *box,
++	  bool *convert_children)
++{
++	char *poster = NULL;
++	nsurl *url = NULL;
++	bool ok;
++
++	*convert_children = false;
++	if (box->style == NULL || ns_computed_display(box->style,
++			box_is_root(n)) == CSS_DISPLAY_NONE) {
++		return true;
++	}
++	if (!box_get_attribute(n, "poster", content->bctx, &poster)) {
++		return false;
++	}
++	if (poster == NULL || poster[0] == '\0' ||
++			nsurl_join(content->base_url, poster, &url) !=
++			NSERROR_OK) {
++		return true;
++	}
++	box->flags |= IS_REPLACED;
++	ok = html_fetch_object(content, url, box, image_types, false);
++	nsurl_unref(url);
++
++	return ok;
++}
++
++
+ /* exported interface documented in html/box_special.h */
+ bool
+ convert_special_elements(dom_node *node,
+@@ -1981,6 +2032,11 @@ convert_special_elements(dom_node *node,
+ 					convert_children);
+ 			break;
+ 		}
++		if (is_video(node)) {
++			res = box_video(node, content, box,
++					convert_children);
++			break;
++		}
+ 		res = true;
+ 	}
+ 
+diff --git a/uspace/lib/netsurf/content/handlers/html/html.c b/uspace/lib/netsurf/content/handlers/html/html.c
+index faa6d8095..f4d3ed441 100644
+--- a/uspace/lib/netsurf/content/handlers/html/html.c
++++ b/uspace/lib/netsurf/content/handlers/html/html.c
+@@ -48,6 +48,7 @@
+ #include "netsurf/keypress.h"
+ #include "netsurf/layout.h"
+ #include "netsurf/misc.h"
++#include "netsurf/window.h"
+ #include "content/hlcache.h"
+ #include "content/content_factory.h"
+ #include "content/textsearch.h"
+@@ -1052,6 +1053,64 @@ static void html_stop(struct content *c)
+ }
+ 
+ 
++/* exported function documented in html/private.h */
++void html_place_fixed(html_content *htmlc)
++{
++	struct browser_window *bw = htmlc->bw;
++	int scroll_x = 0, scroll_y = 0;
++
++	if (htmlc->layout == NULL || htmlc->layout->next_fixed == NULL) {
++		return;
++	}
++	if (bw != NULL && bw->window != NULL) {
++		(void) guit->window->get_scroll(bw->window, &scroll_x,
++				&scroll_y);
++	} else if (bw != NULL) {
++		scroll_x = scrollbar_get_offset(bw->scroll_x);
++		scroll_y = scrollbar_get_offset(bw->scroll_y);
++	}
++
++	for (struct box *f = htmlc->layout->next_fixed; f != NULL;
++			f = f->next_fixed) {
++		int x, y;
++
++		box_coords(f, &x, &y);
++		f->x += f->fixed_x + scroll_x - x;
++		f->y += f->fixed_y + scroll_y - y;
++	}
++}
++
++
++/* documented in netsurf_port.h */
++bool port_fixed_area(struct browser_window *bw, unsigned index,
++		struct rect *area)
++{
++	html_content *htmlc;
++	struct box *f;
++
++	if (bw == NULL || bw->current_content == NULL ||
++			content_get_type(bw->current_content) != CONTENT_HTML) {
++		return false;
++	}
++	htmlc = (html_content *) hlcache_handle_get_content(
++			bw->current_content);
++	f = htmlc->layout != NULL ? htmlc->layout->next_fixed : NULL;
++	while (f != NULL && index-- > 0) {
++		f = f->next_fixed;
++	}
++	if (f == NULL) {
++		return false;
++	}
++
++	/* With shadows */
++	area->x0 = f->fixed_x + f->descendant_x0 - 32;
++	area->y0 = f->fixed_y + f->descendant_y0 - 32;
++	area->x1 = f->fixed_x + f->descendant_x1 + 32;
++	area->y1 = f->fixed_y + f->descendant_y1 + 32;
++	return true;
++}
++
++
+ /* exported function documented in html/private.h */
+ void html_layout(html_content *htmlc, int width, int height)
+ {
+@@ -1059,6 +1118,8 @@ void html_layout(html_content *htmlc, int width, int height)
+ 	struct box *layout;
+ 
+ 	htmlc->reflowing = true;
++	htmlc->window_width = width;
++	htmlc->window_height = height;
+ 
+ 	htmlc->unit_len_ctx.viewport_width = css_unit_device2css_px(
+ 			INTTOFIX(width), htmlc->unit_len_ctx.device_dpi);
+@@ -1087,6 +1148,7 @@ void html_layout(html_content *htmlc, int width, int height)
+ 
+ 	htmlc->reflowing = false;
+ 	htmlc->had_initial_layout = true;
++	html_place_fixed(htmlc);
+ }
+ 
+ 
+@@ -1165,6 +1227,7 @@ void port_scrolled(struct browser_window *bw)
+ 	}
+ 	htmlc = (html_content *) hlcache_handle_get_content(
+ 			bw->current_content);
++	html_place_fixed(htmlc);
+ 	js_post_event(htmlc->jsthread, (dom_node *) htmlc->document, "scroll",
+ 			NULL);
+ }
+diff --git a/uspace/lib/netsurf/content/handlers/html/layout.c b/uspace/lib/netsurf/content/handlers/html/layout.c
+index e6d073283..034b522a0 100644
+--- a/uspace/lib/netsurf/content/handlers/html/layout.c
++++ b/uspace/lib/netsurf/content/handlers/html/layout.c
+@@ -5065,6 +5065,73 @@ layout_absolute(struct box *box,
+ }
+ 
+ 
++/**
++ * Does a box stay in its place when the page is scrolled?
++ *
++ * It does not if something around it is transformed.
++ */
++static bool layout_is_fixed(const struct box *box)
++{
++	if (box->style == NULL || box->type == BOX_TEXT ||
++			box->type == BOX_INLINE ||
++			box->type == BOX_INLINE_END || box->type == BOX_BR ||
++			css_computed_position(box->style) !=
++			CSS_POSITION_FIXED)
++		return false;
++
++	for (box = box->parent; box != NULL; box = box->parent) {
++		if (html_box_transform(box, NULL, NULL, NULL))
++			return false;
++	}
++
++	return true;
++}
++
++
++/**
++ * Layout a box which is positioned in the window.
++ *
++ * \param  box      box to layout
++ * \param  cx       position of its parent in the containing block
++ * \param  cy       position of its parent in the containing block
++ * \param  content  content of the box
++ * \return  true on success, false on memory exhaustion
++ */
++static bool layout_fixed(struct box *box, int cx, int cy,
++		html_content *content)
++{
++	struct box window = *content->layout;
++	css_fixed length = 0;
++	css_unit unit = CSS_UNIT_PX;
++
++	window.parent = NULL;
++	window.x = window.y = 0;
++	window.width = content->window_width;
++	window.height = content->window_height;
++	for (int i = 0; i < 4; i++) {
++		window.padding[i] = window.margin[i] = 0;
++		window.border[i].width = 0;
++	}
++
++	if (!layout_absolute(box, &window, cx, cy, content))
++		return false;
++
++	/* The parent can still be moved, so the place is used after that */
++	box->fixed_x = box->x + cx;
++	box->fixed_y = box->y + cy;
++	if (css_computed_left(box->style, &length, &unit) == CSS_LEFT_AUTO &&
++			css_computed_right(box->style, &length, &unit) ==
++			CSS_RIGHT_AUTO)
++		box->fixed_x = AUTO;
++	if (css_computed_top(box->style, &length, &unit) == CSS_TOP_AUTO &&
++			css_computed_bottom(box->style, &length, &unit) ==
++			CSS_BOTTOM_AUTO)
++		box->fixed_y = AUTO;
++
++	return true;
++}
++
++
+ /**
+  * Recursively layout and position absolutely positioned boxes.
+  *
+@@ -5092,9 +5159,13 @@ layout_position_absolute(struct box *box,
+ 						CSS_POSITION_ABSOLUTE ||
+ 				 css_computed_position(c->style) ==
+ 						CSS_POSITION_FIXED)) {
+-			if (!layout_absolute(c, containing_block,
+-					cx, cy, content))
++			if (layout_is_fixed(c)) {
++				if (!layout_fixed(c, cx, cy, content))
++					return false;
++			} else if (!layout_absolute(c, containing_block,
++					cx, cy, content)) {
+ 				return false;
++			}
+ 			if (!layout_position_absolute(c, c, 0, 0, content))
+ 				return false;
+ 		} else if ((c->style && css_computed_position(c->style) ==
+@@ -5450,6 +5521,53 @@ static void layout_transform(const css_unit_ctx *unit_len_ctx,
+ 	}
+ }
+ 
++/**
++ * Move fixed boxes to their places in the window and make a list of them.
++ *
++ * \param content  Content with the boxes
++ * \param root     Box whose descendants are moved
++ * \param inside   Is there a fixed box around the root?
++ * \param last     Last box of the list
++ * \return the last box of the list
++ */
++static struct box *layout_place_fixed(html_content *content,
++		struct box *root, bool inside, struct box *last)
++{
++	for (struct box *box = root->children; box != NULL; box = box->next) {
++		bool fixed = layout_is_fixed(box);
++
++		box->flags &= ~IS_FIXED;
++		box->next_fixed = NULL;
++		if (fixed) {
++			int x, y;
++			int move_x = 0, move_y = 0;
++
++			(void) html_box_transform(box, &content->unit_len_ctx,
++					&move_x, &move_y);
++			box_coords(box, &x, &y);
++			if (box->fixed_x == AUTO)
++				box->fixed_x = x;
++			else
++				box->fixed_x += move_x;
++			if (box->fixed_y == AUTO)
++				box->fixed_y = y;
++			else
++				box->fixed_y += move_y;
++			box->x += box->fixed_x - x;
++			box->y += box->fixed_y - y;
++			if (!inside) {
++				box->flags |= IS_FIXED;
++				last->next_fixed = box;
++				last = box;
++			}
++		}
++		last = layout_place_fixed(content, box, inside || fixed, last);
++	}
++
++	return last;
++}
++
++
+ /**
+  * Recursively calculate the descendant_[xy][01] values for a laid-out box tree
+  * and inform iframe browser windows of their size and position.
+@@ -5528,6 +5646,10 @@ static void layout_calculate_descendant_bboxes(
+ 				CSS_OVERFLOW_HIDDEN)
+ 			continue;
+ 
++		/* It is not a part of the page under it */
++		if (child->flags & IS_FIXED)
++			continue;
++
+ 		layout_update_descendant_bbox(unit_len_ctx, box, child, 0, 0);
+ 	}
+ 
+@@ -5600,6 +5722,9 @@ bool layout_document(html_content *content, int width, int height)
+ 
+ 	layout_transform(&content->unit_len_ctx, doc);
+ 
++	doc->next_fixed = NULL;
++	(void) layout_place_fixed(content, doc, false, doc);
++
+ 	layout_calculate_descendant_bboxes(&content->unit_len_ctx, doc);
+ 
+ 	return ret;
+diff --git a/uspace/lib/netsurf/content/handlers/html/paint.c b/uspace/lib/netsurf/content/handlers/html/paint.c
+index 20f27b74d..33f989dd3 100644
+--- a/uspace/lib/netsurf/content/handlers/html/paint.c
++++ b/uspace/lib/netsurf/content/handlers/html/paint.c
+@@ -99,14 +99,24 @@ static float get_length(const char **text, const struct units *u, float all)
+ 	*text = unit != '\0' ? end + 1 : end;
+ 	switch (unit) {
+ 	case 'e':
+-		return value * u->em * u->scale;
++		value *= u->em * u->scale;
++		break;
+ 	case 'r':
+-		return value * u->rem * u->scale;
++		value *= u->rem * u->scale;
++		break;
+ 	case '%':
+-		return value * all / 100;
++		value *= all / 100;
++		break;
+ 	default:
+-		return value * u->scale;
++		value *= u->scale;
+ 	}
++	/* Parts of a sum */
++	if (**text == '&') {
++		(*text)++;
++		value += get_length(text, u, all);
++	}
++
++	return value;
+ }
+ 
+ static uint32_t get_color(const char **text, const struct units *u)
+@@ -353,6 +363,105 @@ static void get_gradient(const char *text, const struct units *u,
+ 		get_stops(stops, u, length, g);
+ }
+ 
++/** Draw a layer of a background
++ *
++ * A layer with its own size ends by "@", is it there only once, its position
++ * and its size.
++ */
++static void paint_layer(const char *text, const struct units *u,
++		const struct rect *r, const float radii[8],
++		const struct redraw_context *ctx)
++{
++	const char *end = strchr(text, '|');
++	const char *place = strchr(text, '@');
++	const int all[2] = { r->x1 - r->x0, r->y1 - r->y0 };
++	float position[2], size[2];
++	const char *positions[2];
++	struct rect tile = *r;
++	port_gradient_t g;
++	void *corners = NULL;
++	int from[2];
++	bool once;
++
++	if (place == NULL || (end != NULL && place > end)) {
++		get_gradient(text, u, r, &g);
++		if (g.count > 0)
++			port_paint.fill(ctx, r, radii, 0, &g);
++		return;
++	}
++
++	place++;
++	once = *place++ == '1';
++	for (int i = 0; i < 2; i++) {
++		place++;
++		positions[i] = place;
++		(void) get_length(&place, u, 0);
++	}
++	for (int i = 0; i < 2; i++) {
++		place++;
++		if (*place == '-') {
++			size[i] = all[i];
++			place++;
++		} else {
++			size[i] = get_length(&place, u, all[i]);
++		}
++		size[i] = floorf(size[i] + 0.5f);
++		if (size[i] < 1)
++			return;
++		position[i] = get_length(&positions[i], u, all[i] - size[i]);
++		from[i] = floorf(position[i] + 0.5f);
++		/* The first one starts before the area */
++		if (!once && from[i] > 0)
++			from[i] -= ceilf(from[i] / size[i]) * size[i];
++		if (!once && from[i] + size[i] <= 0)
++			from[i] += floorf(-from[i] / size[i]) * size[i];
++	}
++
++	/* One covers it */
++	if (from[0] <= 0 && from[1] <= 0 && from[0] + size[0] >= all[0] &&
++			from[1] + size[1] >= all[1]) {
++		tile.x0 = r->x0 + from[0];
++		tile.y0 = r->y0 + from[1];
++		tile.x1 = tile.x0 + size[0];
++		tile.y1 = tile.y0 + size[1];
++		get_gradient(text, u, &tile, &g);
++		if (g.count > 0)
++			port_paint.fill(ctx, r, radii, 0, &g);
++		return;
++	}
++
++	/* Too many small ones would take a long time */
++	if (!once && (all[0] / size[0]) * (all[1] / size[1]) > 4000)
++		return;
++	if (port_paint.corners_start != NULL)
++		corners = port_paint.corners_start(ctx, r, radii);
++	for (int y = from[1]; y < all[1]; y += size[1]) {
++		for (int x = from[0]; x < all[0]; x += size[0]) {
++			static const float flat[8];
++			struct rect part;
++
++			tile.x0 = r->x0 + x;
++			tile.y0 = r->y0 + y;
++			tile.x1 = tile.x0 + size[0];
++			tile.y1 = tile.y0 + size[1];
++			part.x0 = max(tile.x0, r->x0);
++			part.y0 = max(tile.y0, r->y0);
++			part.x1 = min(tile.x1, r->x1);
++			part.y1 = min(tile.y1, r->y1);
++			get_gradient(text, u, &tile, &g);
++			if (g.count > 0 && part.x0 < part.x1 &&
++					part.y0 < part.y1)
++				port_paint.fill(ctx, &part, flat, 0, &g);
++			if (once)
++				break;
++		}
++		if (once)
++			break;
++	}
++	if (corners != NULL && port_paint.corners_end != NULL)
++		port_paint.corners_end(ctx, corners);
++}
++
+ /* documented in paint.h */
+ void html_paint_background(const css_computed_style *style,
+ 		const css_unit_ctx *u, const struct rect *r,
+@@ -375,13 +484,8 @@ void html_paint_background(const css_computed_style *style,
+ 		if (text != NULL)
+ 			text++;
+ 	}
+-	while (count-- > 0) {
+-		port_gradient_t g;
+-
+-		get_gradient(layers[count], &units, r, &g);
+-		if (g.count > 0)
+-			port_paint.fill(ctx, r, radii, 0, &g);
+-	}
++	while (count-- > 0)
++		paint_layer(layers[count], &units, r, radii, ctx);
+ }
+ 
+ /* documented in paint.h */
+diff --git a/uspace/lib/netsurf/content/handlers/html/private.h b/uspace/lib/netsurf/content/handlers/html/private.h
+index c40d336fd..cec041042 100644
+--- a/uspace/lib/netsurf/content/handlers/html/private.h
++++ b/uspace/lib/netsurf/content/handlers/html/private.h
+@@ -124,6 +124,10 @@ typedef struct html_content {
+ 	/** Whether an initial layout has been done */
+ 	bool had_initial_layout;
+ 
++	/** Size of the window in the last layout */
++	int window_width;
++	int window_height;
++
+ 	/** Whether scripts are enabled for this content */
+ 	bool enable_scripting;
+ 
+@@ -285,6 +289,12 @@ void html_get_dimensions(html_content *htmlc);
+ void html_layout(html_content *htmlc, int width, int height);
+ 
+ 
++/**
++ * Move boxes which stay in the window to where it is scrolled.
++ */
++void html_place_fixed(html_content *htmlc);
++
++
+ /**
+  * Complete conversion of an HTML document
+  *
+diff --git a/uspace/lib/netsurf/content/handlers/html/redraw.c b/uspace/lib/netsurf/content/handlers/html/redraw.c
+index 26f61e2cc..386dadfbd 100644
+--- a/uspace/lib/netsurf/content/handlers/html/redraw.c
++++ b/uspace/lib/netsurf/content/handlers/html/redraw.c
+@@ -1460,6 +1460,51 @@ static int html_box_opacity(const struct box *box)
+ 	return min(max(FIXTOINT(opacity * 256), 0), 256);
+ }
+ 
++/** Remember a box which is drawn later in the stacking context */
++static bool html_redraw_add_stacked(const struct stacked_box *s)
++{
++	if (stacking->count == stacking->allocated) {
++		size_t n = stacking->allocated * 2 + 16;
++		struct stacked_box *more = realloc(stacking->boxes,
++				n * sizeof(*more));
++
++		if (more == NULL)
++			return false;
++		stacking->boxes = more;
++		stacking->allocated = n;
++	}
++	stacking->boxes[stacking->count++] = *s;
++	return true;
++}
++
++/** Add boxes which stay in the window, nothing around clips them
++ *
++ * \param root  Root box of the page
++ */
++static bool html_redraw_add_fixed(const struct stacked_box *root)
++{
++	for (struct box *f = root->box->next_fixed; f != NULL;
++			f = f->next_fixed) {
++		struct stacked_box s = *root;
++		int x, y;
++
++		s.box = f;
++		s.z_index = html_box_fixed_z_index(f);
++		s.opacity = html_box_opacity(f);
++		for (const struct box *b = f->parent; b != NULL;
++				b = b->parent)
++			s.opacity = s.opacity * html_box_opacity(b) / 256;
++		if (s.z_index < 0 || s.opacity == 0)
++			continue;
++		box_coords(f, &x, &y);
++		s.x_parent = root->x_parent + x - f->x;
++		s.y_parent = root->y_parent + y - f->y;
++		if (!html_redraw_add_stacked(&s))
++			return false;
++	}
++	return true;
++}
++
+ /** Draw a box with its own stacking context */
+ static bool html_redraw_box_stack(const html_content *html,
+ 		const struct stacked_box *s, float scale,
+@@ -1496,6 +1541,9 @@ static bool html_redraw_box_stack(const html_content *html,
+ 	result = html_redraw_box_now(html, s->box, s->x_parent, s->y_parent,
+ 			&s->clip, scale, s->background_colour, ctx);
+ 
++	if (result && s->box->parent == NULL)
++		result = html_redraw_add_fixed(s);
++
+ 	/* From the lowest, equal ones in the order of the document */
+ 	while (result && context.count > 0) {
+ 		struct stacked_box next;
+@@ -1560,20 +1608,12 @@ bool html_redraw_box(const html_content *html, struct box *box,
+ 	if (opacity == 0)
+ 		return true;
+ 
+-	if (stacking != NULL && s.z_index > 0) {
+-		if (stacking->count == stacking->allocated) {
+-			size_t n = stacking->allocated * 2 + 16;
+-			struct stacked_box *more = realloc(stacking->boxes,
+-					n * sizeof(*more));
+-
+-			if (more == NULL)
+-				return false;
+-			stacking->boxes = more;
+-			stacking->allocated = n;
+-		}
+-		stacking->boxes[stacking->count++] = s;
++	/* It is drawn with the window, unless it is under the page */
++	if ((box->flags & IS_FIXED) && html_box_fixed_z_index(box) >= 0)
+ 		return true;
+-	}
++
++	if (stacking != NULL && s.z_index > 0)
++		return html_redraw_add_stacked(&s);
+ 
+ 	if (stacking == NULL || opacity != 256 || html_box_is_stacking(box))
+ 		return html_redraw_box_stack(html, &s, scale, ctx);
+@@ -2378,6 +2418,7 @@ bool html_redraw(struct content *c, struct content_redraw_data *data,
+ 
+ 	box = html->layout;
+ 	assert(box);
++	html_place_fixed(html);
+ 
+ 	/* The select menu needs special treating because, when opened, it
+ 	 * reaches beyond its layout box.
+diff --git a/uspace/lib/netsurf/generated/default.css b/uspace/lib/netsurf/generated/default.css
+index fa47c76ff..dd2430435 100644
+--- a/uspace/lib/netsurf/generated/default.css
++++ b/uspace/lib/netsurf/generated/default.css
+@@ -109,6 +109,10 @@ noframes { display: none; }
+ 
+ iframe { width: 19em; height: 10em; }
+ 
++/* Videos are not played, text over them is usually white */
++video { display: inline-block; width: 300px; height: 150px;
++	background-color: #1d1d1f; }
++
+ form { display: block; }
+ 
+ input, button { background-color: #fff; color: #000; text-align: left;
+diff --git a/uspace/lib/nscss/src/parse/properties/paint.c b/uspace/lib/nscss/src/parse/properties/paint.c
+index 24658f7a9..647f6f7dc 100644
+--- a/uspace/lib/nscss/src/parse/properties/paint.c
++++ b/uspace/lib/nscss/src/parse/properties/paint.c
+@@ -638,11 +638,144 @@ static void parse_gradient(css_language *c, const parserutils_vector *vector,
+ 	}
+ }
+ 
++/** Place and size of one layer of a background */
++struct place {
++	struct text position[2];
++	struct text size[2];
++	int positions;
++	int sizes;
++	bool after_slash;
++	bool once;
++};
++
++/** Add a length or a sum of lengths in calc()
++ *
++ * \return false if it is something else, nothing is read then
++ */
++static bool add_sum(css_language *c, const parserutils_vector *vector,
++		int32_t *ctx, struct text *t)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	int32_t pos = *ctx;
++	struct text sum = { .size = 0 };
++	css_fixed value;
++	uint32_t unit;
++	bool minus = false;
++
++	if (token == NULL) {
++		return false;
++	}
++	if (!css__is_calc(token)) {
++		if (css__parse_unit_specifier(c, vector, &pos, UNIT_PX,
++				&value, &unit) != CSS_OK ||
++				!add_length(&sum, value, unit)) {
++			return false;
++		}
++		*ctx = pos;
++		add(t, "%s", sum.data);
++		return true;
++	}
++
++	parserutils_vector_iterate(vector, &pos);
++	while (true) {
++		consumeWhitespace(vector, &pos);
++		if (css__parse_unit_specifier(c, vector, &pos, UNIT_PX,
++				&value, &unit) != CSS_OK) {
++			return false;
++		}
++		if (sum.size > 0) {
++			add(&sum, "&");
++		}
++		if (!add_length(&sum, minus ? -value : value, unit)) {
++			return false;
++		}
++		consumeWhitespace(vector, &pos);
++		token = parserutils_vector_iterate(vector, &pos);
++		if (token != NULL && tokenIsChar(token, ')')) {
++			break;
++		}
++		if (token == NULL || (!tokenIsChar(token, '+') &&
++				!tokenIsChar(token, '-'))) {
++			return false;
++		}
++		minus = tokenIsChar(token, '-');
++	}
++	*ctx = pos;
++	add(t, "%s", sum.data);
++
++	return true;
++}
++
++/** Read a part of the place of a layer, false if it is something else */
++static bool parse_layer_place(css_language *c,
++		const parserutils_vector *vector, int32_t *ctx, struct place *place)
++{
++	const css_token *token = parserutils_vector_peek(vector, *ctx);
++	struct text length = { .size = 0 };
++
++	if (tokenIsChar(token, '/')) {
++		place->after_slash = true;
++		parserutils_vector_iterate(vector, ctx);
++		return true;
++	}
++	if (css__ident_is(token, "no-repeat")) {
++		place->once = true;
++	} else if (css__ident_is(token, "auto") && place->sizes < 2) {
++		place->sizes++;
++	} else if (css__ident_is(token, "left") ||
++			css__ident_is(token, "right")) {
++		place->position[0].size = 0;
++		add(&place->position[0], "%d%%",
++				css__ident_is(token, "right") ? 100 : 0);
++		place->positions = 1;
++	} else if (css__ident_is(token, "top") ||
++			css__ident_is(token, "bottom")) {
++		place->position[1].size = 0;
++		add(&place->position[1], "%d%%",
++				css__ident_is(token, "bottom") ? 100 : 0);
++	} else if (css__ident_is(token, "center")) {
++		place->positions++;
++	} else if (add_sum(c, vector, ctx, &length)) {
++		struct text *t = place->after_slash ? place->size :
++				place->position;
++		int *count = place->after_slash ? &place->sizes :
++				&place->positions;
++
++		if (*count < 2) {
++			t[*count].size = 0;
++			add(&t[(*count)++], "%s", length.data);
++		}
++		return true;
++	} else {
++		return false;
++	}
++	parserutils_vector_iterate(vector, ctx);
++
++	return true;
++}
++
++/** Add what was read by parse_layer_place() to a layer */
++static void add_layer_place(const struct place *place, struct text *t)
++{
++	if (place->sizes == 0) {
++		return;
++	}
++	add(t, "@%s", place->once ? "1" : "0");
++	for (int i = 0; i < 2; i++) {
++		/* What is not given is in the middle, if the other one is */
++		add(t, " %s", place->position[i].size > 0 ?
++				place->position[i].data :
++				place->positions > 0 ? "50%" : "0%");
++	}
++	for (int i = 0; i < 2; i++) {
++		add(t, " %s", place->size[i].size > 0 ?
++				place->size[i].data : "-");
++	}
++}
++
+ /**
+  * Read a background with gradients.
+  *
+- * Positions, sizes and repeating of gradients are ignored. Those which have a
+- * size are usually small patterns, they are left out.
+  *
+  * \param c            Parsing context
+  * \param vector       Vector of tokens to process
+@@ -663,7 +796,7 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
+ 	uint32_t number;
+ 	int32_t pos = *ctx;
+ 	bool found = false;
+-	bool sized = false;
++	struct place place = { .positions = 0 };
+ 
+ 	*color_value = BACKGROUND_COLOR_TRANSPARENT;
+ 	*color = 0;
+@@ -679,13 +812,16 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
+ 		if (token == NULL || tokenIsChar(token, ',') ||
+ 				tokenIsChar(token, '!') ||
+ 				tokenIsChar(token, ';')) {
+-			if (layer.size > 0 && !layer.failed && !sized) {
++			if (layer.size > 0 && !layer.failed) {
++				add_layer_place(&place, &layer);
++			}
++			if (layer.size > 0 && !layer.failed) {
+ 				add(&all, "%s%s", all.size >= sizeof(start) ?
+ 						"|" : "", layer.data);
+ 			}
+ 			layer.size = 0;
+ 			layer.failed = false;
+-			sized = false;
++			place = (struct place) { .positions = 0 };
+ 			if (token == NULL || !tokenIsChar(token, ',')) {
+ 				break;
+ 			}
+@@ -709,6 +845,9 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
+ 				continue;
+ 			}
+ 		}
++		if (parse_layer_place(c, vector, &pos, &place)) {
++			continue;
++		}
+ 		after = pos;
+ 		if ((token->type == CSS_TOKEN_IDENT ||
+ 				token->type == CSS_TOKEN_HASH ||
+@@ -722,7 +861,6 @@ bool css__parse_gradients(css_language *c, const parserutils_vector *vector,
+ 			pos = after;
+ 			continue;
+ 		}
+-		sized = sized || tokenIsChar(token, '/');
+ 		parserutils_vector_iterate(vector, &pos);
+ 	}
+ 	if (!found) {
+diff --git a/uspace/lib/nscss/src/select/unit.c b/uspace/lib/nscss/src/select/unit.c
+index 496192ef6..422228b47 100644
+--- a/uspace/lib/nscss/src/select/unit.c
++++ b/uspace/lib/nscss/src/select/unit.c
+@@ -234,10 +234,11 @@ static inline css_fixed css_unit__len2px(
+ 			viewport_width,
+ 			unit)) {
+ 	case CSS_UNIT_EM:
++		/* The smallest size is only for letters, not for lengths */
+ 		return FMUL(length, css_unit__font_size_px(
+ 				ref_style,
+ 				font_size_default,
+-				font_size_minimum,
++				0,
+ 				viewport_height,
+ 				viewport_width));
+ 
+@@ -295,7 +296,7 @@ static inline css_fixed css_unit__len2px(
+ 		return FMUL(length, css_unit__font_size_px(
+ 				root_style,
+ 				font_size_default,
+-				font_size_minimum,
++				0,
+ 				viewport_height,
+ 				viewport_width));
+ 
