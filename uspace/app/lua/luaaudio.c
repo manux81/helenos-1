@@ -376,6 +376,14 @@ static void player_remember(player_t *p, const void *data, size_t frames)
 	}
 }
 
+/** Is there something to play with? The library would wait for it. */
+static bool have_server(void)
+{
+	service_id_t sid;
+
+	return loc_service_get_id("audio/hound", &sid, 0) == EOK;
+}
+
 /** Connect to the sound server.
  *
  * @return Context or NULL if there is no sound
@@ -384,10 +392,8 @@ static hound_context_t *player_connect(player_t *p)
 {
 	char *slash = str_rchr(p->name, '/');
 	hound_context_t *hound;
-	service_id_t sid;
 
-	/* The library would wait for the server */
-	if (loc_service_get_id("audio/hound", &sid, 0) != EOK)
+	if (!have_server())
 		return NULL;
 	hound = hound_context_create_playback(slash != NULL ? slash + 1 :
 	    p->name, p->format, pcm_format_frame_size(&p->format) *
@@ -445,7 +451,7 @@ static errno_t player_fibril(void *arg)
 			hound = player_connect(p);
 			fibril_mutex_lock(&p->lock);
 			if (hound == NULL || data == NULL) {
-				p->error = ENOENT;
+				p->error = have_server() ? EBUSY : ENOENT;
 				p->playing = false;
 				continue;
 			}
@@ -662,7 +668,8 @@ static int player_state(lua_State *L)
 	lua_setfield(L, -2, "ended");
 	if (p->error != EOK) {
 		lua_pushstring(L, p->error == ENOENT ?
-		    "There is no sound card" : str_error(p->error));
+		    "There is no sound card" : p->error == EBUSY ?
+		    "The sound card does not answer" : str_error(p->error));
 		lua_setfield(L, -2, "error");
 	}
 	lua_pushnumber(L, (double) frame / p->format.sampling_rate);

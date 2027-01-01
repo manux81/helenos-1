@@ -132,7 +132,10 @@ end
 
 list = win:list { x = 0, y = 0, w = LIST, h = -FOOT, items = {},
 	on_select = function(_, i) if i ~= current then play_song(i) end end,
-	on_open = function(_, i) play_song(i) end }
+	-- The first click has started it already, only what has ended starts again
+	on_open = function(_, i)
+		if i ~= current or not state.playing then play_song(i) end
+	end }
 
 -- Tones from low to high
 win:canvas { x = LIST, y = 0, h = -FOOT, on_draw = function(g, w, h)
@@ -143,7 +146,7 @@ win:canvas { x = LIST, y = 0, h = -FOOT, on_draw = function(g, w, h)
 		g:text((w - ui.text_width(text, 14)) / 2, h / 2 + 12, text, C.dim)
 		return
 	end
-	g:text(24, 20, state.title or songs[current].name, C.text, 20, nil, w - 48)
+	g:text(24, 20, state.title or songs[current].name, C.text, 20, nil, w - 150)
 	local about = message or state.module and string.format(
 		"Tracker module, %d channels", state.channels) or state.rate and
 		string.format("%d Hz, %s", state.rate, state.channels == 1 and
@@ -165,6 +168,9 @@ end, on_mouse = function(e)
 	if e.kind == "down" and not current then open() end
 	return e.kind == "down"
 end }
+
+win:button { x = -112, y = 18, w = 92, h = 32, text = "Open", icon = "open",
+	on_click = open }
 
 win:button { x = 16, y = -58, w = 34, h = 32, icon = "back",
 	on_click = function() step(-1) end }
