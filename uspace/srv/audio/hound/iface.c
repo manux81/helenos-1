@@ -68,6 +68,11 @@ static errno_t iface_rem_context(void *server, hound_context_id_t id)
 	hound_ctx_t *ctx = hound_get_ctx_by_id(server, id);
 	if (!ctx)
 		return EINVAL;
+	if (!list_empty(&ctx->streams)) {
+		/* They are in other connections, which may end later */
+		ctx->leaving = true;
+		return EOK;
+	}
 	const errno_t ret = hound_remove_ctx(server, ctx);
 	if (ret == EOK) {
 		hound_ctx_destroy(ctx);
@@ -143,7 +148,13 @@ static errno_t iface_add_stream(void *server, hound_context_id_t id, int flags,
 
 static errno_t iface_rem_stream(void *server, void *stream)
 {
+	const hound_context_id_t id =
+	    hound_ctx_get_id(hound_ctx_stream_context(stream));
+
 	hound_ctx_destroy_stream(stream);
+	hound_ctx_t *ctx = hound_get_ctx_by_id(server, id);
+	if (ctx && ctx->leaving && list_empty(&ctx->streams))
+		return iface_rem_context(server, id);
 	return EOK;
 }
 

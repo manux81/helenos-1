@@ -89,7 +89,6 @@ void audio_sink_fini(audio_sink_t *sink)
 {
 	assert(sink);
 	assert(list_empty(&sink->connections));
-	assert(!sink->private_data);
 	free(sink->name);
 	sink->name = NULL;
 }

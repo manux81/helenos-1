@@ -118,8 +118,11 @@ errno_t connection_add_source_data(connection_t *connection, void *data,
 	    pcm_format_size_to_frames(size, &format), &format, from);
 	if (missing > 0 && connection->source->update_available_data) {
 		log_debug("Asking source to provide more data");
-		connection->source->update_available_data(
-		    connection->source, missing * pcm_format_frame_size(from));
+		if (connection->source->update_available_data(
+		    connection->source, missing *
+		    pcm_format_frame_size(from)) == ENOENT &&
+		    audio_pipe_bytes(&connection->fifo) == 0)
+			return EOK;
 	}
 	log_verbose("Data available after update: %zu",
 	    audio_pipe_bytes(&connection->fifo));
@@ -132,7 +135,7 @@ errno_t connection_add_source_data(connection_t *connection, void *data,
 	own->peak = max(own->peak, peak);
 	all->peak = max(all->peak, peak);
 	if (ret != size)
-		log_warning("Connection failed to provide enough data %zd/%zu",
+		log_debug("Connection failed to provide enough data %zd/%zu",
 		    ret, size);
 	return EOK;
 }

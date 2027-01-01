@@ -47,6 +47,9 @@
 static errno_t update_data(audio_source_t *source, size_t size);
 static errno_t new_data(audio_sink_t *sink);
 
+/** Number of the newest context */
+static sysarg_t last_id;
+
 /**
  * Allocate and initialize hound context structure.
  * @param name String identifier.
@@ -61,6 +64,8 @@ hound_ctx_t *hound_record_ctx_get(const char *name)
 		link_initialize(&ctx->link);
 		list_initialize(&ctx->streams);
 		fibril_mutex_initialize(&ctx->guard);
+		ctx->id = ++last_id;
+		ctx->leaving = false;
 		ctx->source = NULL;
 		ctx->sink = malloc(sizeof(audio_sink_t));
 		if (!ctx->sink) {
@@ -92,6 +97,8 @@ hound_ctx_t *hound_playback_ctx_get(const char *name)
 		link_initialize(&ctx->link);
 		list_initialize(&ctx->streams);
 		fibril_mutex_initialize(&ctx->guard);
+		ctx->id = ++last_id;
+		ctx->leaving = false;
 		ctx->sink = NULL;
 		ctx->source = malloc(sizeof(audio_source_t));
 		if (!ctx->source) {
@@ -135,7 +142,7 @@ void hound_ctx_destroy(hound_ctx_t *ctx)
 hound_context_id_t hound_ctx_get_id(hound_ctx_t *ctx)
 {
 	assert(ctx);
-	return (hound_context_id_t)ctx;
+	return (hound_context_id_t)ctx->id;
 }
 
 /**
@@ -289,6 +296,17 @@ void hound_ctx_destroy_stream(hound_ctx_stream_t *stream)
 }
 
 /**
+ * Get the context which a stream belongs to.
+ * @param stream The stream.
+ * @return Its context.
+ */
+hound_ctx_t *hound_ctx_stream_context(hound_ctx_stream_t *stream)
+{
+	assert(stream);
+	return stream->ctx;
+}
+
+/**
  * Write new data to a stream.
  * @param stream The destination stream.
  * @param data audio data buffer.
@@ -396,6 +414,18 @@ errno_t update_data(audio_source_t *source, size_t size)
 	assert(source);
 	assert(source->private_data);
 	hound_ctx_t *ctx = source->private_data;
+	bool silent = true;
+
+	/* Silence does not have to be mixed */
+	fibril_mutex_lock(&ctx->guard);
+	list_foreach(ctx->streams, link, hound_ctx_stream_t, stream) {
+		if (audio_pipe_bytes(&stream->fifo) > 0)
+			silent = false;
+	}
+	fibril_mutex_unlock(&ctx->guard);
+	if (silent)
+		return ENOENT;
+
 	void *buffer = malloc(size);
 	if (!buffer)
 		return ENOMEM;
@@ -412,7 +442,7 @@ errno_t update_data(audio_source_t *source, size_t size)
 		ssize_t copied = hound_ctx_stream_add_self(
 		    stream, buffer, size, &source->format);
 		if (copied != (ssize_t)size)
-			log_warning("Not enough data in stream buffer");
+			log_debug("Not enough data in stream buffer");
 	}
 	log_verbose("CTX: %p. Pushing audio to %zu connections", ctx,
 	    list_count(&source->connections));

@@ -55,6 +55,10 @@ typedef struct {
 	audio_sink_t *sink;
 	/** List access synchronization */
 	fibril_mutex_t guard;
+	/** Number which is never used again */
+	sysarg_t id;
+	/** Nobody uses it any more, it ends together with its last stream */
+	bool leaving;
 } hound_ctx_t;
 
 typedef struct hound_ctx_stream hound_ctx_stream_t;
@@ -69,6 +73,7 @@ bool hound_ctx_is_record(hound_ctx_t *ctx);
 hound_ctx_stream_t *hound_ctx_create_stream(hound_ctx_t *ctx, int flags,
     pcm_format_t format, size_t buffer_size);
 void hound_ctx_destroy_stream(hound_ctx_stream_t *stream);
+hound_ctx_t *hound_ctx_stream_context(hound_ctx_stream_t *stream);
 
 errno_t hound_ctx_stream_write(hound_ctx_stream_t *stream, void *buffer,
     size_t size);

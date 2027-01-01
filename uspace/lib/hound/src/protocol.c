@@ -463,6 +463,8 @@ void hound_service_set_server_iface(const hound_server_iface_t *iface)
 void hound_connection_handler(ipc_call_t *icall, void *arg)
 {
 	hound_context_id_t context;
+	/* The last context registered here, it ends with the connection */
+	hound_context_id_t own = 0;
 	errno_t ret;
 	int flags;
 	void *source;
@@ -505,6 +507,7 @@ void hound_connection_handler(ipc_call_t *icall, void *arg)
 			if (ret != EOK) {
 				async_answer_0(&call, ret);
 			} else {
+				own = context;
 				async_answer_1(&call, EOK, cap_handle_raw(context));
 			}
 			break;
@@ -519,6 +522,8 @@ void hound_connection_handler(ipc_call_t *icall, void *arg)
 			context = (hound_context_id_t) ipc_get_arg1(&call);
 			ret = server_iface->rem_context(server_iface->server,
 			    context);
+			if (ret == EOK && context == own)
+				own = 0;
 			async_answer_0(&call, ret);
 			break;
 		case IPC_M_HOUND_GET_LIST:
@@ -733,6 +738,10 @@ void hound_connection_handler(ipc_call_t *icall, void *arg)
 			 */
 			if (call.cap_handle != CAP_NIL)
 				async_answer_0(&call, ENOTSUP);
+			/* The program may have ended without a goodbye */
+			if (own != 0 && server_iface->rem_context)
+				(void) server_iface->rem_context(
+				    server_iface->server, own);
 			return;
 		}
 	}
