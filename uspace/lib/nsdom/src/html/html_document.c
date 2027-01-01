@@ -6,6 +6,7 @@
  */
 
 #include <assert.h>
+#include <string.h>
 #include <stdlib.h>
 
 #include <dom/html/html_elements.h>
@@ -562,6 +563,12 @@ _dom_html_document_create_element_internal(
 		return exc;
 
 	params.type = _dom_html_document_get_element_type(html, params.name);
+	/* Names of other namespaces have small and capital letters */
+	if (namespace != NULL && strcmp(dom_string_data(namespace),
+			"http://www.w3.org/1999/xhtml") != 0) {
+		dom_string_unref(params.name);
+		params.name = dom_string_ref(in_tag_name);
+	}
 	params.doc = html;
 	params.namespace = namespace;
 	params.prefix = prefix;

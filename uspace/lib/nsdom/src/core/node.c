@@ -817,11 +817,11 @@ dom_exception _dom_node_insert_before(dom_node_internal *node,
 	/* DocumentType nodes are created outside the Document so, 
 	 * if we're trying to attach a DocumentType node, then we
 	 * also need to set its owner. */
-	if (node->type == DOM_DOCUMENT_NODE &&
-			new_child->type == DOM_DOCUMENT_TYPE_NODE) {
+	if (new_child->type == DOM_DOCUMENT_TYPE_NODE) {
 		/* See long comment in _dom_node_initialise as to why 
 		 * we don't ref the document here */
-		new_child->owner = (struct dom_document *) node;
+		new_child->owner = node->type == DOM_DOCUMENT_NODE ?
+				(struct dom_document *) node : node->owner;
 	}
 
 	/** \todo Is it correct to return DocumentFragments? */
@@ -1958,6 +1958,10 @@ bool _dom_node_permitted_child(const dom_node_internal *parent,
 			 child->type == DOM_PROCESSING_INSTRUCTION_NODE || 
 			 child->type == DOM_CDATA_SECTION_NODE || 
 			 child->type == DOM_ENTITY_REFERENCE_NODE);
+		/* Fragments can hold all of another document */
+		if (parent->type == DOM_DOCUMENT_FRAGMENT_NODE &&
+				child->type == DOM_DOCUMENT_TYPE_NODE)
+			valid = true;
 		break;
 
 	case DOM_ATTRIBUTE_NODE:
