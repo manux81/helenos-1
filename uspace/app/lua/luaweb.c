@@ -80,6 +80,17 @@ typedef struct {
 	char *text;
 } job_t;
 
+/** Copy a text as it is, str_dup() replaces ends of lines and tabulators. */
+static char *copy_text(const char *text)
+{
+	size_t size = str_size(text) + 1;
+	char *copy = malloc(size);
+
+	if (copy != NULL)
+		memcpy(copy, text, size);
+	return copy;
+}
+
 /** View whose engine is asked in a fibril, so that the window never waits */
 typedef struct {
 	owner_t *owner;
@@ -100,6 +111,8 @@ typedef struct {
 	bool new_pixels;
 	/** Text which was asked for, one more than webview_what_t, or zero */
 	int asked;
+	/** Script for it or @c NULL */
+	char *asked_text;
 	/** The last answer that the program does not have yet and what it is */
 	char *answer;
 	int answer_what;
@@ -203,6 +216,7 @@ static void free_worker(worker_t *w)
 	}
 	webview_destroy(w->view);
 	free(w->state);
+	free(w->asked_text);
 	free(w->answer);
 	free(w->pixels);
 	w->owner->workers--;
@@ -271,11 +285,14 @@ static errno_t worker_fibril(void *arg)
 		}
 		if (w->asked != 0) {
 			int what = w->asked - 1;
+			char *script = w->asked_text;
 			char *text = NULL;
 
 			w->asked = 0;
+			w->asked_text = NULL;
 			fibril_mutex_unlock(&w->lock);
-			(void) webview_get(w->view, what, 0, 0, NULL, &text);
+			(void) webview_get(w->view, what, 0, 0, script, &text);
+			free(script);
 			fibril_mutex_lock(&w->lock);
 			if (text != NULL) {
 				free(w->answer);
@@ -604,7 +621,7 @@ static int view_post(lua_State *L)
 	job->y = y;
 	job->flags = flags;
 	if (text != NULL)
-		job->text = str_dup(text);
+		job->text = copy_text(text);
 	fibril_condvar_broadcast(&w->cv);
 	fibril_mutex_unlock(&w->lock);
 	return push_result(L, EOK);
@@ -625,15 +642,18 @@ static int view_refresh(lua_State *L)
 	return 0;
 }
 
-/** ask(name): read a text later, answer() returns it */
+/** ask(name, script): read a text later, answer() returns it */
 static int view_ask(lua_State *L)
 {
 	worker_t *w = get_view(L)->worker;
 	int what = luaL_checkoption(L, 2, NULL, texts);
+	const char *script = luaL_optstring(L, 3, NULL);
 
 	luaL_argcheck(L, w != NULL, 1, "start() was not called");
 	fibril_mutex_lock(&w->lock);
 	w->asked = what + 1;
+	free(w->asked_text);
+	w->asked_text = script != NULL ? copy_text(script) : NULL;
 	fibril_condvar_broadcast(&w->cv);
 	fibril_mutex_unlock(&w->lock);
 	return 0;
