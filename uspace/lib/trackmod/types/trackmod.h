@@ -70,6 +70,8 @@ typedef struct {
 	size_t loop_len;
 	/** Default volume (0..63) */
 	uint8_t def_vol;
+	/** Default place between the speakers (0..255) */
+	uint8_t pan;
 	/** Relative note */
 	int rel_note;
 	/** Finetune value (-8..7) in 1/8 semitones */
@@ -138,7 +140,7 @@ typedef struct {
 typedef struct {
 	trackmod_sample_t *sample;
 	/** Value of sample before current position */
-	int8_t lsmp;
+	int16_t lsmp;
 	/** Sample position (in frames) */
 	size_t smp_pos;
 	/** Sample position (clock ticks within frame) */
@@ -149,6 +151,8 @@ typedef struct {
 	unsigned period_new;
 	/** Volume */
 	uint8_t volume;
+	/** Place between the speakers, from 0 to 255 */
+	uint8_t pan;
 	/** Volume slide amount */
 	int vol_slide;
 	/** Portamento amount (positive for tone and up portamento,
@@ -165,6 +169,8 @@ typedef struct {
 	trackmod_module_t *module;
 	/** Sampling frequency */
 	unsigned smp_freq;
+	/** Number of output channels */
+	unsigned channels;
 	/** Frame size (bytes per sample * channels) */
 	size_t frame_size;
 

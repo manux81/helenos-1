@@ -226,6 +226,7 @@ static errno_t protracker_load_samples(FILE *f, protracker_smp_t *smp,
 		}
 
 		sample->def_vol = smp[i].def_vol;
+		sample->pan = 128;
 
 		sample->loop_start =
 		    uint16_t_be2host(smp[i].loop_start) * 2;

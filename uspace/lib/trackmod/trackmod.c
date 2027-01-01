@@ -45,13 +45,15 @@
 
 /** Tunables */
 enum {
-	amp_factor = 16
+	amp_factor = 48
 };
 
 /** Standard definitions set in stone */
 enum {
+	/** Parts of a period, high tones would be out of tune without them */
+	period_unit = 16,
 	/** Base sample clock */
-	base_clock = 8363 * 428,
+	base_clock = 8363 * 428 * period_unit,
 	/** Maximum sample volume */
 	vol_max = 64,
 	/** Minimum period */
@@ -241,9 +243,11 @@ static void trackmod_process_note(trackmod_modplay_t *modplay, size_t i,
 		divmod_floor(pitch, 8 * 12, &octave, &opitch);
 
 		if (octave >= 0)
-			period = period_table[opitch] * 8 / (1 << octave);
+			period = period_table[opitch] * 8 * period_unit /
+			    (1 << octave);
 		else
-			period = period_table[opitch] * 8 * (1 << (-octave));
+			period = period_table[opitch] * 8 * period_unit *
+			    (1 << (-octave));
 	} else {
 		period = cell->period;
 		period = period *
@@ -254,6 +258,8 @@ static void trackmod_process_note(trackmod_modplay_t *modplay, size_t i,
 			period = period_min;
 	}
 
+	if (cell->period != 0)
+		period *= period_unit;
 	chan->period_new = period;
 }
 
@@ -282,6 +288,7 @@ static void trackmod_process_instr(trackmod_modplay_t *modplay, size_t i,
 	chan->lsmp = 0;
 
 	chan->volume = modplay->chan[i].sample->def_vol;
+	chan->pan = modplay->chan[i].sample->pan;
 }
 
 /** Process keyoff note
@@ -434,9 +441,9 @@ static void trackmod_effect_fine_porta_down(trackmod_modplay_t *modplay,
 {
 	int np;
 
-	np = modplay->chan[chan].period + param;
-	if (np > period_max)
-		np = period_max;
+	np = modplay->chan[chan].period + param * period_unit;
+	if (np > period_max * period_unit)
+		np = period_max * period_unit;
 	modplay->chan[chan].period = np;
 }
 
@@ -451,9 +458,9 @@ static void trackmod_effect_fine_porta_up(trackmod_modplay_t *modplay,
 {
 	int np;
 
-	np = modplay->chan[chan].period - param;
-	if (np < period_min)
-		np = period_min;
+	np = modplay->chan[chan].period - param * period_unit;
+	if (np < period_min * period_unit)
+		np = period_min * period_unit;
 	modplay->chan[chan].period = np;
 }
 
@@ -466,7 +473,7 @@ static void trackmod_effect_fine_porta_up(trackmod_modplay_t *modplay,
 static void trackmod_effect_porta_down(trackmod_modplay_t *modplay,
     size_t chan, uint8_t param)
 {
-	modplay->chan[chan].portamento = -(int)param;
+	modplay->chan[chan].portamento = -(int)param * period_unit;
 }
 
 /** Process Portamento up effect.
@@ -478,7 +485,7 @@ static void trackmod_effect_porta_down(trackmod_modplay_t *modplay,
 static void trackmod_effect_porta_up(trackmod_modplay_t *modplay,
     size_t chan, uint8_t param)
 {
-	modplay->chan[chan].portamento = param;
+	modplay->chan[chan].portamento = param * period_unit;
 }
 
 /** Process Tone portamento effect.
@@ -491,7 +498,7 @@ static void trackmod_effect_tone_porta(trackmod_modplay_t *modplay,
     size_t chan, uint8_t param)
 {
 	/* Set up tone portamento effect */
-	modplay->chan[chan].portamento = param;
+	modplay->chan[chan].portamento = param * period_unit;
 	if (modplay->chan[chan].period_new != 0)
 		modplay->chan[chan].period_tgt = modplay->chan[chan].period_new;
 
@@ -528,6 +535,9 @@ static void trackmod_process_volume(trackmod_modplay_t *modplay, size_t chan,
 	case 0x90:
 		trackmod_effect_fine_vol_slide_up(modplay, chan, param4);
 		break;
+	case 0xc0:
+		modplay->chan[chan].pan = param4 * 17;
+		break;
 	case 0xf0:
 		trackmod_effect_tone_porta(modplay, chan, param4 << 4);
 		break;
@@ -559,6 +569,9 @@ static void trackmod_process_effect(trackmod_modplay_t *modplay, size_t chan,
 		break;
 	case 0x300:
 		trackmod_effect_tone_porta(modplay, chan, param8);
+		break;
+	case 0x800:
+		modplay->chan[chan].pan = param8;
 		break;
 	case 0xa00:
 		trackmod_effect_vol_slide(modplay, chan, param8);
@@ -793,6 +806,7 @@ errno_t trackmod_modplay_create(trackmod_module_t *module,
 
 	modplay->module = module;
 	modplay->smp_freq = smp_freq;
+	modplay->channels = 1;
 	modplay->frame_size = sizeof(int16_t);
 	modplay->ord_idx = 0;
 	modplay->row = 0;
@@ -817,6 +831,22 @@ error:
 		free(modplay->chan);
 	free(modplay);
 	return ENOMEM;
+}
+
+/** Set number of output channels.
+ *
+ * @param modplay  Module playback
+ * @param channels 1 or 2, samples of both are side by side then
+ * @return         EOK on success, ENOTSUP if it is another number
+ */
+errno_t trackmod_modplay_set_channels(trackmod_modplay_t *modplay,
+    unsigned channels)
+{
+	if (channels != 1 && channels != 2)
+		return ENOTSUP;
+	modplay->channels = channels;
+	modplay->frame_size = channels * sizeof(int16_t);
+	return EOK;
 }
 
 /** Destroy module playback object.
@@ -856,7 +886,7 @@ static size_t samples_remain_tick(trackmod_modplay_t *modplay)
  *
  * @param sample Sample
  * @param pos	 Position (frame index)
- * @return	 Frame value
+ * @return	 Frame value with 16 bits
  */
 int trackmod_sample_get_frame(trackmod_sample_t *sample, size_t pos)
 {
@@ -865,11 +895,11 @@ int trackmod_sample_get_frame(trackmod_sample_t *sample, size_t pos)
 
 	if (sample->bytes_smp == 1) {
 		i8p = (int8_t *)sample->data;
-		return i8p[pos];
+		return i8p[pos] * 256;
 	} else {
 		/* chan->sample->bytes_smp == 2 */
 		i16p = (int16_t *)sample->data;
-		return i16p[pos] / 256; /* XXX Retain full precision */
+		return i16p[pos];
 	}
 }
 
@@ -905,12 +935,12 @@ static void chan_smp_next_frame(trackmod_chan_t *chan)
  *
  * @param modplay Module playback
  * @param cidx    Channel number
- * @return        Sample value
+ * @return        Sample value, 16 bits times vol_max
  */
 static int trackmod_chan_next_sample(trackmod_modplay_t *modplay,
     size_t cidx)
 {
-	int sl, sn;
+	int64_t sl, sn;
 	int period, clk;
 	int s;
 
@@ -924,9 +954,9 @@ static int trackmod_chan_next_sample(trackmod_modplay_t *modplay,
 	 * We ignore the half-sample offset and the boundary condition
 	 * at the end of the sample (we should extend with zero).
 	 */
-	sl = (int)chan->lsmp * amp_factor * chan->volume / vol_max;
-	sn = (int)trackmod_sample_get_frame(chan->sample, chan->smp_pos) *
-	    amp_factor * chan->volume / vol_max;
+	sl = (int)chan->lsmp * chan->volume;
+	sn = trackmod_sample_get_frame(chan->sample, chan->smp_pos) *
+	    chan->volume;
 
 	period = (int)chan->period;
 	clk = (int)chan->smp_clk;
@@ -942,6 +972,30 @@ static int trackmod_chan_next_sample(trackmod_modplay_t *modplay,
 	return s;
 }
 
+/** Get volume of one side.
+ *
+ * A sound in the middle comes from both, so each of them is weaker to have
+ * the same loudness everywhere.
+ *
+ * @param pan Place between the speakers, 256 is at this side
+ * @return    Volume, at most 128
+ */
+static int pan_gain(int pan)
+{
+	return pan < 128 ? pan * 3 / 4 : 64 + pan / 4;
+}
+
+/** Convert sum of channels to a sample.
+ *
+ * @param sum Sum, multiplied by vol_max and by 128
+ * @return    Sample
+ */
+static int16_t clip(int64_t sum)
+{
+	sum = sum * amp_factor / 256 / vol_max / 128;
+	return sum > INT16_MAX ? INT16_MAX : sum < INT16_MIN ? INT16_MIN : sum;
+}
+
 /** Render a segment of samples contained entirely within a tick.
  *
  * @param modplay Module playback
@@ -954,17 +1008,31 @@ static void get_samples_within_tick(trackmod_modplay_t *modplay,
 	size_t nsamples;
 	size_t smpidx;
 	size_t chan;
+	const bool stereo = modplay->channels == 2;
+	int16_t *out = buffer;
+	int64_t left, right;
 	int s;
 
 	nsamples = bufsize / modplay->frame_size;
 
 	for (smpidx = 0; smpidx < nsamples; smpidx++) {
-		s = 0;
+		left = 0;
+		right = 0;
 		for (chan = 0; chan < modplay->module->channels; chan++) {
-			s += trackmod_chan_next_sample(modplay, chan);
+			int pan = modplay->chan[chan].pan;
+
+			s = trackmod_chan_next_sample(modplay, chan);
+			if (!stereo) {
+				left += s * 128;
+				continue;
+			}
+			left += s * pan_gain(256 - pan);
+			right += s * pan_gain(pan);
 		}
 
-		((int16_t *)buffer)[smpidx] = s;
+		*out++ = clip(left);
+		if (stereo)
+			*out++ = clip(right);
 	}
 
 	modplay->smp += nsamples;

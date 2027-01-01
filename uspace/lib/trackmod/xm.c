@@ -401,9 +401,11 @@ static errno_t trackmod_xm_load_instruments(xm_hdr_t *xm_hdr, FILE *f,
 			    uint32_t_le2host(smp.loop_start) / sample->bytes_smp;
 			sample->loop_len =
 			    uint32_t_le2host(smp.loop_len) / sample->bytes_smp;
-			sample->def_vol = 0x40;
+			sample->def_vol = smp.volume > 0x40 ? 0x40 :
+			    smp.volume;
+			sample->pan = smp.panning;
 			sample->rel_note = smp.rel_note;
-			sample->finetune = smp.finetune / 2;
+			sample->finetune = smp.finetune / 16;
 
 			trackmod_xm_decode_sample_data(sample);
 		}
