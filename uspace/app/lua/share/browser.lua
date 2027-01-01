@@ -614,6 +614,62 @@ local function show_tools(kind)
 	end
 end
 
+-- Tests of pages and of the engine
+local function run_tests(what)
+	local webtest = require "webtest"
+	local url = current and not current.internal and current.url
+	if what == "page" and not (url and url:find("^https?:")) then
+		ui.message("Test This Page", "Open a page from the web first.")
+		return
+	end
+	webtest.open { what = what, url = url,
+		-- The page is tested with its cookies, as the user sees it
+		session = what == "page" and current.view.session or nil,
+		sites = webtest.sites(bookmarks), scripts = options.scripts,
+		block_trackers = options.block_trackers,
+		open = function(address) add_tab(address) end }
+end
+
+-- Change the list of sites for tests
+local function edit_test_sites()
+	local webtest = require "webtest"
+	local w = ui.window { title = "My Sites for Tests", width = 620,
+		height = 420, resizable = true, icon = "list" }
+	local editor = w:editor { x = 0, y = 0, w = 0, h = -48,
+		text = table.concat(webtest.sites(bookmarks), "\n") }
+	w:label { x = 14, y = -32, w = -200, text = "One address on every line",
+		color = colors.dim }
+	w:button { x = -192, y = -39, w = 86, text = "Cancel",
+		on_click = function() w:close() end }
+	w:button { x = -98, y = -39, w = 86, text = "Save", primary = true,
+		on_click = function()
+			local list = {}
+			for line in editor:get_text():gmatch("[^\n]+") do
+				local url = line:find("%S") and resolve(line)
+				if url and url:find("^https?://") then
+					list[#list + 1] = url
+				end
+			end
+			webtest.save_sites(list)
+			w:close()
+		end }
+end
+
+local function add_test_site()
+	local webtest = require "webtest"
+	local url = current and not current.internal and current.url
+	if not url or not url:find("^https?:") then
+		ui.message("Test", "Open a page from the web first.")
+		return
+	end
+	local list = webtest.sites(bookmarks)
+	for _, known in ipairs(list) do
+		if known == url then return end
+	end
+	list[#list + 1] = url
+	webtest.save_sites(list)
+end
+
 -- Source, messages and elements of the page
 function show_text(kind)
 	local v = current and current.view.view
@@ -846,6 +902,20 @@ local function menus()
 			{ text = "Performance", icon = "chart",
 				shortcut = "Ctrl-Shift-P",
 				on_click = function() show_tools("performance") end } },
+		{ title = "Test",
+			{ text = "Test This Page", icon = "chart",
+				on_click = function() run_tests("page") end },
+			{ text = "Test My Sites",
+				on_click = function() run_tests("sites") end },
+			{ text = "Add This Page to My Sites", on_click = add_test_site },
+			{ text = "Edit My Sites...", on_click = edit_test_sites },
+			false,
+			{ text = "Public Tests: Acid3, HTML5test, CSS3 Test",
+				on_click = function() run_tests("public") end },
+			{ text = "Web Platform Tests",
+				on_click = function() run_tests("wpt") end },
+			{ text = "Engine Checks",
+				on_click = function() run_tests("engine") end } },
 		{ title = "Help",
 			{ text = "Supported Standards", icon = "list",
 				on_click = function() add_tab("about:support") end },

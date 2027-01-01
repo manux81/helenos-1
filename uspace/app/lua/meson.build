@@ -69,6 +69,8 @@ installed_data += [
 	{ 'src': 'share/image.txt', 'name': 'image.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/browser.lua', 'name': 'browser.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/devtools.lua', 'name': 'devtools.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/webtest.lua', 'name': 'webtest.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/webtest.html', 'name': 'webtest.html', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/web.lua', 'name': 'web.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/web.txt', 'name': 'web.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/editor.lua', 'name': 'editor.lua', 'dir': '/usr/share/lua' },
