@@ -136,6 +136,18 @@ typedef struct {
 	unsigned max;
 } sound_level_t;
 
+/** Volume of a program or of everything */
+typedef struct {
+	/** From 0 to 100 */
+	unsigned percent;
+	bool mute;
+	/** The highest sample since the last question, from 0 to 1000 */
+	unsigned peak;
+} sound_volume_t;
+
+extern errno_t sound_get_volume(const char *, sound_volume_t *);
+extern errno_t sound_set_volume(const char *, unsigned, bool);
+extern errno_t sound_programs(char ***, size_t *);
 extern errno_t sound_levels(sound_level_t **, size_t *);
 extern errno_t sound_set_level(const char *, unsigned, unsigned);
 extern errno_t sound_devices(char ***, size_t *);

@@ -26,7 +26,7 @@
 # THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
 
-deps = [ 'deskcfg', 'display', 'drv', 'inet', 'input', 'toaru' ]
+deps = [ 'deskcfg', 'display', 'drv', 'hound', 'inet', 'input', 'toaru' ]
 src = files(
 	'src/agents.c',
 	'src/appearance.c',
