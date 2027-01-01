@@ -34,13 +34,15 @@
  * @file Files and scripts which do not have to be made again
  *
  * There are answers of servers which say that they never change, and scripts
- * after they were read by the engine. They are in a directory in memory, so
- * all engines use them and they are forgotten when the computer stops.
+ * after they were read by the engine. They are in the directory of the
+ * session, so all engines with the same one use them. Sessions which must not
+ * leave anything behind do not have it.
  */
 
 #include <dirent.h>
 #include <errno.h>
 #include <fibril.h>
+#include <macros.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,19 +50,21 @@
 #include <str.h>
 #include <strbuf.h>
 #include <string.h>
-#include <task.h>
 #include <vfs/vfs.h>
 #include "server.h"
 
 #include <netsurf_port.h>
 
-#define CACHE_DIR "/tmp/webcache"
+#define CACHE_NAME "webcache"
 
 enum {
-	cache_magic = 0x57435232,
+	/** It has to change when the engine for scripts does */
+	cache_magic = 0x57435303,
 	max_path = 320,
 	/** Everything is forgotten when there would be more */
-	max_total = 64 * 1024 * 1024,
+	max_total = 128 * 1024 * 1024,
+	/** Part of the file system which can be used */
+	max_part = 8,
 	max_one = 24 * 1024 * 1024,
 	/** It is faster to read a short script again */
 	min_code = 2048,
@@ -77,6 +81,8 @@ typedef struct {
 	/** What the data were made from */
 	uint64_t source;
 	uint64_t source_size;
+	/** Mark of data, a damaged code would stop the engine */
+	uint64_t check;
 } cache_head_t;
 
 /** Code which waits until it is written */
@@ -116,8 +122,8 @@ static uint64_t get_mark(const char *data, size_t size)
 
 static void get_path(char *path, char kind, const char *key)
 {
-	snprintf(path, max_path, CACHE_DIR "/%c%016llx", kind,
-	    (unsigned long long) get_mark(key, str_size(key)));
+	snprintf(path, max_path, "%s/" CACHE_NAME "/%c%016llx", setup.profile,
+	    kind, (unsigned long long) get_mark(key, str_size(key)));
 }
 
 /** Read a file from the cache.
@@ -140,6 +146,8 @@ static bool cache_read(char kind, const char *key, uint64_t source,
 	char *rest = NULL;
 	FILE *f;
 
+	if (setup.profile == NULL)
+		return false;
 	get_path(path, kind, key);
 	f = fopen(path, "rb");
 	if (f == NULL)
@@ -157,7 +165,8 @@ static bool cache_read(char kind, const char *key, uint64_t source,
 	*data = malloc(head.data_size + 1);
 	if (*data == NULL)
 		goto end;
-	if (head.data_size > 0 && fread(*data, head.data_size, 1, f) != 1) {
+	if ((head.data_size > 0 && fread(*data, head.data_size, 1, f) != 1) ||
+	    get_mark((char *) *data, head.data_size) != head.check) {
 		free(*data);
 		goto end;
 	}
@@ -174,30 +183,49 @@ end:
 /** Forget everything if there is no more space. */
 static void make_space(size_t size)
 {
-	uint64_t total = size;
-	char path[max_path];
+	static uint64_t used;
+	static bool known;
+	uint64_t limit = max_total;
+	char base[max_path];
+	char path[max_path + 256];
 	struct dirent *item;
+	vfs_statfs_t statfs;
 	vfs_stat_t stat;
 
+	snprintf(base, sizeof(base), "%s/" CACHE_NAME, setup.profile);
+	if (vfs_statfs_path(setup.profile, &statfs) == EOK &&
+	    statfs.f_blocks > 0)
+		limit = min(limit, statfs.f_blocks * statfs.f_bsize / max_part);
+
+	/* Other engines are not counted, it is only an estimate */
+	used += size;
+	if (known && used <= limit)
+		return;
+
 	for (int pass = 0; pass < 2; pass++) {
-		DIR *dir = opendir(CACHE_DIR);
+		DIR *dir = opendir(base);
 
 		if (dir == NULL) {
-			(void) vfs_link_path(CACHE_DIR, KIND_DIRECTORY, NULL);
-			return;
+			(void) vfs_link_path(base, KIND_DIRECTORY, NULL);
+			break;
 		}
+		if (pass == 0)
+			used = size;
 		while ((item = readdir(dir)) != NULL) {
-			snprintf(path, sizeof(path), CACHE_DIR "/%s",
+			snprintf(path, sizeof(path), "%s/%s", base,
 			    item->d_name);
 			if (pass > 0)
 				(void) vfs_unlink_path(path);
 			else if (vfs_stat_path(path, &stat) == EOK)
-				total += stat.size;
+				used += stat.size;
 		}
 		closedir(dir);
-		if (total <= max_total)
-			return;
+		if (used <= limit)
+			break;
+		if (pass > 0)
+			used = size;
 	}
+	known = true;
 }
 
 static void cache_write(char kind, const char *key, uint64_t source,
@@ -205,26 +233,24 @@ static void cache_write(char kind, const char *key, uint64_t source,
     const uint8_t *data, size_t size)
 {
 	char path[max_path];
-	char part[max_path + 32];
 	cache_head_t head = {
 		.magic = cache_magic,
 		.key_size = str_size(key),
 		.text_size = text_size,
 		.data_size = size,
 		.source = source,
-		.source_size = source_size
+		.source_size = source_size,
+		.check = get_mark((const char *) data, size)
 	};
 	bool good;
 	FILE *f;
 
-	if (size > max_one || text_size > max_one)
+	if (setup.profile == NULL || size > max_one || text_size > max_one)
 		return;
 	make_space(size);
 	get_path(path, kind, key);
-	/* Others must not see a part of it */
-	snprintf(part, sizeof(part), "%s-%llu", path,
-	    (unsigned long long) task_get_id());
-	f = fopen(part, "wb");
+	/* A part of it has a wrong mark, so others do not take it */
+	f = fopen(path, "wb");
 	if (f == NULL)
 		return;
 	good = fwrite(&head, sizeof(head), 1, f) == 1 &&
@@ -233,12 +259,8 @@ static void cache_write(char kind, const char *key, uint64_t source,
 	    (size == 0 || fwrite(data, size, 1, f) == 1);
 	if (fclose(f) != 0)
 		good = false;
-	if (good) {
-		(void) vfs_unlink_path(path);
-		good = vfs_rename_path(part, path) == EOK;
-	}
 	if (!good)
-		(void) vfs_unlink_path(part);
+		(void) vfs_unlink_path(path);
 }
 
 /** Find an answer of a server.
@@ -303,7 +325,7 @@ static void store_code(const char *name, const char *text, size_t size,
 {
 	code_t *c;
 
-	if (size < min_code || code_size > max_one)
+	if (setup.profile == NULL || size < min_code || code_size > max_one)
 		return;
 	c = malloc(sizeof(code_t) + code_size);
 	if (c == NULL)
