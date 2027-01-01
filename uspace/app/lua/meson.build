@@ -2,7 +2,7 @@
 
 deps = [ 'ui', 'webview', 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
-    'deskcfg', 'hound', 'mp3', 'pcm', 'trackmod', 'inet', 'settings', 'ssh', 'wndmgt' ]
+    'deskcfg', 'gamepad', 'hound', 'mp3', 'pcm', 'trackmod', 'inet', 'settings', 'ssh', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]
 c_args += [ '-DHELENOS_RELEASE=' + HELENOS_RELEASE, '-DHELENOS_COPYRIGHT=' + HELENOS_COPYRIGHT, '-DHELENOS_CODENAME=' + HELENOS_CODENAME ]
 src = files(
@@ -17,6 +17,7 @@ src = files(
 	'style.c',
 	'system.c',
 	'luaaudio.c',
+	'luagamepad.c',
 	'luaimage.c',
 	'luaport.c',
 	'luascreen.c',
@@ -67,6 +68,8 @@ installed_data += [
 	{ 'src': 'share/settings/system.lua', 'name': 'system.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/settings/view.lua', 'name': 'view.lua', 'dir': '/usr/share/lua/settings' },
 	{ 'src': 'share/image.lua', 'name': 'image.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/joystick.lua', 'name': 'joystick.lua', 'dir': '/usr/share/lua' },
+	{ 'src': 'share/gamepad.txt', 'name': 'gamepad.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/music.lua', 'name': 'music.lua', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/audio.txt', 'name': 'audio.txt', 'dir': '/usr/share/lua' },
 	{ 'src': 'share/image-lab.lua', 'name': 'image-lab.lua', 'dir': '/usr/share/lua' },

@@ -45,6 +45,7 @@
 #include "core.h"
 #include "settings.h"
 #include "luaaudio.h"
+#include "luagamepad.h"
 #include "luaimage.h"
 #include "luaport.h"
 #include "luascreen.h"
@@ -147,6 +148,8 @@ static lua_State *create_state(void)
 	lua_setfield(L, -2, "helenos.web");
 	lua_pushcfunction(L, audio_module_open);
 	lua_setfield(L, -2, "helenos.audio");
+	lua_pushcfunction(L, gamepad_module_open);
+	lua_setfield(L, -2, "helenos.gamepad");
 	lua_settop(L, 0);
 	return L;
 }

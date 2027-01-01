@@ -25,6 +25,7 @@ terminal /app/nav,folder,Navigator
 /app/toaru/plasma,plasma,Plasma
 /app/vgfxdemo,applications-painting,Vector Graphics
 :games
+/app/lua -g /usr/share/lua/joystick.lua,gamepad,Joystick
 terminal /app/tetris,mines,Tetris
 /app/barber,applications-generic,Barber Pole
 :system

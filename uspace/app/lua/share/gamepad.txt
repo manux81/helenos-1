@@ -1,0 +1,30 @@
+GAMEPADS IN PROGRAMS
+====================
+
+    local gamepad = require "helenos.gamepad"
+    local names = gamepad.list()
+    local pad = names[1] and gamepad.open(names[1])
+
+gamepad.list()          names of connected gamepads, it can be called often
+gamepad.open(name)      the gamepad, or nil and a message
+
+pad:state()             what is pressed now, nil if it was disconnected
+    a, b, x, y          true if they are pressed. Names are from Xbox, on
+                        PlayStation they are the cross, circle, square and
+                        triangle
+    up, down, left, right
+    lb, rb, lt, rt      buttons in front, the lower ones are also triggers
+    back, start, guide, left_stick, right_stick
+    left_x, left_y, right_x, right_y
+                        sticks from -1 to 1, right and down are positive, the
+                        middle is exactly zero
+    left_trigger, right_trigger     from 0 to 1
+    raw                 number with a bit for each button, in the order of the
+                        device
+pad:info()              { name, vendor, product, kind, buttons }, kind is
+                        "hid", "xbox" or "ps3"
+pad:rumble(strong, weak)    shake it, from 0 to 1, until it is called with
+                        zeros. It returns false if the gamepad cannot do it.
+pad:close()
+
+Ask for the state from a timer of a game, for example ui.timer(1 / 30, func).
