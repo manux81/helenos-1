@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <dom/dom.h>
+#include <libcss/libcss.h>
 #include <quickjs.h>
 
 #include "javascript/js.h"
@@ -192,6 +193,18 @@ void qjs_select_fini(void);
 /* markup.c */
 bool qjs_set_html(struct dom_node *, const char *, size_t);
 JSValue qjs_get_html(JSContext *, struct dom_node *, bool);
+
+/* style.c */
+struct html_content;
+struct box;
+/**
+ * Write a value of a computed style, the caller frees it.
+ *
+ * The box is NULL if the element is not shown. NULL is returned for properties
+ * which the engine does not know.
+ */
+char *js_style_text(struct html_content *, const css_computed_style *,
+		struct box *, bool, const char *);
 
 /* runtime.c */
 void qjs_runtime_fini(void);

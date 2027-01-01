@@ -30,7 +30,7 @@
 #include "javascript/quickjs/binding.h"
 
 /** Longest time a script can take without a break, in milliseconds */
-#define LONGEST_RUN 10000
+#define LONGEST_RUN 20000
 
 /** Most microtasks after one script, there can be an endless chain */
 #define MOST_JOBS 1000000
@@ -1445,8 +1445,75 @@ static JSValue get_prelude(JSContext *ctx, const char *text, size_t size)
 }
 
 
+/** Look for a global variable among names of elements. */
+static int named_get(JSContext *ctx, JSPropertyDescriptor *desc,
+		JSValueConst object, JSAtom name)
+{
+	struct jsthread *t = JS_GetContextOpaque(ctx);
+	JSValue f, arg, v;
+
+	if (t == NULL || t->closed) {
+		return 0;
+	}
+	arg = JS_AtomToValue(ctx, name);
+	if (!JS_IsString(arg)) {
+		JS_FreeValue(ctx, arg);
+		return 0;
+	}
+	f = JS_GetPropertyStr(ctx, t->ns, "named");
+	v = JS_Call(ctx, f, JS_UNDEFINED, 1, (JSValueConst *) &arg);
+	JS_FreeValue(ctx, f);
+	JS_FreeValue(ctx, arg);
+	if (JS_IsException(v)) {
+		JS_FreeValue(ctx, JS_GetException(ctx));
+		return 0;
+	}
+	if (!JS_IsObject(v)) {
+		JS_FreeValue(ctx, v);
+		return 0;
+	}
+	if (desc != NULL) {
+		desc->flags = JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE;
+		desc->value = v;
+		desc->getter = JS_UNDEFINED;
+		desc->setter = JS_UNDEFINED;
+	} else {
+		JS_FreeValue(ctx, v);
+	}
+
+	return 1;
+}
+
+static JSClassExoticMethods named_methods = {
+	.get_own_property = named_get
+};
+
+static JSClassDef named_class = {
+	"WindowProperties",
+	.exotic = &named_methods
+};
+
+static JSClassID named_class_id;
+
+/** Make the object behind the window which knows names of elements. */
+static JSValue ns_named_object(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	JSRuntime *rt = JS_GetRuntime(ctx);
+
+	JS_NewClassID(rt, &named_class_id);
+	if (!JS_IsRegisteredClass(rt, named_class_id) &&
+			JS_NewClass(rt, named_class_id, &named_class) != 0) {
+		return JS_EXCEPTION;
+	}
+
+	return JS_NewObjectProtoClass(ctx, argv[0], named_class_id);
+}
+
+
 static const JSCFunctionListEntry functions[] = {
 	JS_CFUNC_DEF("now", 0, ns_now),
+	JS_CFUNC_DEF("namedObject", 1, ns_named_object),
 	JS_CFUNC_DEF("log", 2, ns_log),
 	JS_CFUNC_DEF("url", 1, ns_url),
 	JS_CFUNC_DEF("navigate", 2, ns_navigate),

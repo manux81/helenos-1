@@ -487,6 +487,13 @@ const asList = (array) => Object.setPrototypeOf(array, NodeList.prototype);
 const collection = (array) => Object.setPrototypeOf(array,
 	HTMLCollection.prototype);
 
+/** Trees have an order too, it is only always the same */
+const orders = new WeakMap();
+let lastOrder = 0;
+const orderOf = (root) => {
+	if (!orders.has(root)) orders.set(root, ++lastOrder);
+	return orders.get(root);
+};
 class Node extends EventTarget {
 	constructor() { illegal(); super(); }
 	get childNodes() { return asList(listChildren.call(this, false)); }
@@ -529,10 +536,14 @@ class Node extends EventTarget {
 			return list;
 		};
 		if (this === other) return 0;
+		if (!(other instanceof Node)) throw new TypeError(
+			'This is not a node');
 		if (this.contains(other)) return 20;
 		if (other.contains(this)) return 10;
 		const a = up(this), b = up(other);
-		if (a[0] !== b[0]) return 37;
+		if (a[0] !== b[0]) {
+			return 33 | (orderOf(a[0]) < orderOf(b[0]) ? 4 : 2);
+		}
 		let i = 0;
 		while (a[i] === b[i]) i++;
 		for (let n = a[i]; n; n = n.nextSibling) {
@@ -552,13 +563,19 @@ const take = (proto, names) => names.map((name) => {
 ns.defineNode(Node.prototype);
 const [listChildren, queryAll] = take(Node.prototype, ['listChildren',
 	'queryAll']);
+Object.defineProperty(Node.prototype, 'ownerDocument', { configurable: true,
+	enumerable: true, get() {
+		return this.nodeType === 9 ? null : ownerOf(this);
+	} });
 tagged(Node);
 const nodeTypes = { ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3,
 	CDATA_SECTION_NODE: 4, PROCESSING_INSTRUCTION_NODE: 7, COMMENT_NODE: 8,
 	DOCUMENT_NODE: 9, DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11,
 	DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2,
 	DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_CONTAINS: 8,
-	DOCUMENT_POSITION_CONTAINED_BY: 16 };
+	DOCUMENT_POSITION_CONTAINED_BY: 16,
+	DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32, ENTITY_REFERENCE_NODE: 5,
+	ENTITY_NODE: 6, NOTATION_NODE: 12 };
 for (const key in nodeTypes) {
 	Node[key] = nodeTypes[key];
 	Object.defineProperty(Node.prototype, key, { value: nodeTypes[key] });
@@ -567,7 +584,7 @@ for (const key in nodeTypes) {
 /** Make one node of the arguments of append() and similar functions. */
 const gather = (nodes) => {
 	const list = nodes.map((n) => n instanceof Node ? n :
-		document.createTextNode(String(n)));
+		makeText.call(document, String(n)));
 	if (list.length === 1) return list[0];
 	const f = document.createDocumentFragment();
 	for (const n of list) f.appendChild(n);
@@ -625,32 +642,85 @@ const parentNode = {
 	}
 };
 
+const checkPlace = (text, i) => {
+	i = Number(i) >>> 0;
+	if (i > text.length) throw new DOMException(
+		'The place is after the end', 'IndexSizeError');
+	return i;
+};
 class CharacterData extends Node {
-	get data() { return this.nodeValue; }
-	set data(v) { this.nodeValue = v; }
+	get data() { return plainValue.get.call(this); }
+	set data(v) { this.nodeValue = v === null ? '' : String(v); }
 	get length() { return this.nodeValue.length; }
-	appendData(s) { this.nodeValue += s; }
+	appendData(s) { this.replaceData(this.length, 0, s); }
 	insertData(i, s) { this.replaceData(i, 0, s); }
 	deleteData(i, n) { this.replaceData(i, n, ''); }
 	replaceData(i, n, s) {
-		const d = this.nodeValue;
-		this.nodeValue = d.slice(0, i) + s + d.slice(i + n);
+		i = checkPlace(this, i);
+		const d = this.nodeValue, end = Math.min(d.length, i + (Number(n) >>>
+			0));
+		s = String(s);
+		setData.call(this, d.slice(0, i) + s + d.slice(end));
+		if (!ranges.size) return;
+		eachRange((r) => {
+			for (const [node, at] of [['start', 'from'], ['end', 'to']]) {
+				if (r[node] !== this || r[at] <= i) continue;
+				r[at] = r[at] <= end ? i : r[at] + s.length - (end - i);
+			}
+		});
 	}
-	substringData(i, n) { return this.nodeValue.slice(i, i + n); }
+	substringData(i, n) {
+		i = checkPlace(this, i);
+		return this.nodeValue.slice(i, i + (Number(n) >>> 0));
+	}
 }
+const plainValue = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeValue');
+const setData = plainValue.set;
+/* The value of a text is changed here, so that ranges can follow */
+Object.defineProperty(CharacterData.prototype, 'nodeValue', { ...plainValue,
+	set(v) {
+		if (ranges.size) this.replaceData(0, this.length, v ?? '');
+		else setData.call(this, v);
+	} });
 define(CharacterData.prototype, childNode);
 class Text extends CharacterData {
 	constructor(text = '') {
 		return Object.setPrototypeOf(document.createTextNode(text),
 			new.target.prototype);
 	}
-	get wholeText() { return this.nodeValue; }
-	splitText(i) {
-		const rest = document.createTextNode(this.nodeValue.slice(i));
-		this.nodeValue = this.nodeValue.slice(0, i);
-		if (this.parentNode) {
-			this.parentNode.insertBefore(rest, this.nextSibling);
+	get wholeText() {
+		let n = this, text = '';
+		while (n.previousSibling && /^[34]$/.test(n.previousSibling
+			.nodeType)) n = n.previousSibling;
+		for (; n && /^[34]$/.test(n.nodeType); n = n.nextSibling) {
+			text += n.data;
 		}
+		return text;
+	}
+	splitText(i) {
+		i = Number(i) >>> 0;
+		if (i > this.length) throw new DOMException(
+			'The place is after the end', 'IndexSizeError');
+		const rest = this.cloneNode(false), parent = this.parentNode;
+		setData.call(rest, this.data.slice(i));
+		if (parent) {
+			parent.insertBefore(rest, this.nextSibling);
+			if (ranges.size) {
+				const at = indexOf(this);
+				eachRange((r) => {
+					for (const [n, o] of [['start', 'from'],
+						['end', 'to']]) {
+						if (r[n] === this && r[o] > i) {
+							r[n] = rest;
+							r[o] -= i;
+						} else if (r[n] === parent && r[o] === at + 1) {
+							r[o]++;
+						}
+					}
+				});
+			}
+		}
+		this.replaceData(i, this.length - i, '');
 		return rest;
 	}
 }
@@ -663,8 +733,8 @@ class Comment extends CharacterData {
 class CDATASection extends Text {}
 class DocumentType extends Node {
 	get name() { return this.nodeName; }
-	get publicId() { return ''; }
-	get systemId() { return ''; }
+	get publicId() { return publicOf.call(document, this) ?? ''; }
+	get systemId() { return systemOf.call(document, this) ?? ''; }
 }
 define(DocumentType.prototype, childNode);
 class DocumentFragment extends Node {
@@ -680,6 +750,931 @@ for (const c of [CharacterData, Text, Comment, CDATASection, DocumentType,
 	DocumentFragment, ShadowRoot]) tagged(c);
 
 /* Styles ------------------------------------------------------------------*/
+
+const sideNames = ['top', 'right', 'bottom', 'left'];
+
+/* Values of styles ----------------------------------------------------------*/
+
+/* A value is read here only to find out if it is valid and how it is written,
+ * the engine for styles reads it again. Names of properties which are not in
+ * the table are kept as they are, but nobody is told that they are supported.
+ */
+const cssToken = new RegExp([/\/\*[^]*?(?:\*\/|$)/, /(\s+)/,
+	/("(?:[^"\\\n]|\\[^])*(?:"|$)|'(?:[^'\\\n]|\\[^])*(?:'|$))/,
+	/url\(\s*([^"'()\s]*)\s*\)/,
+	/(--[-\w\u0080-\uffff]*|-?(?:[a-z_\u0080-\uffff]|\\.)(?:[-\w\u0080-\uffff]|\\.)*)(\()?/,
+	/(#[-\w\u0080-\uffff]+)/,
+	/([-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?)(%|-?[a-z_][-\w]*)?/,
+	/([^])/].map((r) => r.source).join('|'), 'iy');
+/** Read a text as a tree of words, null if brackets do not match. */
+const readValue = (text) => {
+	const top = [], stack = [];
+	let list = top, space = false;
+	const add = (t) => {
+		t.space = space;
+		space = false;
+		list.push(t);
+		return t;
+	};
+	cssToken.lastIndex = 0;
+	for (let m; cssToken.lastIndex < text.length &&
+			(m = cssToken.exec(text));) {
+		const [, gap, string, url, id, open, hash, number, unit, c] = m;
+		if (gap !== undefined) {
+			space = true;
+		} else if (string !== undefined) {
+			const quote = string[0];
+			add({ t: 's', v: string.slice(1, string.length > 1 &&
+				string.endsWith(quote) ? -1 : undefined) });
+		} else if (url !== undefined) {
+			add({ t: 'url', v: url });
+		} else if (id !== undefined && open) {
+			const t = add({ t: 'f', v: id.startsWith('--') ? id :
+				id.toLowerCase(), a: [] });
+			stack.push(list, ')');
+			list = t.a;
+		} else if (id !== undefined) {
+			add({ t: 'id', v: id, l: id.toLowerCase() });
+		} else if (hash !== undefined) {
+			add({ t: '#', v: hash.slice(1) });
+		} else if (number !== undefined) {
+			add({ t: 'n', n: +number, u: (unit || '').toLowerCase(),
+				whole: /^[-+]?\d+$/.test(number) });
+		} else if (c === '(' || c === '[' || c === '{') {
+			const t = add({ t: c, a: [] });
+			stack.push(list, { '(': ')', '[': ']', '{': '}' }[c]);
+			list = t.a;
+		} else if (c === ')' || c === ']' || c === '}') {
+			if (stack.pop() !== c) return null;
+			list = stack.pop();
+		} else if (c !== undefined) {
+			if (c === ';' || c === '!') return null;
+			add({ t: 'd', v: c });
+		}
+	}
+	/* What is open at the end is closed there */
+	return top;
+};
+/** Write a number in the way all browsers do. */
+const writeNumber = (n) => {
+	if (!isFinite(n)) return isNaN(n) ? 'NaN' : n < 0 ? '-infinity' :
+		'infinity';
+	let s = Number(n.toPrecision(6));
+	if (Math.abs(n) >= 1e6) s = Math.round(n);
+	if (Math.abs(s) < 1e-6) return '0';
+	s = String(s);
+	return s.includes('e') ? n.toFixed(6).replace(/\.?0+$/, '') : s;
+};
+const unitKinds = {};
+for (const [kind, units] of Object.entries({
+	length: 'px cm mm q in pt pc em rem ex rex ch rch ic ric cap rcap lh ' +
+		'rlh vw vh vi vb vmin vmax svw svh svi svb svmin svmax lvw lvh ' +
+		'lvi lvb lvmin lvmax dvw dvh dvi dvb dvmin dvmax cqw cqh cqi ' +
+		'cqb cqmin cqmax',
+	angle: 'deg grad rad turn', time: 's ms', percent: '%',
+	resolution: 'dppx x dpi dpcm', frequency: 'hz khz', fr: 'fr' })) {
+	for (const u of units.split(' ')) unitKinds[u] = kind;
+}
+unitKinds[''] = 'number';
+/* Units which are always the same many of another one */
+const unitSizes = { cm: ['px', 96 / 2.54], mm: ['px', 9.6 / 2.54],
+	q: ['px', 2.4 / 2.54], in: ['px', 96], pt: ['px', 4 / 3], pc: ['px', 16],
+	grad: ['deg', 0.9], rad: ['deg', 180 / Math.PI], turn: ['deg', 360],
+	ms: ['s', 0.001], x: ['dppx', 1], dpi: ['dppx', 1 / 96],
+	dpcm: ['dppx', 2.54 / 96], khz: ['hz', 1000] };
+const writeTokens = (list) => list.map((t, i) => (i && t.space ? ' ' : '') +
+	writeToken(t)).join('');
+const quoted = (s) => '"' + s.replace(/\\'/g, '\'').replace(/(^|[^\\])"/g,
+	'$1\\"') + '"';
+const writeToken = (t) => {
+	switch (t.t) {
+	case 's': return quoted(t.v);
+	case 'url': return `url("${t.v}")`;
+	case 'f': return `${t.v}(${writeTokens(t.a)})`;
+	case '#': return '#' + t.v;
+	case 'n': return writeNumber(t.n) + (t.u === 'q' ? 'Q' : t.u);
+	case '(': return `(${writeTokens(t.a)})`;
+	case '[': return `[${writeTokens(t.a)}]`;
+	case '{': return `{${writeTokens(t.a)}}`;
+	default: return t.v;
+	}
+};
+/** Split a list at its commas. */
+const splitList = (list) => {
+	const parts = [[]];
+	for (const t of list) {
+		if (t.t === 'd' && t.v === ',') parts.push([]);
+		else parts.at(-1).push(t);
+	}
+	return parts;
+};
+
+/* Calculations are sums: how many of every unit, and functions which cannot be
+ * calculated before the size of something is known */
+const bad = () => { throw new SyntaxError('Invalid calculation'); };
+const sumKind = (s) => {
+	const kinds = new Set([...Object.keys(s.of).map((u) => unitKinds[u]),
+		...s.more.map((m) => m.kind)]);
+	if (kinds.size === 0) return 'number';
+	if (kinds.size === 1) return [...kinds][0];
+	if (kinds.has('percent') || kinds.has('mixed')) {
+		kinds.delete('percent');
+		kinds.delete('mixed');
+		if (kinds.size === 0 || (kinds.size === 1 && !kinds.has('number'))) {
+			return 'mixed';
+		}
+	}
+	return bad();
+};
+const sumOf = (n, u) => {
+	const same = unitSizes[u];
+	return { of: same ? { [same[0]]: n * same[1] } : { [u]: n }, more: [] };
+};
+/** Get the number of a sum with one unit, or undefined. */
+const plain = (s) => {
+	const units = Object.keys(s.of);
+	return units.length === 1 && !s.more.length ? units[0] : undefined;
+};
+const scaleSum = (s, n) => ({ of: Object.fromEntries(Object.entries(s.of)
+	.map(([u, x]) => [u, x * n])),
+	more: s.more.map((m) => ({ ...m, n: m.n * n })) });
+const addSums = (a, b) => {
+	const of = { ...a.of };
+	for (const u in b.of) of[u] = (of[u] || 0) + b.of[u];
+	const s = { of, more: [...a.more, ...b.more] };
+	sumKind(s);
+	return s;
+};
+const mathWords = { e: Math.E, pi: Math.PI, infinity: Infinity,
+	'-infinity': -Infinity, nan: NaN };
+const readUnitMath = (t) => {
+	if (t === undefined) bad();
+	if (t.t === 'n') {
+		if (unitKinds[t.u] === undefined) bad();
+		return sumOf(t.n, t.u);
+	}
+	if (t.t === 'id' && t.l in mathWords) return sumOf(mathWords[t.l], '');
+	if (t.t === '(') return readSum(t.a);
+	if (t.t === 'f' && isMath(t)) return readMath(t);
+	return bad();
+};
+const readSum = (list) => {
+	let i = 0;
+	const product = () => {
+		let a = readUnitMath(list[i++]);
+		while (list[i] && list[i].t === 'd' && /[*/]/.test(list[i].v)) {
+			const op = list[i++].v, b = readUnitMath(list[i++]);
+			const number = (s) => plain(s) === '';
+			if (op === '/') {
+				if (!number(b)) bad();
+				a = scaleSum(a, 1 / b.of['']);
+			} else if (number(b)) {
+				a = scaleSum(a, b.of['']);
+			} else if (number(a)) {
+				a = scaleSum(b, a.of['']);
+			} else {
+				bad();
+			}
+		}
+		return a;
+	};
+	let sum = product();
+	while (i < list.length) {
+		const op = list[i++];
+		if (op.t !== 'd' || !/[-+]/.test(op.v) || !op.space ||
+			!list[i] || !list[i].space) bad();
+		const b = product();
+		sum = addSums(sum, op.v === '-' ? scaleSum(b, -1) : b);
+	}
+	return sum;
+};
+const turns = (s) => plain(s) === 'deg' ? s.of.deg * Math.PI / 180 :
+	plain(s) === '' ? s.of[''] : bad();
+const mathFunctions = {
+	sin: (a) => sumOf(Math.sin(turns(a)), ''),
+	cos: (a) => sumOf(Math.cos(turns(a)), ''),
+	tan: (a) => sumOf(Math.tan(turns(a)), ''),
+	asin: (a) => sumOf(Math.asin(a.of['']), 'rad'),
+	acos: (a) => sumOf(Math.acos(a.of['']), 'rad'),
+	atan: (a) => sumOf(Math.atan(a.of['']), 'rad'),
+	sqrt: (a) => sumOf(Math.sqrt(a.of['']), ''),
+	exp: (a) => sumOf(Math.exp(a.of['']), ''),
+	pow: (a, b) => sumOf(a.of[''] ** b.of[''], ''),
+	log: (a, b) => sumOf(Math.log(a.of['']) / (b ? Math.log(b.of['']) : 1),
+		'')
+};
+const sameUnit = {
+	min: Math.min, max: Math.max,
+	clamp: (a, b, c) => Math.max(a, Math.min(b, c)),
+	mod: (a, b) => a - b * Math.floor(a / b), rem: (a, b) => a % b,
+	hypot: Math.hypot, abs: Math.abs, sign: Math.sign,
+	round: (a, b = 1) => Math.floor(a / b + 0.5) * b
+};
+const argCounts = { clamp: [3, 3], mod: [2, 2], rem: [2, 2], abs: [1, 1],
+	sign: [1, 1], round: [1, 2], pow: [2, 2], log: [1, 2] };
+const isMath = (t) => t.v === 'calc' || t.v === '-webkit-calc' ||
+	Object.hasOwn(mathFunctions, t.v) || Object.hasOwn(sameUnit, t.v);
+const readMath = (t) => {
+	const parts = splitList(t.a), args = parts.map(readSum);
+	if (/calc$/.test(t.v)) return args.length === 1 ? args[0] : bad();
+	const [least, most] = argCounts[t.v] || [1, sameUnit[t.v] ? Infinity : 1];
+	if (args.length < least || args.length > most) bad();
+	if (mathFunctions[t.v]) {
+		if (!/^(sin|cos|tan)$/.test(t.v) &&
+			args.some((a) => plain(a) !== '')) bad();
+		return mathFunctions[t.v](...args);
+	}
+	let kind;
+	for (const a of args) {
+		const k = sumKind(a);
+		if (kind === undefined || kind === k) kind = k;
+		else if (kind === 'number' || k === 'number') bad();
+		else if (![kind, k].some((x) => x === 'percent' || x === 'mixed')) {
+			bad();
+		} else kind = 'mixed';
+	}
+	const unit = plain(args[0]);
+	if (unit !== undefined && args.every((a) => plain(a) === unit)) {
+		const n = sameUnit[t.v](...args.map((a) => a.of[unit]));
+		return sumOf(n, t.v === 'sign' ? '' : unit);
+	}
+	return { of: {}, more: [{ n: 1, kind: t.v === 'sign' ? 'number' : kind,
+		text: `${t.v}(${args.map((a) => writeSum(a)).join(', ')})` }] };
+};
+const writeSum = (s) => {
+	const units = Object.keys(s.of).sort((a, b) => (a !== '') - (b !== '') ||
+		(a !== '%') - (b !== '%') || (a < b ? -1 : 1));
+	const parts = units.map((u) => {
+		const n = s.of[u];
+		const text = writeNumber(Math.abs(n));
+		return [n < 0 || Object.is(n, -0) && n !== 0, isFinite(n) || u === '' ?
+			text + (u === 'q' ? 'Q' : u) : `${text} * 1${u}`];
+	});
+	for (const m of s.more) {
+		const n = Math.abs(m.n);
+		parts.push([m.n < 0, n === 1 ? m.text :
+			`${writeNumber(n)} * ${m.text}`]);
+	}
+	return parts.map(([minus, text], i) => i ? (minus ? ' - ' : ' + ') +
+		text : (minus ? '-' : '') + text).join('');
+};
+const writeMath = (s) => s.more.length === 1 && s.more[0].n === 1 &&
+	!Object.keys(s.of).length ? s.more[0].text : `calc(${writeSum(s)})`;
+
+/* Colors */
+const colorNames = new Set(`aliceblue antiquewhite aqua aquamarine azure beige
+bisque black blanchedalmond blue blueviolet brown burlywood cadetblue
+chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue
+darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta
+darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink
+deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia
+gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink
+indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon
+lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen
+lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon
+mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen
+mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue
+mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange
+orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip
+peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue
+saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue
+slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise
+violet wheat white whitesmoke yellow yellowgreen transparent currentcolor
+accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas
+canvastext field fieldtext graytext highlight highlighttext linktext mark
+marktext selecteditem selecteditemtext visitedtext`.split(/\s+/));
+const clampTo = (n, a, b) => Math.min(b, Math.max(a, n));
+const writeAlpha = (a) => {
+	const byte = Math.round(a * 255), short = Math.round(byte / 2.55) / 100;
+	return writeNumber(Math.round(short * 255) === byte ? short :
+		Math.round(byte / 0.255) / 1000);
+};
+const writeRGB = (c, a) => {
+	const list = c.map((x) => Math.round(clampTo(x, 0, 255))).join(', ');
+	return a >= 1 ? `rgb(${list})` : `rgba(${list}, ${writeAlpha(a)})`;
+};
+const fromHSL = (h, s, l) => {
+	h = (h % 360 + 360) % 360;
+	const a = s * Math.min(l, 1 - l);
+	return [0, 8, 4].map((n) => {
+		const k = (n + h / 30) % 12;
+		return 255 * (l - a * clampTo(Math.min(k - 3, 9 - k), -1, 1));
+	});
+};
+const readColor = (t) => {
+	if (t.t === 'id') return colorNames.has(t.l) ? t.l : null;
+	if (t.t === '#') {
+		if (!/^([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(t.v)) return null;
+		const s = t.v.length < 6 ? t.v.replace(/./g, '$&$&') : t.v;
+		const n = s.match(/../g).map((x) => parseInt(x, 16));
+		return writeRGB(n.slice(0, 3), (n[3] ?? 255) / 255);
+	}
+	if (t.t !== 'f') return null;
+	if (/^(rgba?|hsla?|hwb)$/.test(t.v)) return readPlainColor(t);
+	/* These are kept, the engine reads what it can */
+	return /^(lab|lch|oklab|oklch|color|color-mix|light-dark)$/.test(t.v) &&
+		t.a.length ? writeToken(t) : null;
+};
+const readPlainColor = (t) => {
+	const parts = splitList(t.a), old = parts.length > 1;
+	let args, alpha = null;
+	if (old) {
+		if (parts.some((p) => p.length !== 1)) return null;
+		args = parts.map((p) => p[0]);
+		if (args.length === 4) alpha = args.pop();
+		if (t.v === 'hwb') return null;
+	} else {
+		args = t.a.slice();
+		const i = args.findIndex((x) => x.t === 'd' && x.v === '/');
+		if (i >= 0) {
+			if (i !== args.length - 2) return null;
+			alpha = args[i + 1];
+			args.length = i;
+		}
+	}
+	if (args.length !== 3) return null;
+	const read = (x) => {
+		if (x.t === 'id' && x.l === 'none') return old ? null :
+			{ n: 0, kind: 'none' };
+		if (x.t === 'n') return unitKinds[x.u] === undefined ? null :
+			{ n: x.n * (unitSizes[x.u]?.[1] ?? 1),
+			kind: unitKinds[x.u] };
+		if (x.t !== 'f' || !isMath(x)) return null;
+		const s = readMath(x), u = plain(s);
+		return u === undefined ? null : { n: s.of[u], kind: unitKinds[u] };
+	};
+	const v = args.map(read);
+	const a = alpha === null ? { n: 1, kind: 'number' } : read(alpha);
+	const is = (x, ...kinds) => x !== null && (kinds.includes(x.kind) ||
+		x.kind === 'none');
+	if (!is(a, 'number', 'percent')) return null;
+	const opacity = clampTo(a.kind === 'percent' ? a.n / 100 : a.n, 0, 1);
+	if (t.v.startsWith('rgb')) {
+		if (!v.every((x) => is(x, 'number', 'percent'))) return null;
+		if (old && v.some((x) => x.kind !== v[0].kind)) return null;
+		return writeRGB(v.map((x) => x.kind === 'percent' ? x.n * 2.55 :
+			x.n), opacity);
+	}
+	if (!is(v[0], 'number', 'angle')) return null;
+	if (!v.slice(1).every((x) => old ? is(x, 'percent') :
+		is(x, 'percent', 'number'))) return null;
+	const [h, s, l] = v.map((x, i) => i ? clampTo(x.n / 100, 0, 1) : x.n);
+	if (t.v !== 'hwb') return writeRGB(fromHSL(h, s, l), opacity);
+	if (s + l >= 1) return writeRGB([1, 1, 1].map(() => 255 * s / (s + l)),
+		opacity);
+	return writeRGB(fromHSL(h, 1, 0.5).map((c) => c * (1 - s - l) + 255 * s),
+		opacity);
+};
+
+/* Grammars are written as in the specifications, but with short names: n number,
+ * i integer, l length, p percentage, lp both, a angle, t time. Those with +
+ * cannot be negative, 1 is for what is at least one. */
+const numberTypes = { n: 'number', i: 'number', l: 'length', p: 'percent',
+	lp: 'length percent mixed', a: 'angle', t: 'time', np: 'number percent',
+	fr: 'fr' };
+const readNumber = (t, name) => {
+	const [, type, limit] = /^([a-z]+)(.?)$/.exec(name);
+	const kinds = numberTypes[type].split(' ');
+	if (t.t === 'f' && isMath(t)) {
+		const s = readMath(t), kind = sumKind(s);
+		return kinds.includes(kind) ? writeMath(s) : null;
+	}
+	if (t.t !== 'n') return null;
+	let { n, u } = t;
+	if (u === '' && n === 0 && !kinds.includes('number')) {
+		if (kinds.includes('length')) u = 'px';
+		else return null;
+	}
+	if (!kinds.includes(unitKinds[u]) || (limit && n < (limit === '+' ? 0 :
+		1)) || (type === 'i' && !t.whole)) return null;
+	if (type === 'np' && u === '%') return writeNumber(n / 100);
+	return writeNumber(n) + (u === 'q' ? 'Q' : u);
+};
+const types = {
+	color: readColor,
+	string: (t) => t.t === 's' ? quoted(t.v) : null,
+	url: (t) => t.t === 'url' ? `url("${t.v}")` : t.t === 'f' &&
+		t.v === 'url' && t.a.length === 1 && t.a[0].t === 's' ?
+		`url(${quoted(t.a[0].v)})` : null,
+	name: (t) => t.t === 'id' && !/^(initial|inherit|unset|revert|default)$/
+		.test(t.l) ? t.v : null,
+	gradient: (t) => t.t === 'f' && /-gradient$|^image-set$/.test(t.v) &&
+		t.a.length ? writeToken(t).replace(/,(?=\S)/g, ', ') : null,
+	names: (t) => t.t === '[' && t.a.every((x) => x.t === 'id' &&
+		!/^(span|auto)$/.test(x.l)) ? t.a.length ? writeToken(t) : '' :
+		null,
+	index: (t) => t.t === 'n' && t.u === '' && t.whole && t.n !== 0 ?
+		writeNumber(t.n) : t.t === 'f' ? readNumber(t, 'i') : null,
+	any: (t) => writeToken(t)
+};
+const grammarToken = new RegExp('\\s*(?:(<[^>]+>)|([-\\w]+)(\\()?|(\\|\\||' +
+	'&&|\\{[\\d,]+\\}|[\\]\\[|*+?#),/]))', 'y');
+/** Make a tree of a grammar. */
+const readGrammar = (text) => {
+	const words = [];
+	grammarToken.lastIndex = 0;
+	for (let m; (m = grammarToken.exec(text));) {
+		words.push(m[1] ? { type: m[1].slice(1, -1) } : m[3] ?
+			{ open: m[2] } : m[2] ? { word: m[2] } : { op: m[4] });
+	}
+	let i = 0;
+	const op = (...list) => words[i] && list.includes(words[i].op);
+	const one = () => {
+		const w = words[i++];
+		let node = w;
+		if (w.op === '[') {
+			node = choice(0);
+			i++;
+		} else if (w.open) {
+			node = { f: w.open, of: choice(0) };
+			i++;
+		} else if (w.op) {
+			node = { literal: w.op };
+		}
+		while (words[i] && words[i].op && /^([*+?#]|\{.*\})$/
+				.test(words[i].op)) {
+			const o = words[i++].op, comma = o === '#';
+			const [a, b = a] = o === '*' ? [0, 99] : o === '?' ? [0, 1] :
+				o === '{' ? [] : /\d/.test(o) ? o.slice(1, -1)
+				.split(',').map((x) => x === '' ? 99 : +x) : [1, 99];
+			node = { many: node, least: a, most: b, comma };
+		}
+		return node;
+	};
+	const levels = ['|', '||', '&&', ''];
+	const choice = (level) => {
+		if (level === 4) return one();
+		const list = [choice(level + 1)];
+		const sign = levels[level];
+		while (i < words.length && (sign ? op(sign) : !op('|', '||', '&&',
+				']', ')'))) {
+			if (sign) i++;
+			list.push(choice(level + 1));
+		}
+		return list.length === 1 ? list[0] : { kind: sign, list };
+	};
+	return choice(0);
+};
+/**
+ * Try a grammar from a word on.
+ *
+ * Returns all ends which are possible, each with what was read.
+ */
+const tryGrammar = (g, words, i) => {
+	const t = words[i];
+	if (g.type !== undefined) {
+		if (!t) return [];
+		const named = namedGrammars[g.type];
+		if (named) return tryGrammar(grammarOf(named), words, i);
+		const text = types[g.type] ? types[g.type](t) :
+			readNumber(t, g.type);
+		return text === null ? [] : [[i + 1, [text]]];
+	}
+	if (g.word !== undefined) {
+		return t && ((t.t === 'id' && t.l === g.word) || (t.t === 'n' &&
+			t.u === '' && String(t.n) === g.word)) ?
+			[[i + 1, [g.word]]] : [];
+	}
+	if (g.literal !== undefined) {
+		return t && t.t === 'd' && t.v === g.literal ?
+			[[i + 1, [g.literal]]] : [];
+	}
+	if (g.f !== undefined) {
+		if (!t || t.t !== 'f' || t.v !== g.f) return [];
+		const inner = matchGrammar(g.of, t.a);
+		return inner === null ? [] : [[i + 1, [`${t.v}(${inner})`]]];
+	}
+	if (g.many) {
+		let now = [[i, []]];
+		const ends = g.least === 0 ? [[i, []]] : [];
+		for (let n = 1; n <= g.most && now.length; n++) {
+			const next = [];
+			for (const [at, read] of now) {
+				let from = at, before = read;
+				if (g.comma && n > 1) {
+					const c = words[at];
+					if (!c || c.t !== 'd' || c.v !== ',') continue;
+					from++;
+					before = [...read, ','];
+				}
+				for (const [end, more] of tryGrammar(g.many, words,
+						from)) {
+					if (end > at) next.push([end,
+						[...before, ...more]]);
+				}
+			}
+			now = next;
+			if (n >= g.least) ends.unshift(...now);
+		}
+		return ends;
+	}
+	switch (g.kind) {
+	case '|':
+		return g.list.flatMap((x) => tryGrammar(x, words, i));
+	case '':
+		return g.list.reduce((ends, x) => ends.flatMap(([at, read]) =>
+			tryGrammar(x, words, at).map(([end, more]) =>
+			[end, [...read, ...more]])), [[i, []]]);
+	default: {
+		/* Parts can have any order, they are written in this one */
+		const results = [], all = g.kind === '&&';
+		const go = (at, parts, count) => {
+			let further = false;
+			for (let k = 0; k < g.list.length; k++) {
+				if (parts[k]) continue;
+				for (const [end, read] of tryGrammar(g.list[k],
+						words, at)) {
+					if (end === at && !all) continue;
+					const p = parts.slice();
+					p[k] = read;
+					further = true;
+					go(end, p, count + 1);
+				}
+			}
+			if (all ? count === g.list.length : count > 0) {
+				results.push([at, parts.flat().filter((x) =>
+					x !== undefined)]);
+			}
+		};
+		go(i, new Array(g.list.length).fill(undefined), 0);
+		return results;
+	}
+	}
+};
+const grammars = new Map();
+const grammarOf = (text) => {
+	let g = grammars.get(text);
+	if (!g) grammars.set(text, g = readGrammar(text));
+	return g;
+};
+/** Write all words if they match a grammar. */
+const matchGrammar = (g, words) => {
+	const end = tryGrammar(g, words, 0).find(([at]) => at === words.length);
+	return end ? end[1].filter(Boolean).join(' ').replace(/ ,/g, ',') : null;
+};
+const sizes = 'min-content | max-content | fit-content | stretch | ' +
+	'-webkit-fill-available | -moz-available | fit-content( <lp+> )';
+const namedGrammars = {
+	size: `<lp+> | auto | ${sizes}`, limit: `<lp+> | none | ${sizes}`,
+	line: 'none | hidden | dotted | dashed | solid | double | groove | ' +
+		'ridge | inset | outset', thickness: '<l+> | thin | medium | thick',
+	image: 'none | <url> | <gradient>',
+	baseline: 'baseline | first baseline | last baseline',
+	content: 'space-between | space-around | space-evenly | stretch',
+	place: 'center | start | end | self-start | self-end | flex-start | ' +
+		'flex-end', repeat: 'repeat-x | repeat-y | [ repeat | space | ' +
+		'round | no-repeat ]{1,2}',
+	where: '[ left | center | right | <lp> ] [ top | center | bottom | <lp> ' +
+		']? | [ center | [ left | right ] <lp>? ] && [ center | [ top | ' +
+		'bottom ] <lp>? ] | top | bottom',
+	breadth: '<lp+> | <fr+> | auto | min-content | max-content',
+	track: '<breadth> | fit-content( <lp+> ) | minmax( [ <lp+> | auto | ' +
+		'min-content | max-content ] , <breadth> )',
+	tracks: '[ <names>? [ <track> | repeat( [ <i1> | auto-fill | auto-fit ' +
+		'] , [ <names>? <track> ]+ <names>? ) ] ]+ <names>?',
+	gridline: 'auto | span && [ <i1> || <name> ] | <index> && <name>? | ' +
+		'<name>'
+};
+const propertyGrammars = {};
+/* What a property has if nobody gives it a value, for shorthands */
+const initials = {};
+for (const line of `
+width height inline-size block-size min-width min-height min-inline-size min-block-size: <size> = auto
+max-width max-height max-inline-size max-block-size: <limit> = none
+margin-top margin-right margin-bottom margin-left top right bottom left: <lp> | auto = 0px
+padding-top padding-right padding-bottom padding-left: <lp+> = 0px
+border-top-width border-right-width border-bottom-width border-left-width outline-width column-rule-width: <thickness> = medium
+border-top-style border-right-style border-bottom-style border-left-style column-rule-style: <line> = none
+outline-style: auto | <line> = none
+border-top-color border-right-color border-bottom-color border-left-color column-rule-color: <color> = currentcolor
+outline-color: <color> | auto | invert = auto
+border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius: <lp+>{1,2} = 0px
+border-collapse: collapse | separate
+border-spacing: <l+>{1,2}
+color background-color: <color> = transparent
+background-image: <image>#
+background-attachment: [ scroll | fixed | local ]#
+background-repeat: <repeat>#
+background-position: <where>#
+background-size: [ cover | contain | [ <lp+> | auto ]{1,2} ]#
+opacity fill-opacity stroke-opacity: <np>
+z-index: auto | <i>
+order: <i>
+orphans widows: <i1>
+display: none | contents | inline-block | inline-table | inline-flex | inline-grid | [ block | inline | run-in ] || [ flow | flow-root | table | flex | grid ] | list-item && [ block | inline | run-in ]? && [ flow | flow-root ]? | table-row-group | table-header-group | table-footer-group | table-row | table-column-group | table-column | table-cell | table-caption
+position: static | relative | absolute | fixed | sticky
+float: none | left | right | inline-start | inline-end
+clear: none | left | right | both | inline-start | inline-end
+visibility: visible | hidden | collapse
+overflow-x overflow-y: visible | hidden | clip | scroll | auto = visible
+box-sizing: content-box | border-box
+direction: ltr | rtl
+unicode-bidi: normal | embed | isolate | bidi-override | isolate-override | plaintext
+writing-mode: horizontal-tb | vertical-rl | vertical-lr | sideways-rl | sideways-lr
+flex-direction: row | row-reverse | column | column-reverse = row
+flex-wrap: nowrap | wrap | wrap-reverse = nowrap
+flex-grow: <n+> = 0
+flex-shrink: <n+> = 1
+flex-basis: content | <size> = auto
+align-content: normal | <baseline> | <content> | [ unsafe | safe ]? [ center | start | end | flex-start | flex-end ]
+justify-content: normal | <content> | [ unsafe | safe ]? [ center | start | end | flex-start | flex-end | left | right ]
+align-items: normal | stretch | <baseline> | [ unsafe | safe ]? <place>
+align-self: auto | normal | stretch | <baseline> | [ unsafe | safe ]? <place>
+justify-items: normal | stretch | <baseline> | [ unsafe | safe ]? [ <place> | left | right ] | legacy || [ left | right | center ]
+justify-self: auto | normal | stretch | <baseline> | [ unsafe | safe ]? [ <place> | left | right ]
+row-gap column-gap: normal | <lp+> = normal
+column-count: auto | <i1>
+column-width: auto | <l+>
+column-fill: auto | balance | balance-all
+column-span: none | all
+font-size: <lp+> | xx-small | x-small | small | medium | large | x-large | xx-large | xxx-large | larger | smaller
+font-style: normal | italic | oblique <a>?
+font-weight: normal | bold | bolder | lighter | <n1>
+font-variant: normal | none | <any>+
+line-height: normal | <n+> | <lp+>
+letter-spacing word-spacing: normal | <lp>
+text-align: start | end | left | right | center | justify | match-parent | -webkit-left | -webkit-center | -webkit-right
+text-indent: <lp>
+text-transform: none | capitalize | uppercase | lowercase | full-width
+white-space: normal | pre | nowrap | pre-wrap | pre-line | break-spaces
+vertical-align: baseline | sub | super | text-top | text-bottom | middle | top | bottom | <lp>
+list-style-position: inside | outside = outside
+list-style-image: <image> = none
+list-style-type: none | <string> | <name> = disc
+caption-side: top | bottom
+empty-cells: show | hide
+table-layout: auto | fixed
+object-fit: fill | contain | cover | none | scale-down
+break-after break-before: auto | avoid | always | all | avoid-page | page | left | right | avoid-column | column
+break-inside: auto | avoid | avoid-page | avoid-column
+page-break-after page-break-before: auto | always | avoid | left | right
+page-break-inside: auto | avoid
+clip: auto | rect( [ <l> | auto ]#{4} )
+grid-auto-flow: [ row | column ] || dense
+grid-row grid-column: <gridline> [ / <gridline> ]?
+grid-template-columns grid-template-rows: none | <tracks>
+box-shadow: none | [ <color>? && <l>{2} [ <l+> <l>? ]? && inset? ]#
+pointer-events: auto | none | visiblepainted | visiblefill | visiblestroke | visible | painted | fill | stroke | all | bounding-box
+counter-increment counter-reset: none | [ <name> <i>? ]+
+quotes: none | auto | [ <string> <string> ]+
+`.trim().split('\n')) {
+	const [, names, grammar, initial] = /^([^:]+): (.*?)(?: = (.*))?$/
+		.exec(line);
+	for (const name of names.split(' ')) {
+		propertyGrammars[name] = grammar;
+		if (initial !== undefined) initials[name] = initial;
+	}
+}
+initials.top = initials.right = initials.bottom = initials.left = 'auto';
+/* The engine reads these, but any value is taken here */
+const freeProperties = `content cursor font-family transform background font columns text-decoration column-rule`.split(/\s+/);
+/* These are always the same way, so a value of the document can be wrong */
+const sidesOf = (a, b = '') => sideNames.map((s) => a + s + b);
+const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left']
+	.map((s) => `border-${s}-radius`);
+/** Shorthands and their parts, the ones which have more are first */
+const shorthands = {
+	border: [...sidesOf('border-', '-width'), ...sidesOf('border-', '-style'),
+		...sidesOf('border-', '-color')],
+	...Object.fromEntries(sideNames.map((s) => [`border-${s}`,
+		['width', 'style', 'color'].map((p) => `border-${s}-${p}`)])),
+	'border-width': sidesOf('border-', '-width'),
+	'border-style': sidesOf('border-', '-style'),
+	'border-color': sidesOf('border-', '-color'),
+	'border-radius': corners, margin: sidesOf('margin-'),
+	padding: sidesOf('padding-'), inset: sideNames,
+	flex: ['flex-grow', 'flex-shrink', 'flex-basis'],
+	'flex-flow': ['flex-direction', 'flex-wrap'],
+	outline: ['outline-color', 'outline-style', 'outline-width'],
+	'list-style': ['list-style-position', 'list-style-image',
+		'list-style-type'],
+	overflow: ['overflow-x', 'overflow-y'], gap: ['row-gap', 'column-gap'],
+	'place-content': ['align-content', 'justify-content'],
+	'place-items': ['align-items', 'justify-items'],
+	'place-self': ['align-self', 'justify-self']
+};
+const shorthandsOf = {};
+for (const s in shorthands) {
+	for (const p of shorthands[s]) (shorthandsOf[p] ||= []).push(s);
+}
+const wideWords = /^(initial|inherit|unset|revert|revert-layer)$/i;
+/** Read one value, null if it is not valid. */
+const checkOne = (name, words) => {
+	const g = propertyGrammars[name];
+	let text;
+	try {
+		text = matchGrammar(grammarOf(g), words);
+	} catch (e) {
+		return null;
+	}
+	if (text !== null && name === 'grid-auto-flow') {
+		return text === 'row dense' ? 'dense' : text;
+	}
+	if (name === 'display' && text !== null) {
+		text = text.replace(/^(\S+) flow\b(?!-)/, '$1')
+			.replace(/^flow$/, 'block').replace(/^block (?=\S)/, '')
+			.replace(/^inline (table|flex|grid)$/, 'inline-$1')
+			.replace(/^inline flow-root$/, 'inline-block')
+			.replace(/^list-item (block|flow)$/, 'list-item')
+			.replace(/^list-item (.+)$/, '$1 list-item');
+		return text;
+	}
+	if (/^grid-(row|column)$/.test(name) && text !== null) {
+		const [a, b = 'auto'] = text.split(' / ');
+		return b === 'auto' || (a === b && /^[^\d\s]+$/.test(a)) ? a : text;
+	}
+	if (/radius$|^border-spacing$/.test(name) && text !== null) {
+		const [a, b] = text.split(' ');
+		return a === b ? a : text;
+	}
+	return text;
+};
+/** Write parts which are equal only once. */
+const writeSides = (v) => {
+	v = v.slice();
+	if (v.length === 4 && v[3] === v[1]) v.pop();
+	if (v.length === 3 && v[2] === v[0]) v.pop();
+	if (v.length === 2 && v[1] === v[0]) v.pop();
+	return v.join(' ');
+};
+/** Read a shorthand as a list of values for its parts. */
+const readShorthand = (name, words) => {
+	const parts = shorthands[name];
+	const all = (i, list) => checkOne(parts[i], list);
+	if (/^(margin|padding|inset|border-(width|style|color))$/.test(name)) {
+		if (!words.length || words.length > 4) return null;
+		const v = words.map((t) => all(0, [t]));
+		if (v.includes(null)) return null;
+		return [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]];
+	}
+	if (name === 'border-radius') {
+		const i = words.findIndex((t) => t.t === 'd' && t.v === '/');
+		const groups = i < 0 ? [words] : [words.slice(0, i),
+			words.slice(i + 1)];
+		const v = groups.map((g) => {
+			if (!g.length || g.length > 4) return [null];
+			const r = g.map((t) => all(0, [t]));
+			return [r[0], r[1] ?? r[0], r[2] ?? r[0], r[3] ?? r[1] ??
+				r[0]];
+		});
+		if (v.flat().includes(null) || groups.flat().some((t) =>
+			all(0, [t]) === null)) return null;
+		return v[0].map((a, k) => v[1] && v[1][k] !== a ?
+			`${a} ${v[1][k]}` : a);
+	}
+	if (name === 'overflow' || name === 'gap') {
+		if (words.length < 1 || words.length > 2) return null;
+		const v = [all(0, words.slice(0, 1)), all(1, words.slice(-1))];
+		return v.includes(null) ? null : v;
+	}
+	if (name.startsWith('place-')) {
+		for (let i = words.length; i > 0; i--) {
+			const a = all(0, words.slice(0, i));
+			const b = all(1, i === words.length ? words :
+				words.slice(i));
+			if (a !== null && b !== null) return [a, b];
+		}
+		return null;
+	}
+	if (name === 'flex') {
+		if (words.length === 1 && words[0].l === 'none') return ['0', '0',
+			'auto'];
+		if (words.length === 1 && words[0].l === 'auto') return ['1', '1',
+			'auto'];
+		let grow = null, shrink = null, basis = null;
+		for (let i = 0; i < words.length; i++) {
+			const n = all(0, [words[i]]);
+			if (n !== null && grow === null) {
+				grow = n;
+				const next = words[i + 1] && all(1, [words[i + 1]]);
+				if (next) {
+					shrink = next;
+					i++;
+				}
+			} else if (basis === null && !(words[i].t === 'n' &&
+					words[i].u === '' && grow === null)) {
+				basis = all(2, [words[i]]);
+				if (basis === null) return null;
+			} else {
+				return null;
+			}
+		}
+		return grow === null && basis === null ? null : [grow ?? '1',
+			shrink ?? '1', basis ?? '0%'];
+	}
+	/* All others can have their parts in any order */
+	const first = name === 'border' ? [0, 4, 8] : parts.map((p, i) => i);
+	const v = first.map(() => null);
+	if (!words.length) return null;
+	for (let i = 0; i < words.length; i++) {
+		const t = words[i];
+		/* This can be the picture or the type */
+		if (name === 'list-style' && t.l === 'none') {
+			const k = v[2] === null ? 2 : 1;
+			if (v[k] !== null) return null;
+			v[k] = 'none';
+			continue;
+		}
+		const k = first.findIndex((p, j) => v[j] === null &&
+			all(p, [t]) !== null);
+		if (k < 0) return null;
+		v[k] = all(first[k], [t]);
+	}
+	if (name === 'list-style' && v[2] === 'none') v[1] ??= 'none';
+	const full = v.map((x, i) => x ?? initials[parts[first[i]]]);
+	return name === 'border' ? parts.map((p, i) => full[i >> 2]) : full;
+};
+/** Write a shorthand with values of its parts, '' if it is not possible. */
+const writeShorthand = (name, v) => {
+	if (v.some((x) => wideWords.test(x))) {
+		return v.every((x) => x === v[0]) ? v[0] : '';
+	}
+	const parts = shorthands[name];
+	if (/^(margin|padding|inset|border-(width|style|color))$/.test(name)) {
+		return writeSides(v);
+	}
+	switch (name) {
+	case 'border-radius': {
+		const a = writeSides(v.map((x) => x.split(' ')[0]));
+		const b = writeSides(v.map((x) => x.split(' ').at(-1)));
+		return a === b ? a : `${a} / ${b}`;
+	}
+	case 'border':
+		for (let i = 0; i < 12; i += 4) {
+			if (v.slice(i, i + 4).some((x) => x !== v[i])) return '';
+		}
+		v = [v[0], v[4], v[8]];
+		return v.filter((x, i) => x !== initials[parts[i * 4]])
+			.join(' ') || v[0];
+	case 'overflow': case 'gap': case 'place-content': case 'place-items':
+	case 'place-self':
+		return v[0] === v[1] ? v[0] : v.join(' ');
+	case 'flex':
+		return v.join(' ');
+	default:
+		return v.filter((x, i) => x !== initials[parts[i]]).join(' ') ||
+			v[name === 'outline' ? 1 : name === 'list-style' ? 0 : 0];
+	}
+};
+const values = new Map();
+/**
+ * Read a declaration as a list of names and values.
+ *
+ * Returns null if it is not valid.
+ */
+const readDeclaration = (name, text) => {
+	const key = `${name}:${text}`;
+	let result = values.get(key);
+	if (result !== undefined) return result;
+	if (values.size > 3000) values.clear();
+	result = readNew(name, text);
+	values.set(key, result);
+	return result;
+};
+const readNew = (name, text) => {
+	if (name.startsWith('--')) return [[name, text]];
+	const words = readValue(text);
+	if (words === null || !words.length) return null;
+	const parts = shorthands[name];
+	if (words.length === 1 && words[0].t === 'id' &&
+			wideWords.test(words[0].v)) {
+		return (parts || [name]).map((p) => [p, words[0].l]);
+	}
+	if (!parts && !propertyGrammars[name]) return [[name, text]];
+	/* These are known only when the style is used */
+	if (/\b(var|env|attr|if)\(/i.test(text)) return [[name, text]];
+	if (parts) {
+		const v = readShorthand(name, words);
+		return v && parts.map((p, i) => [p, v[i]]);
+	}
+	const v = checkOne(name, words);
+	return v === null ? null : [[name, v]];
+};
+/** Get a value from declarations, also of a shorthand. */
+const findValue = (map, name) => {
+	const d = map.get(name), parts = shorthands[name];
+	if (d) return d.value;
+	if (!parts) {
+		/* It can be in a shorthand which was not read */
+		const b = name === 'background-color' && map.get('background');
+		const v = b && readDeclaration(name, b.value);
+		return v ? v[0][1] : '';
+	}
+	const all = parts.map((p) => map.get(p));
+	if (all.includes(undefined) || all.some((x) => x.important !==
+		all[0].important)) return '';
+	return writeShorthand(name, all.map((x) => x.value));
+};
+const styleNames = [...new Set([...Object.keys(propertyGrammars),
+	...Object.keys(shorthands), ...freeProperties])].filter((n) =>
+	!/^(min-|max-)?(inline|block)-size$|^grid-(auto|row-|column-)/
+	.test(n)).sort();
+/** Would a declaration have an effect? */
+const isSupported = (name, text) => name.startsWith('--') ||
+	(styleNames.includes(name) && readDeclaration(name, text) !== null);
+
 
 class DOMTokenList {
 	#element; #name;
@@ -759,9 +1754,7 @@ for (let i = 0; i < 16; i++) {
 /** Read declarations of a style attribute. */
 const parseStyle = (text) => {
 	const map = new Map();
-	const parts = (text || '').match(
-		/(?:[^;"'(]|"[^"]*"|'[^']*'|\((?:[^)"']|"[^"]*"|'[^']*')*\))+/g);
-	for (const part of parts || []) {
+	for (const part of splitStyle(text || '')) {
 		const i = part.indexOf(':');
 		if (i < 0) continue;
 		let name = part.slice(0, i).trim();
@@ -769,26 +1762,61 @@ const parseStyle = (text) => {
 		if (!name.startsWith('--')) name = name.toLowerCase();
 		const important = /\s*!\s*important$/i.test(value);
 		if (important) value = value.replace(/\s*!\s*important$/i, '');
-		if (name && value) map.set(name, { value, important });
+		if (!name || !value) continue;
+		for (const [n, v] of readDeclaration(name, value) || []) {
+			if (!important && map.get(n)?.important) continue;
+			map.delete(n);
+			map.set(n, { value: v, important });
+		}
 	}
 	return map;
 };
-const sideNames = ['top', 'right', 'bottom', 'left'];
+/** Split declarations, a semicolon can be in brackets or quotes too. */
+const splitStyle = (text) => {
+	const list = [];
+	let part = '', depth = 0;
+	for (const [s] of text.matchAll(
+			/\/\*[^]*?(?:\*\/|$)|"(?:[^"\\]|\\[^])*"?|'(?:[^'\\]|\\[^])*'?|\\[^]|[^"'\\/;(){}[\]]+|[^]/g)) {
+		if (s.startsWith('/*')) continue;
+		if (/^[({[]$/.test(s)) depth++;
+		else if (/^[)}\]]$/.test(s)) depth--;
+		if (s === ';' && depth <= 0) {
+			list.push(part);
+			part = '';
+		} else {
+			part += s;
+		}
+	}
+	list.push(part);
+	return list;
+};
 /** Get declarations of a style, they are read again after a change. */
 const styleMap = (style) => {
 	const s = style[state];
-	const text = s.computed ? '' : s.element.getAttribute('style');
+	if (s.computed) return s.map ||= new Map(computedNames.map((n) =>
+		[n, null]));
+	const text = s.element.getAttribute('style');
 	if (s.map === null || text !== s.text) {
 		s.text = text;
 		s.map = parseStyle(text);
 	}
 	return s.map;
 };
-const writeStyle = (style, map) => {
-	const list = [];
+const writeStyle = (map) => {
+	const list = [], done = new Set();
 	for (const [name, d] of map) {
-		list.push(`${name}: ${d.value}${d.important ? ' !important' :
-			''};`);
+		if (done.has(name)) continue;
+		const end = d.important ? ' !important;' : ';';
+		for (const s of shorthandsOf[name] || []) {
+			const parts = shorthands[s];
+			if (!parts.every((p) => !done.has(p) && map.has(p))) continue;
+			const text = findValue(map, s);
+			if (text === '') continue;
+			list.push(`${s}: ${text}${end}`);
+			for (const p of parts) done.add(p);
+			break;
+		}
+		if (!done.has(name)) list.push(`${name}: ${d.value}${end}`);
 	}
 	return list.join(' ');
 };
@@ -796,13 +1824,26 @@ const styleName = (name) => {
 	name = String(name);
 	return name.startsWith('--') ? name : name.toLowerCase();
 };
+/** Get a value which an element has now. */
+const computedValue = (element, name) => {
+	const parts = shorthands[name];
+	if (parts) {
+		const v = parts.map((p) => nodeStyle(element, p));
+		return v.includes(null) ? '' : writeShorthand(name, v);
+	}
+	return nodeStyle(element, name) ?? '';
+};
+const computedNames = styleNames.filter((n) => !shorthands[n] &&
+	!/^(background|font|columns|column-rule)$/.test(n));
 class CSSStyleDeclaration {
 	constructor(key, element, computed) {
 		if (key !== state) illegal();
 		Object.defineProperty(this, state, { value: { element, computed,
 			text: null, map: null } });
 	}
-	get cssText() { return writeStyle(this, styleMap(this)); }
+	get cssText() {
+		return this[state].computed ? '' : writeStyle(styleMap(this));
+	}
 	set cssText(v) {
 		if (!this[state].computed) this[state].element.setAttribute(
 			'style', String(v));
@@ -813,23 +1854,14 @@ class CSSStyleDeclaration {
 	getPropertyValue(name) {
 		const s = this[state];
 		name = styleName(name);
-		if (s.computed) {
-			const v = nodeStyle(s.element, name);
-			return v === null ? '' : v;
-		}
-		const map = styleMap(this), d = map.get(name);
-		if (d) return d.value;
-		const m = /^(margin|padding)-(top|right|bottom|left)$/.exec(name);
-		if (m && map.has(m[1])) {
-			const v = map.get(m[1]).value.split(/\s+/);
-			const i = sideNames.indexOf(m[2]);
-			return v[i] ?? (i === 3 ? v[1] : undefined) ?? v[0];
-		}
-		return '';
+		if (s.computed) return computedValue(s.element, name);
+		return findValue(styleMap(this), name);
 	}
 	getPropertyPriority(name) {
-		const d = styleMap(this).get(styleName(name));
-		return d && d.important ? 'important' : '';
+		const map = styleMap(this);
+		name = styleName(name);
+		return (shorthands[name] || [name]).every((p) =>
+			map.get(p)?.important) ? 'important' : '';
 	}
 	setProperty(name, value, priority = '') {
 		const s = this[state];
@@ -843,47 +1875,46 @@ class CSSStyleDeclaration {
 			this.removeProperty(name);
 			return;
 		}
-		const map = styleMap(this), old = map.get(name);
+		priority = String(priority ?? '').toLowerCase();
+		if (priority !== '' && priority !== 'important') return;
 		const important = priority === 'important';
-		if (old && old.value === value && old.important === important) {
-			return;
+		const list = readDeclaration(name, value);
+		if (list === null) return;
+		const map = styleMap(this);
+		let changed = false;
+		for (const [n, v] of list) {
+			const old = map.get(n);
+			if (old && old.value === v && old.important === important) {
+				continue;
+			}
+			map.set(n, { value: v, important });
+			changed = true;
 		}
-		map.set(name, { value, important });
-		s.text = writeStyle(this, map);
+		if (changed) this.#write(map);
+	}
+	#write(map) {
+		const s = this[state];
+		s.text = writeStyle(map);
 		s.element.setAttribute('style', s.text);
 	}
 	removeProperty(name) {
-		const s = this[state], map = styleMap(this);
-		const d = map.get(styleName(name));
-		if (!d || s.computed) return '';
-		map.delete(styleName(name));
-		s.text = writeStyle(this, map);
-		s.element.setAttribute('style', s.text);
-		return d.value;
+		if (this[state].computed) throw new DOMException(
+			'Computed styles are read only',
+			'NoModificationAllowedError');
+		const map = styleMap(this);
+		name = styleName(name);
+		const old = findValue(map, name);
+		let changed = false;
+		for (const n of [name, ...shorthands[name] || []]) {
+			changed = map.delete(n) || changed;
+		}
+		if (changed) this.#write(map);
+		return old;
 	}
 	[Symbol.iterator]() { return styleMap(this).keys(); }
 }
 tagged(CSSStyleDeclaration);
 /* Libraries look here to see what is supported */
-const styleNames = `align-content align-items align-self background
-background-attachment background-color background-image background-position
-background-repeat border border-bottom border-bottom-color border-bottom-style
-border-bottom-width border-collapse border-color border-left border-left-color
-border-left-style border-left-width border-right border-right-color
-border-right-style border-right-width border-spacing border-style border-top
-border-top-color border-top-style border-top-width border-width bottom
-box-sizing caption-side clear clip color column-gap content counter-increment
-counter-reset cursor direction display empty-cells flex flex-basis
-flex-direction flex-flow flex-grow flex-shrink flex-wrap float font font-family
-font-size font-style font-variant font-weight height justify-content left
-letter-spacing line-height list-style list-style-image list-style-position
-list-style-type margin margin-bottom margin-left margin-right margin-top
-max-height max-width min-height min-width opacity order outline outline-color
-outline-style outline-width overflow overflow-x overflow-y padding
-padding-bottom padding-left padding-right padding-top pointer-events position
-right table-layout text-align text-decoration text-indent text-transform top
-transform unicode-bidi vertical-align visibility white-space width
-word-spacing writing-mode z-index`.split(/\s+/);
 for (const name of [...styleNames, 'css-float']) {
 	const property = name === 'css-float' ? 'float' : name;
 	const d = { configurable: true, enumerable: true,
@@ -904,7 +1935,9 @@ const styleProxy = {
 				v.bind(target) : v;
 		}
 		if (/^\d+$/.test(key)) return target.item(key) || undefined;
-		return target.getPropertyValue(dashed(key)) || undefined;
+		const text = target.getPropertyValue(dashed(key));
+		return text === '' && !(dashed(key) in propertyGrammars) ?
+			undefined : text;
 	},
 	set(target, key, value) {
 		if (typeof key === 'symbol' || key in target) {
@@ -3674,7 +4707,7 @@ const eventKinds = { event: Event, events: Event, htmlevents: Event,
 	uievents: UIEvent, customevent: CustomEvent,
 	keyboardevent: KeyboardEvent, messageevent: MessageEvent };
 class Document extends Node {
-	constructor() { return makeDocument(''); }
+	constructor() { return newDocument(); }
 	get head() { return part(this, 'head'); }
 	get body() { return part(this, 'body'); }
 	set body(node) {
@@ -3758,12 +4791,23 @@ class Document extends Node {
 	createAttribute(name) {
 		return new Attr(null, String(name).toLowerCase(), '');
 	}
-	createRange() { return new Range(); }
+	createRange() {
+		const r = new Range();
+		Object.assign(r[state], { start: this, end: this });
+		return r;
+	}
 	createTreeWalker(...args) { return new TreeWalker(...args); }
 	createNodeIterator(...args) { return new NodeIterator(...args); }
-	importNode(node, deep = false) { return node.cloneNode(deep); }
+	importNode(node, deep = false) {
+		if (node.nodeType === 9) throw new DOMException(
+			'A document cannot be taken', 'NotSupportedError');
+		return kept(this, node.cloneNode(deep));
+	}
 	adoptNode(node) {
+		if (node.nodeType === 9) throw new DOMException(
+			'A document cannot be taken', 'NotSupportedError');
 		if (node.parentNode) node.parentNode.removeChild(node);
+		owners.set(node, this);
 		return node;
 	}
 	hasFocus() { return true; }
@@ -3805,62 +4849,360 @@ handlers(Document.prototype, [...globalEvents, 'readystatechange',
 tagged(Document);
 class HTMLDocument extends Document {}
 tagged(HTMLDocument);
-const makeElement = Document.prototype.createElement;
+const { createElement: makeElement, createElementNS: makeElementNS,
+	createTextNode: makeText, createComment: makeComment,
+	createDocumentFragment: makeFragment, makeCDATA, makePI, makeDoctype,
+	publicOf, systemOf } = Document.prototype;
+for (const name of ['makeCDATA', 'makePI', 'makeDoctype', 'publicOf',
+	'systemOf']) delete Document.prototype[name];
 /* Elements which pages have defined are made at once */
-define(Document.prototype, { createElement(name) {
-	const node = makeElement.call(this, name);
-	if (definitions.length && node.localName.includes('-')) upgrade(node);
-	return node;
-} });
+define(Document.prototype, {
+	createElement(name) {
+		name = checkName(name);
+		if (this !== document && !/html/.test(this.contentType)) {
+			return this.createElementNS(null, name);
+		}
+		const node = makeElement.call(document, name);
+		if (this !== document) return kept(this, node);
+		if (definitions.length && node.localName.includes('-')) {
+			upgrade(node);
+		}
+		return node;
+	},
+	createElementNS(uri, name) {
+		name = checkName(name);
+		uri = uri === null || uri === undefined || uri === '' ?
+			NO_NAMESPACE : String(uri);
+		const parts = name.split(':');
+		if (parts.length > 2 || parts.includes('') || (parts.length === 2 &&
+			uri === NO_NAMESPACE)) throw new DOMException(
+			`"${name}" cannot be in this namespace`,
+			parts.length > 2 || parts.includes('') ?
+			'InvalidCharacterError' : 'NamespaceError');
+		return kept(this, makeElementNS.call(document, uri, name));
+	},
+	createTextNode(s) { return kept(this, makeText.call(document, s)); },
+	createComment(s) { return kept(this, makeComment.call(document, s)); },
+	createDocumentFragment() {
+		return kept(this, makeFragment.call(document));
+	},
+	createCDATASection(s) {
+		if (this.contentType === 'text/html') throw new DOMException(
+			'HTML has no such sections', 'NotSupportedError');
+		if (String(s).includes(']]>')) throw new DOMException(
+			'The text has the end of a section', 'InvalidCharacterError');
+		return kept(this, makeCDATA.call(document, s));
+	},
+	createProcessingInstruction(target, data) {
+		target = checkName(target);
+		if (String(data).includes('?>')) throw new DOMException(
+			'The text has the end of it', 'InvalidCharacterError');
+		return kept(this, makePI.call(document, target, data));
+	}
+});
 
-/** Make another document, which is only a tree that is not shown. */
+/** Documents which are not shown: fragments which look like documents */
+const docs = new Set();
+/** Documents of nodes which are in no tree of them */
+const owners = new WeakMap();
+const rootOf = (n) => {
+	for (let p; (p = n.parentNode); n = p);
+	return n;
+};
+const ownerOf = (node) => {
+	if (docs.size === 0) return document;
+	const root = rootOf(node);
+	if (root === document || docs.has(root)) return root;
+	for (let n = node; n; n = n.parentNode) {
+		const o = owners.get(n);
+		if (o) return o;
+	}
+	return document;
+};
+const kept = (doc, node) => {
+	if (doc !== document) owners.set(node, doc);
+	return node;
+};
+const validName = /^[:A-Z_a-z\u0080-\uffff][-:.\w\u0080-\uffff]*$/;
+const checkName = (name) => {
+	name = String(name);
+	if (!validName.test(name)) throw new DOMException(
+		`"${name}" is not a valid name`, 'InvalidCharacterError');
+	return name;
+};
+/** Can a node be put into a document at a place? */
+const checkInsert = (doc, node, before, replaced) => {
+	const fail = (text) => { throw new DOMException(text,
+		'HierarchyRequestError'); };
+	if (!(node instanceof Node)) throw new TypeError('This is not a node');
+	if (docs.has(node)) fail('A document cannot be in another one');
+	const list = node.nodeType === 11 ? [...node.childNodes] : [node];
+	const now = [...doc.childNodes].filter((n) => n !== replaced);
+	const elements = now.filter((n) => n.nodeType === 1 && n !== node);
+	for (const n of list) {
+		if (n.nodeType === 3) fail('A document cannot have a text');
+		if (n.nodeType === 1) {
+			if (elements.length) fail('There is an element already');
+			elements.push(n);
+		}
+		if (n.nodeType === 10 && now.some((x) => x.nodeType === 10 &&
+			x !== n)) fail('There is a type of the document already');
+	}
+};
+const plainAppend = Node.prototype.appendChild;
+const plainInsert = Node.prototype.insertBefore;
+const plainReplace = Node.prototype.replaceChild;
+const otherDocument = {
+	nodeType: 9, nodeName: '#document', nodeValue: null, textContent: null,
+	ownerDocument: null, defaultView: null, location: null, cookie: '',
+	readyState: 'complete', activeElement: null, currentScript: null,
+	get documentElement() { return listChildren.call(this, true)[0] || null; },
+	get doctype() {
+		return listChildren.call(this, false).find((n) =>
+			n.nodeType === 10) || null;
+	},
+	getElementById(id) { return this.querySelector(
+		`[id="${String(id).replace(/["\\]/g, '\\$&')}"]`); },
+	appendChild(node) {
+		checkInsert(this, node);
+		return plainAppend.call(this, node);
+	},
+	insertBefore(node, before) {
+		checkInsert(this, node, before);
+		return plainInsert.call(this, node, before);
+	},
+	replaceChild(node, old) {
+		checkInsert(this, node, old, old);
+		return plainReplace.call(this, node, old);
+	},
+	cloneNode(deep = false) {
+		const d = newDocument(this.contentType);
+		if (deep) for (const n of this.childNodes) plainAppend.call(d,
+			n.cloneNode(true));
+		return d;
+	}
+};
+/** Make an empty document. */
+const newDocument = (type = 'application/xml') => {
+	const d = makeFragment.call(document);
+	Object.setPrototypeOf(d, type === 'text/html' ? HTMLDocument.prototype :
+		XMLDocument.prototype);
+	define(d, otherDocument);
+	define(d, { contentType: type, URL: 'about:blank',
+		documentURI: 'about:blank' });
+	docs.add(d);
+	/* Sanitizers make a new one for every text */
+	if (docs.size > 200) docs.delete(docs.values().next().value);
+	return d;
+};
+/** Make another document from a text, which is only a tree. */
 const makeDocument = (html) => {
-	const holder = document.createDocumentFragment();
-	const root = holder.appendChild(makeElement.call(document, 'html'));
+	const d = newDocument('text/html');
+	const type = /^\s*(?:<!--[^]*?-->\s*)*<!doctype\s+([^\s>]+)([^>]*)>/i
+		.exec(html);
+	if (type) {
+		const ids = [...type[2].matchAll(/"([^"]*)"|'([^']*)'/g)].map(
+			(m) => m[1] ?? m[2]);
+		const isPublic = /^\s*public/i.test(type[2]);
+		plainAppend.call(d, makeDoctype.call(document,
+			type[1].toLowerCase(), isPublic ? ids[0] ?? '' : '',
+			(isPublic ? ids[1] : ids[0]) ?? ''));
+		html = html.slice(type[0].length);
+	}
+	const root = plainAppend.call(d, makeElement.call(document, 'html'));
+	const copyAttributes = (tag, node) => {
+		const m = new RegExp(`<${tag}((?:\\s+[^<>"']*(?:"[^"]*"|'[^']*')?)*)` +
+			'\\s*>', 'i').exec(html);
+		if (!m || !m[1].trim()) return;
+		const t = makeElement.call(document, 'div');
+		innerHTML.set.call(t, `<i ${m[1]}></i>`);
+		for (const a of t.firstChild.attributes) node.setAttribute(a.name,
+			a.value);
+	};
 	const head = root.appendChild(makeElement.call(document, 'head'));
 	const body = root.appendChild(makeElement.call(document, 'body'));
-	const h = /<head[^>]*>([\s\S]*?)<\/head>/i.exec(html);
-	if (h) innerHTML.set.call(head, h[1]);
-	innerHTML.set.call(body, html.replace(/<head[^>]*>[\s\S]*?<\/head>/i, '')
-		.replace(/<!doctype[^>]*>|<\/?(html|body)[^>]*>/gi, ''));
-	const own = { documentElement: root, head, body, nodeType: 9,
-		nodeName: '#document', defaultView: null, location: null,
-		cookie: '' };
-	return new Proxy(holder, {
-		get(t, key) {
-			if (Object.hasOwn(own, key)) return own[key];
-			if (key === 'title') {
-				const n = root.querySelector('title');
-				return n ? n.textContent : '';
-			}
-			const from = key in t ? t : document;
-			const v = Reflect.get(from, key, from);
-			return typeof v === 'function' ? v.bind(from) :
-				from === t ? v : undefined;
-		},
-		set(t, key, v) { return Reflect.set(t, key, v, t); } });
+	copyAttributes('html', root);
+	copyAttributes('body', body);
+	const h = /<head(?:\s[^>]*)?>([^]*?)<\/head>/i.exec(html);
+	if (h) {
+		innerHTML.set.call(head, h[1]);
+		html = html.replace(h[0], '');
+	} else if (!/<body/i.test(html)) {
+		/* These are in the head until something else comes */
+		const start = new RegExp('^\\s*(?:<html[^>]*>\\s*)?((?:<(title|' +
+			'style|script)\\b[^]*?<\\/\\2>\\s*|<(?:meta|link|base)\\b' +
+			'[^>]*>\\s*|<!--[^]*?-->\\s*)+)', 'i').exec(html);
+		if (start) {
+			innerHTML.set.call(head, start[1]);
+			html = html.slice(start[0].length);
+		}
+	}
+	innerHTML.set.call(body, html.replace(
+		/<!doctype[^>]*>|<\/?(html|body|head)(\s[^>]*)?>/gi, '')
+		.replace(/^\s+/, ''));
+	return d;
 };
-const implementation = {
+const entities = { lt: '<', gt: '>', amp: '&', quot: '"', apos: '\'' };
+const NO_NAMESPACE = 'none';
+/** Read a text of XML, an error makes a document which tells about it. */
+const makeXML = (text, type) => {
+	const d = newDocument(type);
+	const fail = (message) => { throw new SyntaxError(message); };
+	const decode = (s) => s.replace(/&([^;\s]*);?/g, (m, name) => {
+		if (!m.endsWith(';')) fail('Entity without an end');
+		if (/^#x[\da-f]+$/i.test(name)) return String.fromCodePoint(
+			parseInt(name.slice(2), 16));
+		if (/^#\d+$/.test(name)) return String.fromCodePoint(
+			+name.slice(1));
+		return entities[name] ?? fail(`Unknown entity ${name}`);
+	}).replace(/\r\n?/g, '\n');
+	const re = new RegExp(['<\\?xml\\s[^]*?\\?>', '<!--([^]*?)-->',
+		'<!\\[CDATA\\[([^]*?)\\]\\]>', '<\\?([^\\s?]+)\\s*([^]*?)\\?>',
+		'<!DOCTYPE\\s+([^\\s>[]+)([^>[]*)(?:\\[[^]*?\\])?\\s*>',
+		'<\\/([^\\s>]+)\\s*>',
+		'<([^\\s<>/!?]+)((?:\\s+[^\\s=<>/]+\\s*=\\s*(?:"[^"<]*"|' +
+		'\'[^\'<]*\'))*)\\s*(\\/?)>', '([^<]+)', '([^])'].join('|'), 'y');
+	let at = d;
+	const spaces = [{ xml: 'http://www.w3.org/XML/1998/namespace', '': null }];
+	try {
+		for (let m; re.lastIndex < text.length && (m = re.exec(text));) {
+			const [, comment, cdata, target, data, doctype, ids, end, tag,
+				attributes, closed, chars, other] = m;
+			if (other !== undefined) fail('Wrong tag');
+			if (comment !== undefined) {
+				plainAppend.call(at, makeComment.call(document, comment));
+			} else if (cdata !== undefined) {
+				if (at === d) fail('Text out of the root');
+				at.appendChild(makeCDATA.call(document, cdata));
+			} else if (target !== undefined) {
+				plainAppend.call(at, makePI.call(document, target, data));
+			} else if (doctype !== undefined) {
+				const l = [...ids.matchAll(/"([^"]*)"|'([^']*)'/g)].map(
+					(x) => x[1] ?? x[2]);
+				const p = /^\s*PUBLIC/.test(ids);
+				plainAppend.call(d, makeDoctype.call(document, doctype,
+					p ? l[0] ?? '' : '', (p ? l[1] : l[0]) ?? ''));
+			} else if (end !== undefined) {
+				if (at === d || at[state].tag !== end) {
+					fail(`Wrong end of ${end}`);
+				}
+				at = at.parentNode;
+				spaces.pop();
+			} else if (tag !== undefined) {
+				if (at === d && d.documentElement) fail('Two roots');
+				const known = { ...spaces.at(-1) }, list = [];
+				for (const a of attributes.matchAll(
+					/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+					const v = decode(a[2] ?? a[3]);
+					if (list.some((x) => x[0] === a[1])) {
+						fail(`Two attributes ${a[1]}`);
+					}
+					list.push([a[1], v]);
+					if (a[1] === 'xmlns') known[''] = v || null;
+					const p = /^xmlns:(.+)$/.exec(a[1]);
+					if (p) known[p[1]] = v;
+				}
+				const prefix = tag.includes(':') ? tag.split(':')[0] : '';
+				if (known[prefix] === undefined) fail(
+					`Unknown prefix ${prefix}`);
+				const e = makeElementNS.call(document, known[prefix] ??
+					NO_NAMESPACE, tag);
+				stateOf(e).tag = tag;
+				for (const [n, v] of list) e.setAttribute(n, v);
+				plainAppend.call(at, e);
+				if (!closed) {
+					at = e;
+					spaces.push(known);
+				}
+			} else if (chars !== undefined) {
+				if (at !== d) at.appendChild(document.createTextNode(
+					decode(chars)));
+				else if (chars.trim()) fail('Text out of the root');
+			}
+		}
+		if (at !== d) fail(`There is no end of ${at[state].tag}`);
+		if (!d.documentElement) fail('There is no element');
+	} catch (e) {
+		if (!(e instanceof SyntaxError)) throw e;
+		while (d.firstChild) d.removeChild(d.firstChild);
+		const root = plainAppend.call(d, makeElementNS.call(document,
+			'http://www.mozilla.org/newlayout/xml/parsererror.xml',
+			'parsererror'));
+		root.textContent = 'XML Parsing Error: ' + e.message;
+	}
+	return d;
+};
+class DOMImplementation {
+	constructor(key) { if (key !== state) illegal(); }
 	createHTMLDocument(title) {
-		const d = makeDocument('');
+		const d = makeDocument('<!doctype html>');
 		if (title !== undefined) d.head.appendChild(
 			document.createElement('title')).textContent = title;
 		return d;
-	},
-	createDocument() { return makeDocument(''); },
-	createDocumentType() { return null; },
-	hasFeature() { return true; } };
-class DOMParser {
-	/* XML is read as HTML */
-	parseFromString(text) { return makeDocument(String(text)); }
-}
-class XMLSerializer {
-	serializeToString(node) {
-		if (node.nodeType === 1) return node.outerHTML;
-		const d = document.createElement('div');
-		d.appendChild(node.cloneNode(true));
-		return d.innerHTML;
 	}
+	createDocument(uri, name, type = null) {
+		const d = newDocument(uri === HTML ? 'application/xhtml+xml' :
+			uri === 'http://www.w3.org/2000/svg' ? 'image/svg+xml' :
+			'application/xml');
+		if (type) plainAppend.call(d, type);
+		if (name !== null && name !== undefined && name !== '') {
+			plainAppend.call(d, d.createElementNS(uri, name));
+		}
+		return d;
+	}
+	createDocumentType(name, publicId, systemId) {
+		return makeDoctype.call(document, String(name), String(publicId),
+			String(systemId));
+	}
+	hasFeature() { return true; }
+}
+const implementation = new DOMImplementation(state);
+class XMLDocument extends Document {}
+class ProcessingInstruction extends CharacterData {
+	get target() { return this.nodeName; }
+}
+class DOMParser {
+	parseFromString(text, type) {
+		text = String(text);
+		if (type === 'text/html') return makeDocument(text);
+		if (!/^(text\/xml|application\/(xml|xhtml\+xml)|image\/svg\+xml)$/
+			.test(type)) throw new TypeError('Unknown type of a document');
+		return makeXML(text, type);
+	}
+}
+const escapeXML = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+	.replace(/>/g, '&gt;');
+const writeXML = (n, space) => {
+	const inside = (s) => [...n.childNodes].map((c) => writeXML(c, s)).join('');
+	switch (n.nodeType) {
+	case 1: {
+		const ns = n.namespaceURI, name = ns === HTML ? n.localName :
+			n.nodeName;
+		let s = '<' + name;
+		const list = [...n.attributes].filter((a) => a.name !== 'xmlns');
+		if (ns !== space && !name.includes(':')) {
+			s += ` xmlns="${escapeXML(ns || '')}"`;
+		}
+		for (const a of list) s += ` ${a.name}="${escapeXML(a.value)
+			.replace(/"/g, '&quot;')}"`;
+		const text = inside(name.includes(':') ? space : ns);
+		return text === '' && (ns !== HTML || voidNames.test(name)) ? s +
+			(ns === HTML ? ' />' : '/>') : `${s}>${text}</${name}>`;
+	}
+	case 3: return escapeXML(n.data);
+	case 4: return `<![CDATA[${n.data}]]>`;
+	case 7: return `<?${n.target} ${n.data}?>`;
+	case 8: return `<!--${n.data}-->`;
+	case 10: return `<!DOCTYPE ${n.name}${n.publicId ?
+		` PUBLIC "${n.publicId}"` : n.systemId ? ' SYSTEM' : ''}${
+		n.systemId ? ` "${n.systemId}"` : ''}>`;
+	default: return inside(space);
+	}
+};
+const voidNames = new RegExp('^(area|base|br|col|embed|hr|img|input|link|meta|' +
+	'param|source|track|wbr)$');
+class XMLSerializer {
+	serializeToString(node) { return writeXML(node, null); }
 }
 const NodeFilter = { FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3,
 	SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4, SHOW_COMMENT: 128,
@@ -3951,94 +5293,541 @@ class NodeIterator {
 	previousNode() { return this.#walker.previousNode(); }
 	detach() {}
 }
-const indexOf = (n) => listChildren.call(n.parentNode, false).indexOf(n);
-/* Only whole children of one node are supported */
-class Range {
-	constructor() {
-		this.startContainer = this.endContainer = document;
-		this.startOffset = this.endOffset = 0;
+const indexOf = (n) => {
+	let i = 0;
+	for (let p = n.previousSibling; p; p = p.previousSibling) i++;
+	return i;
+};
+const isText = (n) => n.nodeType === 3 || n.nodeType === 4 ||
+	n.nodeType === 7 || n.nodeType === 8;
+const lengthOf = (n) => n.nodeType === 10 ? 0 : isText(n) ? n.data.length :
+	listChildren.call(n, false).length;
+/** Is a place before (-1), at (0) or after (1) another one? */
+const comparePlaces = (a, i, b, k) => {
+	if (a === b) return Math.sign(i - k);
+	const order = a.compareDocumentPosition(b);
+	if (order & 2) {
+		return -comparePlaces(b, k, a, i);
 	}
-	setStart(n, i) { this.startContainer = n; this.startOffset = i; }
-	setEnd(n, i) { this.endContainer = n; this.endOffset = i; }
-	setStartBefore(n) { this.setStart(n.parentNode, indexOf(n)); }
-	setStartAfter(n) { this.setStart(n.parentNode, indexOf(n) + 1); }
-	setEndBefore(n) { this.setEnd(n.parentNode, indexOf(n)); }
-	setEndAfter(n) { this.setEnd(n.parentNode, indexOf(n) + 1); }
-	selectNode(n) { this.setStartBefore(n); this.setEndAfter(n); }
-	selectNodeContents(n) {
-		this.setStart(n, 0);
-		this.setEnd(n, n.childNodes.length);
+	if (order & 16) {
+		let child = b;
+		while (child.parentNode !== a) child = child.parentNode;
+		if (indexOf(child) < i) return 1;
 	}
-	collapse(start) {
-		if (start) this.setEnd(this.startContainer, this.startOffset);
-		else this.setStart(this.endContainer, this.endOffset);
+	return -1;
+};
+/** Ranges which change with the document */
+const ranges = new Set();
+const eachRange = (f) => {
+	for (const ref of ranges) {
+		const r = ref.deref();
+		if (r) f(r[state]);
+		else ranges.delete(ref);
 	}
+};
+const removedNode = (node) => {
+	const parent = node.parentNode, i = indexOf(node);
+	eachRange((s) => {
+		for (const [n, o] of [['start', 'from'], ['end', 'to']]) {
+			if (node.contains(s[n])) {
+				s[n] = parent;
+				s[o] = i;
+			} else if (s[n] === parent && s[o] > i) {
+				s[o]--;
+			}
+		}
+	});
+};
+const addedNodes = (parent, i, count) => eachRange((s) => {
+	if (s.start === parent && s.from > i) s.from += count;
+	if (s.end === parent && s.to > i) s.to += count;
+});
+/** All functions which change the tree have to move ranges from now on. */
+const watchTree = () => {
+	const proto = Node.prototype;
+	const { removeChild, insertBefore, replaceChild } = proto;
+	const text = Object.getOwnPropertyDescriptor(proto, 'textContent');
+	const html = Object.getOwnPropertyDescriptor(Element.prototype,
+		'innerHTML');
+	const insert = (parent, node, before, run) => {
+		if (!ranges.size || !(node instanceof Node)) return run();
+		const count = node.nodeType === 11 ? lengthOf(node) : 1;
+		const from = node.parentNode;
+		if (from && node.nodeType !== 11 && !node.contains(parent)) {
+			removedNode(node);
+			removeChild.call(from, node);
+		}
+		if (node.nodeType === 11) {
+			for (const n of node.childNodes) removedNode(n);
+		}
+		const i = before ? indexOf(before) : Infinity;
+		const result = run();
+		if (before) addedNodes(parent, i, count);
+		return result;
+	};
+	define(proto, {
+		removeChild(node) {
+			if (ranges.size && node && node.parentNode === this) {
+				removedNode(node);
+			}
+			return removeChild.call(this, node);
+		},
+		appendChild(node) {
+			return insert(this, node, null, () => plainAppend.call(this,
+				node));
+		},
+		insertBefore(node, before) {
+			if (node === before) return node;
+			return insert(this, node, before, () => insertBefore.call(this,
+				node, before));
+		},
+		replaceChild(node, old) {
+			if (ranges.size && old && old.parentNode === this &&
+					node !== old && !node.contains(this)) {
+				const next = old.nextSibling === node ? node.nextSibling :
+					old.nextSibling;
+				if (this.nodeType !== 9) {
+					this.removeChild(old);
+					this.insertBefore(node, next);
+					return old;
+				}
+			}
+			return replaceChild.call(this, node, old);
+		}
+	});
+	for (const [p, key, d] of [[proto, 'textContent', text],
+		[Element.prototype, 'innerHTML', html]]) {
+		Object.defineProperty(p, key, { ...d, set(v) {
+			if (ranges.size && !isText(this)) {
+				for (let n; (n = this.lastChild);) this.removeChild(n);
+			}
+			d.set.call(this, v);
+		} });
+	}
+};
+class AbstractRange {
+	constructor(key) { if (key !== state) illegal(); }
+	get startContainer() { return this[state].start; }
+	get startOffset() { return this[state].from; }
+	get endContainer() { return this[state].end; }
+	get endOffset() { return this[state].to; }
 	get collapsed() {
-		return this.startContainer === this.endContainer &&
-			this.startOffset === this.endOffset;
+		const s = this[state];
+		return s.start === s.end && s.from === s.to;
+	}
+}
+class StaticRange extends AbstractRange {
+	constructor(o) {
+		super(state);
+		for (const n of [o.startContainer, o.endContainer]) {
+			if (n.nodeType === 10 || n.nodeType === 2) throw new DOMException(
+				'A range cannot be there', 'InvalidNodeTypeError');
+		}
+		Object.defineProperty(this, state, { value: {
+			start: o.startContainer, from: o.startOffset,
+			end: o.endContainer, to: o.endOffset } });
+	}
+}
+class Range extends AbstractRange {
+	constructor() {
+		super(state);
+		if (!watching) {
+			watching = true;
+			watchTree();
+		}
+		Object.defineProperty(this, state, { value: { start: document,
+			from: 0, end: document, to: 0 } });
+		ranges.add(new WeakRef(this));
+	}
+	static #place(n, i) {
+		if (!(n instanceof Node)) throw new TypeError('This is not a node');
+		if (n.nodeType === 10) throw new DOMException(
+			'A range cannot be there', 'InvalidNodeTypeError');
+		i = Number(i) >>> 0;
+		if (i > lengthOf(n)) throw new DOMException(
+			'The place is after the end', 'IndexSizeError');
+		return i;
+	}
+	static #parent(n) {
+		if (!(n instanceof Node)) throw new TypeError('This is not a node');
+		if (!n.parentNode) throw new DOMException('The node has no parent',
+			'InvalidNodeTypeError');
+		return n.parentNode;
+	}
+	setStart(n, i) {
+		i = Range.#place(n, i);
+		const s = this[state];
+		if (rootOf(n) !== rootOf(s.end) || comparePlaces(n, i, s.end, s.to) >
+				0) {
+			s.end = n;
+			s.to = i;
+		}
+		s.start = n;
+		s.from = i;
+	}
+	setEnd(n, i) {
+		i = Range.#place(n, i);
+		const s = this[state];
+		if (rootOf(n) !== rootOf(s.start) || comparePlaces(n, i, s.start,
+				s.from) < 0) {
+			s.start = n;
+			s.from = i;
+		}
+		s.end = n;
+		s.to = i;
+	}
+	setStartBefore(n) { this.setStart(Range.#parent(n), indexOf(n)); }
+	setStartAfter(n) { this.setStart(Range.#parent(n), indexOf(n) + 1); }
+	setEndBefore(n) { this.setEnd(Range.#parent(n), indexOf(n)); }
+	setEndAfter(n) { this.setEnd(Range.#parent(n), indexOf(n) + 1); }
+	selectNode(n) {
+		const parent = Range.#parent(n), i = indexOf(n);
+		Object.assign(this[state], { start: parent, from: i, end: parent,
+			to: i + 1 });
+	}
+	selectNodeContents(n) {
+		Range.#place(n, 0);
+		Object.assign(this[state], { start: n, from: 0, end: n,
+			to: lengthOf(n) });
+	}
+	collapse(start = false) {
+		const s = this[state];
+		if (start) {
+			s.end = s.start;
+			s.to = s.from;
+		} else {
+			s.start = s.end;
+			s.from = s.to;
+		}
 	}
 	get commonAncestorContainer() {
 		let n = this.startContainer;
-		while (n && !n.contains(this.endContainer)) n = n.parentNode;
+		while (!n.contains(this.endContainer)) n = n.parentNode;
 		return n;
 	}
-	#nodes() {
-		return this.startContainer === this.endContainer &&
-			this.startContainer.nodeType !== 3 ? listChildren.call(
-			this.startContainer, false).slice(this.startOffset,
-			this.endOffset) : [];
+	compareBoundaryPoints(how, other) {
+		how = Number(how) & 0xffff;
+		if (how > 3) throw new DOMException('Unknown comparison',
+			'NotSupportedError');
+		if (!(other instanceof Range)) throw new TypeError(
+			'This is not a range');
+		if (rootOf(this.startContainer) !== rootOf(other.startContainer)) {
+			throw new DOMException('The ranges are in different documents',
+				'WrongDocumentError');
+		}
+		const a = how === 0 || how === 3 ? [this.startContainer,
+			this.startOffset] : [this.endContainer, this.endOffset];
+		const b = how < 2 ? [other.startContainer, other.startOffset] :
+			[other.endContainer, other.endOffset];
+		return comparePlaces(...a, ...b);
 	}
-	deleteContents() { for (const n of this.#nodes()) n.remove(); }
-	extractContents() {
-		const f = document.createDocumentFragment();
-		f.append(...this.#nodes());
+	comparePoint(n, i) {
+		if (!(n instanceof Node)) throw new TypeError('This is not a node');
+		if (rootOf(n) !== rootOf(this.startContainer)) throw new DOMException(
+			'The node is in another document', 'WrongDocumentError');
+		i = Range.#place(n, i);
+		if (comparePlaces(n, i, this.startContainer, this.startOffset) < 0) {
+			return -1;
+		}
+		return comparePlaces(n, i, this.endContainer, this.endOffset) > 0 ?
+			1 : 0;
+	}
+	isPointInRange(n, i) {
+		if (!(n instanceof Node)) throw new TypeError('This is not a node');
+		return rootOf(n) === rootOf(this.startContainer) &&
+			this.comparePoint(n, i) === 0;
+	}
+	intersectsNode(n) {
+		if (!(n instanceof Node)) throw new TypeError('This is not a node');
+		if (rootOf(n) !== rootOf(this.startContainer)) return false;
+		const parent = n.parentNode;
+		if (!parent) return true;
+		const i = indexOf(n);
+		return comparePlaces(parent, i, this.endContainer, this.endOffset) <
+			0 && comparePlaces(parent, i + 1, this.startContainer,
+			this.startOffset) > 0;
+	}
+	#holds(n) {
+		return comparePlaces(n, 0, this.startContainer, this.startOffset) >
+			0 && comparePlaces(n, lengthOf(n), this.endContainer,
+			this.endOffset) < 0;
+	}
+	/** Take (1), copy (0) or only remove (2) what is in the range. */
+	#contents(how) {
+		const { start, from, end, to } = this[state];
+		const doc = ownerOf(start);
+		const f = how === 2 ? null : kept(doc, document
+			.createDocumentFragment());
+		if (this.collapsed) return f;
+		const part = (n, a, b) => {
+			if (f) {
+				const c = n.cloneNode(false);
+				c.data = n.data.slice(a, b);
+				f.appendChild(c);
+			}
+			if (how) n.replaceData(a, b - a, '');
+		};
+		if (start === end && isText(start)) {
+			part(start, from, to);
+			return f;
+		}
+		const common = this.commonAncestorContainer;
+		const child = (n) => {
+			while (n.parentNode !== common) n = n.parentNode;
+			return n;
+		};
+		const first = start.contains(end) ? null : child(start);
+		const last = end.contains(start) ? null : child(end);
+		const inside = [...common.childNodes].filter((n) => this.#holds(n));
+		if (how !== 2 && inside.some((n) => n.nodeType === 10)) {
+			throw new DOMException('The type of a document cannot be moved',
+				'HierarchyRequestError');
+		}
+		let place = [start, from];
+		if (how && !start.contains(end)) {
+			let n = start;
+			while (n.parentNode && !n.parentNode.contains(end)) {
+				n = n.parentNode;
+			}
+			place = [n.parentNode, indexOf(n) + 1];
+		}
+		const edge = (n, a, i, b, k) => {
+			if (isText(n)) {
+				part(n, a === n ? i : 0, b === n ? k : lengthOf(n));
+				return;
+			}
+			const r = new Range();
+			Object.assign(r[state], { start: a, from: i, end: b, to: k });
+			const c = f && f.appendChild(n.cloneNode(false));
+			const more = r.#contents(how);
+			if (c) c.appendChild(more);
+		};
+		if (first) edge(first, start, from, first, lengthOf(first));
+		for (const n of inside) {
+			if (how === 0) f.appendChild(n.cloneNode(true));
+			else if (how === 1) f.appendChild(n);
+			else n.parentNode.removeChild(n);
+		}
+		if (last) edge(last, last, 0, end, to);
+		if (how) Object.assign(this[state], { start: place[0],
+			from: place[1], end: place[0], to: place[1] });
 		return f;
 	}
-	cloneContents() {
-		const f = document.createDocumentFragment();
-		f.append(...this.#nodes().map((n) => n.cloneNode(true)));
-		return f;
+	deleteContents() {
+		if (this.collapsed) return;
+		/* Nothing is copied, so what is in the range can go at once */
+		const { start, from, end, to } = this[state];
+		if (start === end && isText(start)) {
+			start.replaceData(from, to - from, '');
+			return;
+		}
+		const list = [];
+		const walk = (n) => {
+			if (this.#holds(n)) {
+				list.push(n);
+				return;
+			}
+			for (const c of n.childNodes) walk(c);
+		};
+		walk(this.commonAncestorContainer);
+		let place = [start, from];
+		if (!start.contains(end)) {
+			let n = start;
+			while (n.parentNode && !n.parentNode.contains(end)) {
+				n = n.parentNode;
+			}
+			place = [n.parentNode, indexOf(n) + 1];
+		}
+		if (isText(start)) start.replaceData(from, lengthOf(start) - from, '');
+		for (const n of list) if (n.parentNode) n.parentNode.removeChild(n);
+		if (isText(end)) end.replaceData(0, to, '');
+		Object.assign(this[state], { start: place[0], from: place[1],
+			end: place[0], to: place[1] });
 	}
-	insertNode(n) {
-		this.startContainer.insertBefore(n, listChildren.call(
-			this.startContainer, false)[this.startOffset] || null);
+	extractContents() { return this.#contents(1); }
+	cloneContents() { return this.#contents(0); }
+	insertNode(node) {
+		const fail = () => { throw new DOMException(
+			'The node cannot be put there', 'HierarchyRequestError'); };
+		let { start, from } = this[state];
+		if (!(node instanceof Node)) throw new TypeError(
+			'This is not a node');
+		if (start.nodeType === 7 || start.nodeType === 8 || (isText(start) &&
+			!start.parentNode) || start === node) fail();
+		const text = isText(start);
+		let before = text ? start : start.childNodes[from] || null;
+		const parent = before === null ? start : before.parentNode;
+		if (node.contains(parent)) fail();
+		if (parent.nodeType === 9) checkInsert(parent, node, before);
+		if (text) before = start.splitText(from);
+		if (node === before) before = before.nextSibling;
+		if (node.parentNode) node.parentNode.removeChild(node);
+		const i = before === null ? lengthOf(parent) : indexOf(before);
+		const count = node.nodeType === 11 ? lengthOf(node) : 1;
+		parent.insertBefore(node, before);
+		if (this.collapsed) {
+			this[state].end = parent;
+			this[state].to = i + count;
+		}
+	}
+	surroundContents(node) {
+		for (const [a, b] of [[this.startContainer, this.endContainer],
+			[this.endContainer, this.startContainer]]) {
+			for (let n = a; n && !n.contains(b); n = n.parentNode) {
+				if (!isText(n) || n.nodeType === 8) throw new DOMException(
+					'The range has a part of a node',
+					'InvalidStateError');
+			}
+		}
+		if (/^(9|10|11)$/.test(node.nodeType)) throw new DOMException(
+			'This node cannot have others', 'InvalidNodeTypeError');
+		const f = this.extractContents();
+		while (node.firstChild) node.removeChild(node.firstChild);
+		this.insertNode(node);
+		node.appendChild(f);
+		this.selectNode(node);
 	}
 	createContextualFragment(html) {
-		return parse(html, this.startContainer);
+		const n = this.startContainer;
+		const e = n.nodeType === 1 ? n : n.parentElement;
+		return parse(String(html), !e || e.localName === 'html' ?
+			document.createElement('body') : e);
 	}
-	cloneRange() { return Object.assign(new Range(), this); }
+	cloneRange() {
+		const r = new Range();
+		Object.assign(r[state], this[state]);
+		return r;
+	}
 	getBoundingClientRect() {
 		const n = this.startContainer;
-		return boxOf(n.nodeType === 1 ? n : n.parentElement);
+		const e = n.nodeType === 1 ? n : n.parentElement;
+		return e ? boxOf(e) : new DOMRect();
 	}
 	getClientRects() { return [this.getBoundingClientRect()]; }
-	toString() { return this.#nodes().map((n) => n.textContent).join(''); }
+	toString() {
+		const { start, from, end, to } = this[state];
+		if (start === end && (start.nodeType === 3 || start.nodeType === 4)) {
+			return start.data.slice(from, to);
+		}
+		let text = '';
+		const walk = (n) => {
+			if (n.nodeType === 3 || n.nodeType === 4) {
+				if (n === start) text += n.data.slice(from);
+				else if (n === end) text += n.data.slice(0, to);
+				else if (this.#holds(n)) text += n.data;
+				return;
+			}
+			for (const c of n.childNodes) walk(c);
+		};
+		walk(this.commonAncestorContainer);
+		return text;
+	}
 	detach() {}
+}
+let watching = false;
+for (const [key, value] of Object.entries({ START_TO_START: 0, START_TO_END: 1,
+		END_TO_END: 2, END_TO_START: 3 })) {
+	Range[key] = value;
+	Object.defineProperty(Range.prototype, key, { value });
 }
 /* What the user has selected is not known to scripts */
 class Selection {
-	#ranges = [];
-	get rangeCount() { return this.#ranges.length; }
-	get isCollapsed() { return true; }
-	get type() { return this.#ranges.length ? 'Caret' : 'None'; }
-	get anchorNode() {
-		return this.#ranges.length ? this.#ranges[0].startContainer :
-			null;
+	#range = null; #back = false;
+	constructor(key) { if (key !== state) illegal(); }
+	get rangeCount() { return this.#range ? 1 : 0; }
+	get isCollapsed() { return !this.#range || this.#range.collapsed; }
+	get type() {
+		return !this.#range ? 'None' : this.#range.collapsed ? 'Caret' :
+			'Range';
 	}
-	get focusNode() { return this.anchorNode; }
-	get anchorOffset() { return 0; }
-	get focusOffset() { return 0; }
-	addRange(r) { this.#ranges = [r]; }
-	getRangeAt(i) { return this.#ranges[i]; }
-	removeAllRanges() { this.#ranges = []; }
-	empty() { this.#ranges = []; }
-	collapse() {}
-	selectAllChildren() {}
-	toString() { return ''; }
+	#end(start) {
+		const r = this.#range;
+		return !r ? [null, 0] : start ? [r.startContainer, r.startOffset] :
+			[r.endContainer, r.endOffset];
+	}
+	get anchorNode() { return this.#end(!this.#back)[0]; }
+	get anchorOffset() { return this.#end(!this.#back)[1]; }
+	get focusNode() { return this.#end(this.#back)[0]; }
+	get focusOffset() { return this.#end(this.#back)[1]; }
+	get direction() {
+		return this.isCollapsed ? 'none' : this.#back ? 'backward' :
+			'forward';
+	}
+	addRange(r) {
+		if (this.#range || rootOf(r.startContainer) !== document) return;
+		this.#range = r;
+		this.#back = false;
+	}
+	getRangeAt(i) {
+		if (i !== 0 || !this.#range) throw new DOMException(
+			'There is no such range', 'IndexSizeError');
+		return this.#range;
+	}
+	removeRange(r) {
+		if (r !== this.#range) throw new DOMException(
+			'The range is not selected', 'NotFoundError');
+		this.#range = null;
+	}
+	removeAllRanges() { this.#range = null; }
+	empty() { this.#range = null; }
+	collapse(n, i = 0) {
+		if (n === null) {
+			this.#range = null;
+			return;
+		}
+		const r = new Range();
+		r.setStart(n, i);
+		r.collapse(true);
+		if (rootOf(n) !== document) return;
+		this.#range = r;
+		this.#back = false;
+	}
+	setPosition(n, i) { this.collapse(n, i); }
+	collapseToStart() { this.#side(true); }
+	collapseToEnd() { this.#side(false); }
+	#side(start) {
+		if (!this.#range) throw new DOMException('Nothing is selected',
+			'InvalidStateError');
+		this.collapse(...this.#end(start));
+	}
+	extend(n, i = 0) {
+		if (!this.#range) throw new DOMException('Nothing is selected',
+			'InvalidStateError');
+		this.setBaseAndExtent(this.anchorNode, this.anchorOffset, n, i);
+	}
+	setBaseAndExtent(a, i, b, k) {
+		const r = new Range();
+		r.setStart(a, i);
+		r.setEnd(b, k);
+		this.#back = comparePlaces(a, i, b, k) > 0;
+		if (this.#back) {
+			r.setStart(b, k);
+			r.setEnd(a, i);
+		}
+		if (rootOf(a) === document) this.#range = r;
+	}
+	selectAllChildren(n) {
+		const r = new Range();
+		r.selectNodeContents(n);
+		if (rootOf(n) !== document) return;
+		this.#range = r;
+		this.#back = false;
+	}
+	containsNode(n, partly = false) {
+		const r = this.#range;
+		if (!r || rootOf(n) !== document || !n.parentNode) return false;
+		const i = indexOf(n), p = n.parentNode;
+		const inside = r.comparePoint(p, i) === 0 &&
+			r.comparePoint(p, i + 1) === 0;
+		return inside || (partly && r.intersectsNode(n));
+	}
+	deleteFromDocument() { if (this.#range) this.#range.deleteContents(); }
+	toString() { return this.#range ? this.#range.toString() : ''; }
 }
-for (const c of [DOMParser, XMLSerializer, TreeWalker, NodeIterator, Range,
-	Selection]) tagged(c);
-const selection = new Selection();
+for (const c of [DOMParser, XMLSerializer, TreeWalker, NodeIterator,
+	AbstractRange, StaticRange, Range, Selection, DOMImplementation,
+	XMLDocument, ProcessingInstruction]) tagged(c);
+const selection = new Selection(state);
 
 /* Console -----------------------------------------------------------------*/
 
@@ -4182,6 +5971,15 @@ handlers(Window.prototype, [...globalEvents, 'afterprint', 'beforeprint',
 	'popstate', 'rejectionhandled', 'storage', 'unhandledrejection',
 	'unload']);
 Object.setPrototypeOf(window, Window.prototype);
+/* Elements with names are found as global variables, if there are no others */
+Object.setPrototypeOf(Window.prototype, ns.namedObject(EventTarget.prototype));
+const findId = Document.prototype.getElementById;
+ns.named = (name) => {
+	if (!document || name === '' || !/^[^\s"\\]+$/.test(name)) return undefined;
+	return findId.call(document, name) || (/^\w+$/.test(name) &&
+		document.querySelector(`embed[name="${name}"],form[name="${name}"],` +
+		`img[name="${name}"],object[name="${name}"]`)) || undefined;
+};
 
 class Performance extends EventTarget {
 	#marks = [];
@@ -4365,7 +6163,8 @@ expose({ WebAssembly, EventTarget, Event, UIEvent, MouseEvent, PointerEvent, Whe
 	Request, Response, fetch, XMLHttpRequest, XMLHttpRequestEventTarget,
 	XMLHttpRequestUpload, MessagePort, MessageChannel, BroadcastChannel,
 	Storage, Document, HTMLDocument, DOMParser, XMLSerializer, TreeWalker,
-	NodeIterator, NodeFilter, Range, Selection, Window, Performance,
+	NodeIterator, NodeFilter, AbstractRange, StaticRange, Range, Selection,
+	DOMImplementation, XMLDocument, ProcessingInstruction, Window, Performance,
 	Navigator, Crypto, MediaQueryList, console, atob, btoa,
 	Audio: function Audio(src) {
 		const n = document.createElement('audio');
@@ -4456,13 +6255,19 @@ expose({ WebAssembly, EventTarget, Event, UIEvent, MouseEvent, PointerEvent, Whe
 	close: nothing, print: nothing, stop: nothing, focus: nothing,
 	blur: nothing, moveTo: nothing, resizeTo: nothing,
 	CSS: { supports(name, value) {
-		if (value === undefined) {
-			const m = /^\(?\s*([\w-]+)\s*:/.exec(String(name));
-			if (!m) return false;
-			name = m[1];
+		if (value !== undefined) return isSupported(styleName(name),
+			String(value));
+		const s = /^\s*selector\(([^]+)\)\s*$/.exec(name);
+		if (s) {
+			try {
+				document.createDocumentFragment().querySelector(s[1]);
+				return true;
+			} catch (e) {
+				return false;
+			}
 		}
-		return String(name).startsWith('--') ||
-			styleNames.includes(String(name));
+		const m = /^\s*\(?\s*([-\w]+)\s*:([^]+?)\)?\s*$/.exec(name);
+		return !!m && isSupported(styleName(m[1]), m[2].trim());
 	}, escape: escapeName }
 });
 window.Image.prototype = elements.HTMLImageElement.prototype;
@@ -4721,7 +6526,8 @@ ns.setImportMap = (node) => {
 
 /* What the browser tells --------------------------------------------------*/
 
-Object.assign(ns.protos, { 0: SVGElement.prototype,
+Object.assign(ns.protos, { 0: SVGElement.prototype, 5: Element.prototype,
+	7: ProcessingInstruction.prototype,
 	1: elements.HTMLUnknownElement.prototype, 3: Text.prototype,
 	4: CDATASection.prototype, 8: Comment.prototype,
 	9: HTMLDocument.prototype, 10: DocumentType.prototype,

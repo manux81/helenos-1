@@ -58,6 +58,7 @@
 #include "html/interaction.h"
 #include "html/layout_internal.h"
 #include "html/rebuild.h"
+#include "css/select.h"
 
 #include "javascript/content.h"
 #include "javascript/js.h"
@@ -262,6 +263,7 @@ static void add_box(struct box *box, struct rect *r, bool *any)
 /** Get the box of a node after changes of the page. */
 static struct box *current_box(page_t *page, struct dom_node *node)
 {
+	html_layout_early(page->html);
 	html_rebuild_now(page->html);
 	if (page->html->layout == NULL || !page->html->had_initial_layout) {
 		return NULL;
@@ -313,276 +315,40 @@ static bool host_rect(void *arg, struct dom_node *node, qjs_rect_t *out)
 }
 
 
-/** Make a text with a number of pixels. */
-static char *pixels(int value)
-{
-	char text[24];
-
-	snprintf(text, sizeof(text), "%dpx", value);
-
-	return strdup(text);
-}
-
-
-/** Make a text with a color. */
-static char *color_text(css_color color)
-{
-	unsigned a = color >> 24;
-	char text[40];
-
-	if (a == 0xff) {
-		snprintf(text, sizeof(text), "rgb(%u, %u, %u)",
-				(unsigned) (color >> 16 & 0xff),
-				(unsigned) (color >> 8 & 0xff),
-				(unsigned) (color & 0xff));
-	} else {
-		snprintf(text, sizeof(text), "rgba(%u, %u, %u, %u.%02u)",
-				(unsigned) (color >> 16 & 0xff),
-				(unsigned) (color >> 8 & 0xff),
-				(unsigned) (color & 0xff), a / 255,
-				a * 100 / 255 % 100);
-	}
-
-	return strdup(text);
-}
-
-
-static const char *display_text(const css_computed_style *style, bool root)
-{
-	switch (css_computed_display(style, root)) {
-	case CSS_DISPLAY_INLINE:
-		return "inline";
-	case CSS_DISPLAY_LIST_ITEM:
-		return "list-item";
-	case CSS_DISPLAY_INLINE_BLOCK:
-		return "inline-block";
-	case CSS_DISPLAY_TABLE:
-		return "table";
-	case CSS_DISPLAY_INLINE_TABLE:
-		return "inline-table";
-	case CSS_DISPLAY_TABLE_ROW_GROUP:
-		return "table-row-group";
-	case CSS_DISPLAY_TABLE_HEADER_GROUP:
-		return "table-header-group";
-	case CSS_DISPLAY_TABLE_FOOTER_GROUP:
-		return "table-footer-group";
-	case CSS_DISPLAY_TABLE_ROW:
-		return "table-row";
-	case CSS_DISPLAY_TABLE_COLUMN_GROUP:
-		return "table-column-group";
-	case CSS_DISPLAY_TABLE_COLUMN:
-		return "table-column";
-	case CSS_DISPLAY_TABLE_CELL:
-		return "table-cell";
-	case CSS_DISPLAY_TABLE_CAPTION:
-		return "table-caption";
-	case CSS_DISPLAY_NONE:
-		return "none";
-	case CSS_DISPLAY_FLEX:
-		return "flex";
-	case CSS_DISPLAY_INLINE_FLEX:
-		return "inline-flex";
-	case CSS_DISPLAY_GRID:
-		return "grid";
-	case CSS_DISPLAY_INLINE_GRID:
-		return "inline-grid";
-	default:
-		return "block";
-	}
-}
-
-
-static const char *overflow_text(uint8_t value)
-{
-	switch (value) {
-	case CSS_OVERFLOW_HIDDEN:
-		return "hidden";
-	case CSS_OVERFLOW_SCROLL:
-		return "scroll";
-	case CSS_OVERFLOW_AUTO:
-		return "auto";
-	default:
-		return "visible";
-	}
-}
-
-
-/** Get a side from the end of a name. */
-static int side_of(const char *name)
-{
-	if (strstr(name, "-top") != NULL) {
-		return TOP;
-	} else if (strstr(name, "-right") != NULL) {
-		return RIGHT;
-	} else if (strstr(name, "-bottom") != NULL) {
-		return BOTTOM;
-	}
-
-	return LEFT;
-}
-
-
 static char *host_style(void *arg, struct dom_node *node, const char *name)
 {
 	page_t *page = arg;
+	html_content *html = page->html;
 	struct box *box = current_box(page, node);
-	const css_computed_style *style;
-	const char *text = NULL;
-	char number[24];
-	css_color color;
-	css_fixed length = 0;
-	css_unit unit = CSS_UNIT_PX;
-	int32_t z = 0;
+	const css_computed_style *style = NULL;
+	bool inside = false;
 
-	if (strcmp(name, "transition-duration") == 0 ||
-	    strcmp(name, "transition-delay") == 0 ||
-	    strcmp(name, "animation-duration") == 0 ||
-	    strcmp(name, "animation-delay") == 0) {
-		return strdup("0s");
+	if (html->select_ctx == NULL || html->layout == NULL) {
+		return NULL;
 	}
-	if (strcmp(name, "animation-name") == 0) {
-		return strdup("none");
+	if (strncmp(name, "--", 2) == 0) {
+		/* Variables are left at the node by the selection */
+		style = box == NULL ? html_style_for_node(html, node) :
+				box->style;
+		return style == NULL ? NULL : nscss_get_variable(node, name);
 	}
-	if (box == NULL || box->style == NULL) {
-		if (page->html->layout == NULL) {
+	if (box != NULL && box->styles != NULL) {
+		style = box->styles->styles[CSS_PSEUDO_ELEMENT_NONE];
+	}
+	if (style == NULL) {
+		if (dom_node_contains(html->document, node, &inside) !=
+				DOM_NO_ERR || !inside) {
 			return NULL;
 		}
-		/* Something without a box is not shown */
-		return strcmp(name, "display") == 0 ? strdup("none") : NULL;
+		box = NULL;
+		style = html_style_for_node(html, node);
 	}
-	style = box->style;
-
-	if (strcmp(name, "display") == 0) {
-		text = display_text(style, box->parent == NULL);
-	} else if (strcmp(name, "position") == 0) {
-		switch (css_computed_position(style)) {
-		case CSS_POSITION_ABSOLUTE:
-			text = "absolute";
-			break;
-		case CSS_POSITION_FIXED:
-			text = "fixed";
-			break;
-		case CSS_POSITION_RELATIVE:
-			text = "relative";
-			break;
-		default:
-			text = "static";
-			break;
-		}
-	} else if (strcmp(name, "visibility") == 0) {
-		text = css_computed_visibility(style) ==
-				CSS_VISIBILITY_HIDDEN ? "hidden" : "visible";
-	} else if (strcmp(name, "float") == 0) {
-		switch (css_computed_float(style)) {
-		case CSS_FLOAT_LEFT:
-			text = "left";
-			break;
-		case CSS_FLOAT_RIGHT:
-			text = "right";
-			break;
-		default:
-			text = "none";
-			break;
-		}
-	} else if (strcmp(name, "overflow-x") == 0 ||
-			strcmp(name, "overflow") == 0) {
-		text = overflow_text(css_computed_overflow_x(style));
-	} else if (strcmp(name, "overflow-y") == 0) {
-		text = overflow_text(css_computed_overflow_y(style));
-	} else if (strcmp(name, "box-sizing") == 0) {
-		text = css_computed_box_sizing(style) ==
-				CSS_BOX_SIZING_BORDER_BOX ? "border-box" :
-				"content-box";
-	} else if (strcmp(name, "direction") == 0) {
-		text = css_computed_direction(style) == CSS_DIRECTION_RTL ?
-				"rtl" : "ltr";
-	} else if (strcmp(name, "font-style") == 0) {
-		text = css_computed_font_style(style) ==
-				CSS_FONT_STYLE_NORMAL ? "normal" : "italic";
-	} else if (strcmp(name, "font-weight") == 0) {
-		switch (css_computed_font_weight(style)) {
-		case CSS_FONT_WEIGHT_BOLD:
-		case CSS_FONT_WEIGHT_700:
-			text = "700";
-			break;
-		case CSS_FONT_WEIGHT_100:
-			text = "100";
-			break;
-		case CSS_FONT_WEIGHT_200:
-			text = "200";
-			break;
-		case CSS_FONT_WEIGHT_300:
-			text = "300";
-			break;
-		case CSS_FONT_WEIGHT_500:
-			text = "500";
-			break;
-		case CSS_FONT_WEIGHT_600:
-			text = "600";
-			break;
-		case CSS_FONT_WEIGHT_800:
-			text = "800";
-			break;
-		case CSS_FONT_WEIGHT_900:
-			text = "900";
-			break;
-		default:
-			text = "400";
-			break;
-		}
-	} else if (strcmp(name, "color") == 0) {
-		(void) css_computed_color(style, &color);
-		return color_text(color);
-	} else if (strcmp(name, "background-color") == 0) {
-		(void) css_computed_background_color(style, &color);
-		return color_text(color);
-	} else if (strcmp(name, "opacity") == 0) {
-		if (css_computed_opacity(style, &length) != CSS_OPACITY_SET) {
-			length = INTTOFIX(1);
-		}
-		snprintf(number, sizeof(number), "%g", FIXTOFLT(length));
-		return strdup(number);
-	} else if (strcmp(name, "z-index") == 0) {
-		if (css_computed_z_index(style, &z) != CSS_Z_INDEX_SET) {
-			return strdup("auto");
-		}
-		snprintf(number, sizeof(number), "%d", (int) z);
-		return strdup(number);
-	} else if (strcmp(name, "font-size") == 0) {
-		(void) css_computed_font_size(style, &length, &unit);
-		length = css_unit_len2device_px(style,
-				&page->html->unit_len_ctx, length, unit);
-		return pixels(FIXTOINT(length));
-	} else if (strcmp(name, "width") == 0 && box->width != UNKNOWN_WIDTH) {
-		z = box->width;
-		if (css_computed_box_sizing(style) ==
-				CSS_BOX_SIZING_BORDER_BOX) {
-			z += box->padding[LEFT] + box->padding[RIGHT] +
-					box->border[LEFT].width +
-					box->border[RIGHT].width;
-		}
-		return pixels(z);
-	} else if (strcmp(name, "height") == 0 && box->height != AUTO) {
-		z = box->height;
-		if (css_computed_box_sizing(style) ==
-				CSS_BOX_SIZING_BORDER_BOX) {
-			z += box->padding[TOP] + box->padding[BOTTOM] +
-					box->border[TOP].width +
-					box->border[BOTTOM].width;
-		}
-		return pixels(z);
-	} else if (strncmp(name, "margin-", 7) == 0) {
-		return pixels(box->margin[side_of(name)]);
-	} else if (strncmp(name, "padding-", 8) == 0) {
-		return pixels(box->padding[side_of(name)]);
-	} else if (strncmp(name, "border-", 7) == 0 &&
-			strstr(name, "-width") != NULL) {
-		return pixels(box->border[side_of(name)].width);
-	} else if (strcmp(name, "transform") == 0) {
-		text = "none";
+	if (style == NULL) {
+		return NULL;
 	}
 
-	return text != NULL ? strdup(text) : NULL;
+	return js_style_text(html, style, box, box != NULL &&
+			box->parent == NULL, name);
 }
 
 
@@ -640,7 +406,7 @@ static void host_focus(void *arg, struct dom_node *node)
 	union html_focus_owner owner = { .self = true };
 	struct box *box = NULL;
 
-	if (node != NULL) {
+	if (node != NULL && page->html->bw != NULL) {
 		box = current_box(page, node);
 	}
 	if (box != NULL && box->gadget != NULL && (

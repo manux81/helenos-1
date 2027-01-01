@@ -33,6 +33,9 @@
 #include "javascript/quickjs/binding.h"
 
 #define HTML_NS "http://www.w3.org/1999/xhtml"
+#define SVG_NS "http://www.w3.org/2000/svg"
+/** Elements of XML which have no namespace, libdom takes them for HTML */
+#define NO_NS "none"
 
 /** Number of new nodes after which unused ones are looked for */
 #define SWEEP_COUNT 8000
@@ -199,20 +202,27 @@ static dom_string *to_string(JSContext *ctx, JSValueConst v)
 }
 
 
+/** Is an element from a namespace? Those without one are from HTML. */
+static bool is_namespace(struct dom_node *node, const char *name)
+{
+	dom_string *ns = NULL;
+	bool same;
+
+	if (dom_node_get_namespace(node, &ns) != DOM_NO_ERR || ns == NULL) {
+		return strcmp(name, HTML_NS) == 0;
+	}
+	same = dom_string_byte_length(ns) == strlen(name) &&
+		memcmp(dom_string_data(ns), name, strlen(name)) == 0;
+	dom_string_unref(ns);
+
+	return same;
+}
+
+
 /** Is an element from HTML? Other ones have names with case. */
 static bool is_html(struct dom_node *node)
 {
-	dom_string *ns = NULL;
-	bool html;
-
-	if (dom_node_get_namespace(node, &ns) != DOM_NO_ERR || ns == NULL) {
-		return true;
-	}
-	html = dom_string_byte_length(ns) == sizeof(HTML_NS) - 1 &&
-		memcmp(dom_string_data(ns), HTML_NS, sizeof(HTML_NS) - 1) == 0;
-	dom_string_unref(ns);
-
-	return html;
+	return is_namespace(node, HTML_NS);
 }
 
 
@@ -273,7 +283,8 @@ static JSValue find_proto(JSContext *ctx, struct dom_node *node)
 		return JS_GetPropertyUint32(ctx, t->protos, type);
 	}
 	if (!is_html(node)) {
-		return JS_GetPropertyUint32(ctx, t->protos, 0);
+		return JS_GetPropertyUint32(ctx, t->protos,
+				is_namespace(node, SVG_NS) ? 0 : 5);
 	}
 	name = local_name(ctx, node);
 	atom = JS_ValueToAtom(ctx, name);
@@ -603,6 +614,9 @@ static JSValue get_info(JSContext *ctx, JSValueConst this, int which)
 		if (is_html(node)) {
 			return JS_NewString(ctx, HTML_NS);
 		}
+		if (is_namespace(node, NO_NS)) {
+			return JS_NULL;
+		}
 		exc = dom_node_get_namespace(node, &s);
 		return take_string(ctx, exc, s);
 	}
@@ -623,7 +637,9 @@ static JSValue get_value(JSContext *ctx, JSValueConst this)
 		dom_node_type type = 0;
 
 		(void) dom_node_get_node_type(node, &type);
-		if (type == DOM_TEXT_NODE || type == DOM_COMMENT_NODE) {
+		if (type == DOM_TEXT_NODE || type == DOM_COMMENT_NODE ||
+				type == DOM_CDATA_SECTION_NODE || type ==
+				DOM_PROCESSING_INSTRUCTION_NODE) {
 			return JS_NewString(ctx, "");
 		}
 	}
@@ -645,7 +661,8 @@ static JSValue set_value(JSContext *ctx, JSValueConst this, JSValueConst v)
 	}
 	(void) dom_node_get_node_type(node, &type);
 	if (type != DOM_TEXT_NODE && type != DOM_COMMENT_NODE &&
-			type != DOM_CDATA_SECTION_NODE) {
+			type != DOM_CDATA_SECTION_NODE &&
+			type != DOM_PROCESSING_INSTRUCTION_NODE) {
 		return JS_UNDEFINED;
 	}
 	if (JS_IsNull(v)) {
@@ -660,7 +677,10 @@ static JSValue set_value(JSContext *ctx, JSValueConst this, JSValueConst v)
 		old = get_value(ctx, this);
 	}
 	/* This one tells others about the change, nodeValue does not */
-	exc = dom_characterdata_set_data((dom_characterdata *) node, s);
+	exc = type == DOM_PROCESSING_INSTRUCTION_NODE ?
+			dom_node_set_node_value(node, s) :
+			dom_characterdata_set_data((dom_characterdata *) node,
+			s);
 	dom_string_unref(s);
 	if (thread_of(ctx)->watching) {
 		tell_change(ctx, "t", node, JS_NULL, JS_NULL, JS_NULL, old);
@@ -1238,7 +1258,7 @@ static JSValue get_document_element(JSContext *ctx, JSValueConst this)
 }
 
 
-enum { new_element, new_text, new_comment, new_fragment };
+enum { new_element, new_text, new_comment, new_fragment, new_cdata, new_pi };
 
 static JSValue create(JSContext *ctx, JSValueConst this, int argc,
 		JSValueConst *argv, int what)
@@ -1246,7 +1266,7 @@ static JSValue create(JSContext *ctx, JSValueConst this, int argc,
 	struct dom_document *doc = thread_of(ctx)->doc;
 	struct dom_node *node = NULL;
 	dom_exception exc;
-	dom_string *s = NULL;
+	dom_string *s = NULL, *data;
 
 	if (what != new_fragment) {
 		s = to_string(ctx, argv[0]);
@@ -1266,6 +1286,20 @@ static JSValue create(JSContext *ctx, JSValueConst this, int argc,
 	case new_comment:
 		exc = dom_document_create_comment(doc, s,
 				(struct dom_comment **) &node);
+		break;
+	case new_cdata:
+		exc = dom_document_create_cdata_section(doc, s,
+				(struct dom_cdata_section **) &node);
+		break;
+	case new_pi:
+		data = to_string(ctx, argv[1]);
+		if (data == NULL) {
+			dom_string_unref(s);
+			return JS_EXCEPTION;
+		}
+		exc = dom_document_create_processing_instruction(doc, s, data,
+				(struct dom_processing_instruction **) &node);
+		dom_string_unref(data);
 		break;
 	default:
 		exc = dom_document_create_document_fragment(doc,
@@ -1290,9 +1324,6 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst this, int argc,
 	dom_string *ns, *name;
 	dom_exception exc;
 
-	if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) {
-		return create(ctx, this, 1, argv + 1, new_element);
-	}
 	ns = to_string(ctx, argv[0]);
 	name = ns != NULL ? to_string(ctx, argv[1]) : NULL;
 	if (name == NULL) {
@@ -1315,6 +1346,55 @@ static JSValue create_element_ns(JSContext *ctx, JSValueConst this, int argc,
 	}
 
 	return take_node(ctx, exc, (struct dom_node *) node);
+}
+
+
+/** Make a type of documents: name, public and system identifier. */
+static JSValue create_doctype(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv)
+{
+	struct dom_document_type *node = NULL;
+	const char *text[3];
+	dom_exception exc = DOM_NO_MEM_ERR;
+
+	for (int i = 0; i < 3; i++) {
+		text[i] = JS_ToCString(ctx, argv[i]);
+	}
+	if (text[0] != NULL && text[1] != NULL && text[2] != NULL) {
+		exc = dom_implementation_create_document_type(text[0], text[1],
+				text[2], &node);
+	}
+	for (int i = 0; i < 3; i++) {
+		JS_FreeCString(ctx, text[i]);
+	}
+	if (exc != DOM_NO_ERR) {
+		return throw_dom(ctx, exc);
+	}
+
+	return take_node(ctx, exc, (struct dom_node *) node);
+}
+
+
+/** Get the public or the system identifier of a type of documents. */
+static JSValue doctype_id(JSContext *ctx, JSValueConst this, int argc,
+		JSValueConst *argv, int is_system)
+{
+	struct dom_node *node = qjs_node(ctx, argv[0]);
+	dom_node_type type = 0;
+	dom_string *s = NULL;
+	dom_exception exc;
+
+	if (node == NULL) {
+		return JS_EXCEPTION;
+	}
+	(void) dom_node_get_node_type(node, &type);
+	if (type != DOM_DOCUMENT_TYPE_NODE) {
+		return JS_NULL;
+	}
+	exc = is_system ? dom_document_type_get_system_id(node, &s) :
+			dom_document_type_get_public_id(node, &s);
+
+	return take_string(ctx, exc, s);
 }
 
 
@@ -1394,6 +1474,11 @@ static const JSCFunctionListEntry document_functions[] = {
 	JS_CFUNC_MAGIC_DEF("createTextNode", 1, create, new_text),
 	JS_CFUNC_MAGIC_DEF("createComment", 1, create, new_comment),
 	JS_CFUNC_MAGIC_DEF("createDocumentFragment", 0, create, new_fragment),
+	JS_CFUNC_MAGIC_DEF("makeCDATA", 1, create, new_cdata),
+	JS_CFUNC_MAGIC_DEF("makePI", 2, create, new_pi),
+	JS_CFUNC_DEF("makeDoctype", 3, create_doctype),
+	JS_CFUNC_MAGIC_DEF("publicOf", 1, doctype_id, 0),
+	JS_CFUNC_MAGIC_DEF("systemOf", 1, doctype_id, 1),
 	JS_CFUNC_DEF("createElementNS", 2, create_element_ns),
 	JS_CFUNC_DEF("getElementById", 1, get_element_by_id)
 };

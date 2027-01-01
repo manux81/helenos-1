@@ -70,6 +70,7 @@ src = files(
 	'content/handlers/javascript/quickjs/request.c',
 	'content/handlers/javascript/quickjs/runtime.c',
 	'content/handlers/javascript/quickjs/select.c',
+	'content/handlers/javascript/quickjs/style.c',
 	'content/handlers/text/textplain.c',
 	'content/hlcache.c',
 	'content/llcache.c',
