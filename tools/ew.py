@@ -113,7 +113,7 @@ def pc_options(guest_width):
 	# on 32 bits host
 	host_width = get_host_native_width()
 	if guest_width <= host_width and not is_override('nokvm'):
-		opts = opts + ' -enable-kvm'
+		opts = opts + ' -enable-kvm -cpu host'
 
 	# Remove the leading space
 	return opts[1:]
