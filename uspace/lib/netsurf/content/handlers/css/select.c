@@ -31,6 +31,7 @@
 #include "css/internal.h"
 #include "css/hints.h"
 #include "css/select.h"
+#include "css/lower.h"
 
 static css_error node_name(void *pw, void *node, css_qname *qname);
 static css_error node_classes(void *pw, void *node,
@@ -159,6 +160,8 @@ css_stylesheet *nscss_create_sheet(const uint8_t *data, size_t len,
 	css_stylesheet_params params;
 	css_stylesheet *sheet;
 	css_error error;
+	char *lowered;
+	size_t lowered_size;
 
 	params.params_version = CSS_STYLESHEET_PARAMS_VERSION_1;
 	params.level = CSS_LEVEL_DEFAULT;
@@ -182,7 +185,12 @@ css_stylesheet *nscss_create_sheet(const uint8_t *data, size_t len,
 		return NULL;
 	}
 
-	error = css_stylesheet_append_data(sheet, data, len);
+	lowered = inline_style ? NULL : css_lower((const char *) data, len,
+			&lowered_size);
+	error = lowered == NULL ? css_stylesheet_append_data(sheet, data, len) :
+			css_stylesheet_append_data(sheet,
+			(const uint8_t *) lowered, lowered_size);
+	free(lowered);
 	if (error != CSS_OK && error != CSS_NEEDDATA) {
 		NSLOG(netsurf, INFO, "failed appending data: %d", error);
 		css_stylesheet_destroy(sheet);

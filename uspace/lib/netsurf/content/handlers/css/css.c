@@ -35,6 +35,7 @@
 #include "desktop/system_colour.h"
 
 #include "css/css.h"
+#include "css/lower.h"
 #include "css/hints.h"
 #include "css/internal.h"
 
@@ -59,6 +60,8 @@ typedef void (*nscss_done_callback)(struct content_css_data *css, void *pw);
  */
 struct content_css_data
 {
+	char *text;		/**< All of the sheet, it is parsed at the end */
+	size_t text_size;	/**< Its size in bytes */
 	css_stylesheet *sheet;		/**< Stylesheet object */
 	char *charset;			/**< Character set of stylesheet */
 	struct nscss_import *imports;	/**< Array of imported sheets */
@@ -211,6 +214,8 @@ static nserror nscss_create_css_data(struct content_css_data *c,
 	c->next_to_register = (uint32_t) -1;
 	c->import_count = 0;
 	c->imports = NULL;
+	c->text = NULL;
+	c->text_size = 0;
 	if (charset != NULL)
 		c->charset = strdup(charset);
 	else
@@ -275,8 +280,16 @@ nscss_process_data(struct content *c, const char *data, unsigned int size)
 static css_error nscss_process_css_data(struct content_css_data *c,
 		const char *data, unsigned int size)
 {
-	return css_stylesheet_append_data(c->sheet,
-			(const uint8_t *) data, size);
+	char *text = realloc(c->text, c->text_size + size + 1);
+
+	if (text == NULL) {
+		return CSS_NOMEM;
+	}
+	memcpy(text + c->text_size, data, size);
+	c->text = text;
+	c->text_size += size;
+
+	return CSS_NEEDDATA;
 }
 
 /**
@@ -309,8 +322,26 @@ bool nscss_convert(struct content *c)
  */
 static css_error nscss_convert_css_data(struct content_css_data *c)
 {
-	css_error error;
+	css_error error = CSS_OK;
+	char *text;
+	size_t size;
 
+	if (c->text != NULL) {
+		/* Texts with 2 bytes for a character are not changed */
+		text = memchr(c->text, 0, c->text_size) != NULL ? NULL :
+				css_lower(c->text, c->text_size, &size);
+		error = text == NULL ? css_stylesheet_append_data(c->sheet,
+				(const uint8_t *) c->text, c->text_size) :
+				css_stylesheet_append_data(c->sheet,
+				(const uint8_t *) text, size);
+		free(text);
+		free(c->text);
+		c->text = NULL;
+		c->text_size = 0;
+		if (error != CSS_OK && error != CSS_NEEDDATA) {
+			return error;
+		}
+	}
 	error = css_stylesheet_data_done(c->sheet);
 
 	/* Process pending imports */
@@ -369,6 +400,8 @@ static void nscss_destroy_css_data(struct content_css_data *c)
 	}
 
 	free(c->imports);
+	free(c->text);
+	c->text = NULL;
 
 	if (c->sheet != NULL) {
 		css_stylesheet_destroy(c->sheet);

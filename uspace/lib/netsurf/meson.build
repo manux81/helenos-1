@@ -29,6 +29,7 @@ src = files(
 	'content/fetchers/data.c',
 	'content/fetchers/resource.c',
 	'content/handlers/css/css.c',
+	'content/handlers/css/lower.c',
 	'content/handlers/css/dump.c',
 	'content/handlers/css/hints.c',
 	'content/handlers/css/internal.c',
