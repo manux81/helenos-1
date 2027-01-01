@@ -314,10 +314,9 @@ base64_decode_alloc(const uint8_t *decoding_table,
         int sextet_idx;
 
         decoded_len = ((input_length + 3) / 4) * 3;
-        if (input[input_length - 1] == '=') (decoded_len)--;
-        if (input[input_length - 2] == '=') (decoded_len)--;
 
-        decoded = malloc(decoded_len);
+        /* What is decoded can be empty */
+        decoded = malloc(decoded_len + 1);
         if (decoded == NULL) {
                 return NSUERROR_NOMEM;
         }
