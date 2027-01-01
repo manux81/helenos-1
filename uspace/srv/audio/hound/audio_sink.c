@@ -71,6 +71,9 @@ errno_t audio_sink_init(audio_sink_t *sink, const char *name, void *private_data
 		return ENOMEM;
 	sink->private_data = private_data;
 	sink->format = *f;
+	sink->volume.percent = 100;
+	sink->volume.mute = false;
+	sink->volume.peak = 0.0f;
 	sink->connection_change = connection_change;
 	sink->check_format = check_format;
 	sink->data_available = data_available;

@@ -38,6 +38,7 @@
 
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <pcm/sample_format.h>
 
 /** Linear PCM audio parameters */

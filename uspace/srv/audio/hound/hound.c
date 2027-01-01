@@ -35,6 +35,7 @@
  */
 
 #include <assert.h>
+#include <macros.h>
 #include <stdlib.h>
 #include <str.h>
 
@@ -174,6 +175,8 @@ errno_t hound_init(hound_t *hound)
 	list_initialize(&hound->sources);
 	list_initialize(&hound->sinks);
 	list_initialize(&hound->connections);
+	hound->percent = 100;
+	hound->mute = false;
 	return EOK;
 }
 
@@ -311,6 +314,8 @@ errno_t hound_add_device(hound_t *hound, service_id_t id, const char *name)
 
 	audio_sink_t *sink = audio_device_get_sink(dev);
 	if (sink) {
+		sink->volume.percent = hound->percent;
+		sink->volume.mute = hound->mute;
 		const errno_t ret = hound_add_sink(hound, sink);
 		if (ret != EOK) {
 			log_debug("Failed to add device sink: %s",
@@ -436,7 +441,7 @@ errno_t hound_list_sources(hound_t *hound, char ***list, size_t *size)
 		link_t *slink = list_nth(&hound->sources, i);
 		audio_source_t *source = audio_source_list_instance(slink);
 		names[i] = str_dup(source->name);
-		if (names[i])
+		if (!names[i])
 			ret = ENOMEM;
 	}
 	if (ret == EOK) {
@@ -585,7 +590,7 @@ static errno_t hound_disconnect_internal(hound_t *hound, const char *source_name
 
 	list_foreach_safe(hound->connections, it, next) {
 		connection_t *conn = connection_from_hound_list(it);
-		if (str_cmp(connection_source_name(conn), source_name) == 0 ||
+		if (str_cmp(connection_source_name(conn), source_name) == 0 &&
 		    str_cmp(connection_sink_name(conn), sink_name) == 0) {
 			log_debug("Removing %s -> %s", connection_source_name(conn),
 			    connection_sink_name(conn));
@@ -596,6 +601,97 @@ static errno_t hound_disconnect_internal(hound_t *hound, const char *source_name
 
 	return EOK;
 }
+
+/** Find volumes with a name.
+ *
+ * @param hound The hound structure, its lists are locked
+ * @param name Name of a source or a sink, empty for all devices which play
+ * @param index Which one of them
+ * @return Volume or NULL if there are no more
+ */
+static audio_volume_t *find_volume(hound_t *hound, const char *name,
+    size_t index)
+{
+	list_foreach(hound->sinks, link, audio_sink_t, sink) {
+		/* Programs which record are sinks too */
+		if ((*name == '\0' ? sink->check_format != NULL :
+		    str_cmp(name, sink->name) == 0) && index-- == 0)
+			return &sink->volume;
+	}
+	list_foreach(hound->sources, link, audio_source_t, source) {
+		if (str_cmp(name, source->name) == 0 && index-- == 0)
+			return &source->volume;
+	}
+	return NULL;
+}
+
+/** Get a volume.
+ *
+ * @param hound The hound structure
+ * @param name Name of a source or a sink, empty for the whole system
+ * @param percent Place to store volume from 0 to 100
+ * @param mute Place to store whether the sound is off
+ * @param peak Place to store the highest sample since the last question, from
+ *             0 to 1000
+ * @return EOK on success, ENOENT if there is nothing with that name
+ */
+errno_t hound_get_volume(hound_t *hound, const char *name, unsigned *percent,
+    bool *mute, unsigned *peak)
+{
+	audio_volume_t *volume;
+	float highest = 0.0f;
+
+	fibril_mutex_lock(&hound->list_guard);
+	if (*name == '\0') {
+		*percent = hound->percent;
+		*mute = hound->mute;
+	}
+	for (size_t i = 0; (volume = find_volume(hound, name, i)) != NULL;
+	    i++) {
+		*percent = volume->percent;
+		*mute = volume->mute;
+		highest = max(highest, volume->peak);
+		volume->peak = 0.0f;
+	}
+	volume = find_volume(hound, name, 0);
+	fibril_mutex_unlock(&hound->list_guard);
+	*peak = highest >= 1.0f ? 1000 : highest * 1000;
+	return volume == NULL ? ENOENT : EOK;
+}
+
+/** Set a volume.
+ *
+ * @param hound The hound structure
+ * @param name Name of a source or a sink, empty for the whole system
+ * @param percent Volume from 0 to 100
+ * @param mute Turn the sound off, but remember the volume
+ * @return EOK on success, ENOENT if there is nothing with that name
+ */
+errno_t hound_set_volume(hound_t *hound, const char *name, unsigned percent,
+    bool mute)
+{
+	audio_volume_t *volume;
+	errno_t rc = ENOENT;
+
+	if (percent > 100)
+		return EINVAL;
+	fibril_mutex_lock(&hound->list_guard);
+	if (*name == '\0') {
+		/* Devices which come later get it too */
+		hound->percent = percent;
+		hound->mute = mute;
+		rc = EOK;
+	}
+	for (size_t i = 0; (volume = find_volume(hound, name, i)) != NULL;
+	    i++) {
+		volume->percent = percent;
+		volume->mute = mute;
+		rc = EOK;
+	}
+	fibril_mutex_unlock(&hound->list_guard);
+	return rc;
+}
+
 /**
  * @}
  */

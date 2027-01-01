@@ -38,6 +38,8 @@
 
 #include <adt/list.h>
 #include <refcount.h>
+#include <stdbool.h>
+#include <stdint.h>
 #include <errno.h>
 #include <fibril_synch.h>
 #include <pcm/format.h>
@@ -54,6 +56,9 @@ typedef struct {
 	atomic_refcount_t refcount;
 } audio_data_t;
 
+/** More channels are left out */
+#define AUDIO_CHANNELS_MAX 8
+
 /** Audio data pipe structure */
 typedef struct {
 	/** List of audio data buffers */
@@ -64,7 +69,35 @@ typedef struct {
 	size_t frames;
 	/** List access synchronization */
 	fibril_mutex_t guard;
+	/** Last frames, values between them are calculated */
+	float last[4][AUDIO_CHANNELS_MAX];
+	/** Place between the second and the third one, 32 bits are 1 frame */
+	uint64_t phase;
+	/** Rate which the last data were converted to, zero for none */
+	unsigned rate;
+	/** Loudness now, it changes slowly so that it is not heard */
+	float gain;
 } audio_pipe_t;
+
+/** Loudness of a source or a sink */
+typedef struct {
+	/** From 0 to 100 */
+	unsigned percent;
+	bool mute;
+	/** The highest sample since somebody asked, from 0 to 1 */
+	float peak;
+} audio_volume_t;
+
+/** Get a factor for samples.
+ *
+ * The ear does not hear twice as much when samples are twice as high, so the
+ * scale is not straight.
+ */
+static inline float audio_volume_gain(const audio_volume_t *volume)
+{
+	return volume->mute ? 0.0f : volume->percent * volume->percent /
+	    10000.0f;
+}
 
 audio_data_t *audio_data_create(void *data, size_t size,
     pcm_format_t format);
@@ -78,7 +111,9 @@ errno_t audio_pipe_push(audio_pipe_t *pipe, audio_data_t *data);
 audio_data_t *audio_pipe_pop(audio_pipe_t *pipe);
 
 size_t audio_pipe_mix_data(audio_pipe_t *pipe, void *buffer, size_t size,
-    const pcm_format_t *f);
+    const pcm_format_t *f, float gain, float *peak);
+size_t audio_pipe_missing(audio_pipe_t *pipe, size_t frames,
+    const pcm_format_t *to, const pcm_format_t *from);
 
 /**
  * Total bytes getter.

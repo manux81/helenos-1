@@ -59,6 +59,8 @@ struct audio_sink {
 	char *name;
 	/** Consumes data in this format */
 	pcm_format_t format;
+	/** Loudness which the user wants */
+	audio_volume_t volume;
 	/** Backend data */
 	void *private_data;
 	/** Connect/disconnect callback */

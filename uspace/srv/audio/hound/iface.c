@@ -88,7 +88,7 @@ static bool iface_is_record_context(void *server, hound_context_id_t id)
 static errno_t iface_get_list(void *server, char ***list, size_t *size,
     const char *connection, int flags)
 {
-	log_info("%s: %p, %zu, %s, %#x\n", __FUNCTION__, server, *size,
+	log_verbose("%s: %p, %zu, %s, %#x\n", __FUNCTION__, server, *size,
 	    connection, flags);
 	if ((flags & (HOUND_SINK_DEVS | HOUND_SINK_APPS)) != 0)
 		return hound_list_sinks(server, list, size);
@@ -107,6 +107,18 @@ static errno_t iface_disconnect(void *server, const char *source, const char *si
 {
 	log_info("%s: %p, %s -> %s", __FUNCTION__, server, source, sink);
 	return hound_disconnect(server, source, sink);
+}
+
+static errno_t iface_get_volume(void *server, const char *name,
+    unsigned *percent, bool *mute, unsigned *peak)
+{
+	return hound_get_volume(server, name, percent, mute, peak);
+}
+
+static errno_t iface_set_volume(void *server, const char *name,
+    unsigned percent, bool mute)
+{
+	return hound_set_volume(server, name, percent, mute);
 }
 
 static errno_t iface_add_stream(void *server, hound_context_id_t id, int flags,
@@ -158,6 +170,8 @@ hound_server_iface_t hound_iface = {
 	.get_list = iface_get_list,
 	.connect = iface_connect,
 	.disconnect = iface_disconnect,
+	.get_volume = iface_get_volume,
+	.set_volume = iface_set_volume,
 	.add_stream = iface_add_stream,
 	.rem_stream = iface_rem_stream,
 	.drain_stream = iface_drain_stream,

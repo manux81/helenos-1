@@ -62,6 +62,9 @@ typedef struct {
 	list_t sinks;
 	/** Existing connections. */
 	list_t connections;
+	/** Volume of all devices which play */
+	unsigned percent;
+	bool mute;
 } hound_t;
 
 errno_t hound_init(hound_t *hound);
@@ -80,6 +83,10 @@ errno_t hound_remove_source(hound_t *hound, audio_source_t *source);
 errno_t hound_remove_sink(hound_t *hound, audio_sink_t *sink);
 errno_t hound_connect(hound_t *hound, const char *source_name, const char *sink_name);
 errno_t hound_disconnect(hound_t *hound, const char *source_name, const char *sink_name);
+errno_t hound_get_volume(hound_t *hound, const char *name, unsigned *percent,
+    bool *mute, unsigned *peak);
+errno_t hound_set_volume(hound_t *hound, const char *name, unsigned percent,
+    bool mute);
 
 #endif
 

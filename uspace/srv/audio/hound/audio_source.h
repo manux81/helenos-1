@@ -39,6 +39,8 @@
 #include <adt/list.h>
 #include <pcm/format.h>
 
+#include "audio_data.h"
+
 typedef struct audio_source audio_source_t;
 
 /** Audio data source abstraction structure */
@@ -51,6 +53,8 @@ struct audio_source {
 	char *name;
 	/** audio data format */
 	pcm_format_t format;
+	/** Loudness which the user wants */
+	audio_volume_t volume;
 	/** backend data */
 	void *private_data;
 	/** Callback for connection and disconnection */

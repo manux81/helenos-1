@@ -65,17 +65,36 @@ enum ipc_methods {
 	IPC_M_HOUND_STREAM_EXIT,
 	/** Wait until there is no data in the stream */
 	IPC_M_HOUND_STREAM_DRAIN,
+	/** Get volume and the highest sample */
+	IPC_M_HOUND_GET_VOLUME,
+	/** Set volume */
+	IPC_M_HOUND_SET_VOLUME,
 };
 
-/** PCM format conversion helper structure */
-typedef union {
-	struct {
-		uint16_t rate;
-		uint8_t channels;
-		uint8_t format;
-	} __attribute__((packed)) f;
-	sysarg_t arg;
-} format_convert_t;
+/* A format is sent in one argument: rate, channels and format of samples */
+#define RATE_BITS 20
+#define CHANNELS_BITS 7
+
+/** Put a format into an argument. */
+static sysarg_t format_to_arg(const pcm_format_t *f)
+{
+	return (f->sampling_rate & ((1 << RATE_BITS) - 1)) |
+	    (sysarg_t) (f->channels & ((1 << CHANNELS_BITS) - 1)) <<
+	    RATE_BITS |
+	    (sysarg_t) f->sample_format << (RATE_BITS + CHANNELS_BITS);
+}
+
+/** Get a format from an argument. */
+static pcm_format_t format_from_arg(sysarg_t arg)
+{
+	const pcm_format_t f = {
+		.sampling_rate = arg & ((1 << RATE_BITS) - 1),
+		.channels = arg >> RATE_BITS & ((1 << CHANNELS_BITS) - 1),
+		.sample_format = arg >> (RATE_BITS + CHANNELS_BITS) & 0x1f
+	};
+
+	return f;
+}
 
 /*
  * CLIENT
@@ -295,7 +314,67 @@ errno_t hound_service_disconnect_source_sink(hound_sess_t *sess, const char *sou
 		ret = async_data_write_start(exch, sink, str_size(sink));
 	async_wait_for(id, &ret);
 	async_exchange_end(exch);
-	return ENOTSUP;
+	return ret;
+}
+
+/**
+ * Get volume of a program, a device or the whole system.
+ * @param[in] sess Valid audio session.
+ * @param[in] name Name of a source or a sink, NULL for the whole system.
+ * @param[out] percent Volume from 0 to 100.
+ * @param[out] mute True if the sound is off.
+ * @param[out] peak The highest sample since the last question, from 0 to 1000.
+ *                  It can be NULL.
+ * @return Error code.
+ */
+errno_t hound_service_get_volume(hound_sess_t *sess, const char *name,
+    unsigned *percent, bool *mute, unsigned *peak)
+{
+	assert(sess);
+	async_exch_t *exch = async_exchange_begin(sess);
+	if (!exch)
+		return ENOMEM;
+	ipc_call_t call;
+	aid_t id = async_send_1(exch, IPC_M_HOUND_GET_VOLUME, name != NULL,
+	    &call);
+	if (name != NULL)
+		(void) async_data_write_start(exch, name, str_size(name));
+	async_exchange_end(exch);
+	errno_t ret;
+	async_wait_for(id, &ret);
+	if (ret != EOK)
+		return ret;
+	*percent = ipc_get_arg1(&call);
+	*mute = ipc_get_arg2(&call) != 0;
+	if (peak != NULL)
+		*peak = ipc_get_arg3(&call);
+	return EOK;
+}
+
+/**
+ * Set volume of a program, a device or the whole system.
+ * @param sess Valid audio session.
+ * @param name Name of a source or a sink, NULL for the whole system.
+ * @param percent Volume from 0 to 100.
+ * @param mute Turn the sound off, the volume is remembered.
+ * @return Error code.
+ */
+errno_t hound_service_set_volume(hound_sess_t *sess, const char *name,
+    unsigned percent, bool mute)
+{
+	assert(sess);
+	async_exch_t *exch = async_exchange_begin(sess);
+	if (!exch)
+		return ENOMEM;
+	ipc_call_t call;
+	aid_t id = async_send_3(exch, IPC_M_HOUND_SET_VOLUME, name != NULL,
+	    percent, mute, &call);
+	if (name != NULL)
+		(void) async_data_write_start(exch, name, str_size(name));
+	async_exchange_end(exch);
+	errno_t ret;
+	async_wait_for(id, &ret);
+	return ret;
 }
 
 /**
@@ -310,16 +389,8 @@ errno_t hound_service_disconnect_source_sink(hound_sess_t *sess, const char *sou
 errno_t hound_service_stream_enter(async_exch_t *exch, hound_context_id_t id,
     int flags, pcm_format_t format, size_t bsize)
 {
-	const format_convert_t c = {
-		.f = {
-			.channels = format.channels,
-			.rate = format.sampling_rate / 100,
-			.format = format.sample_format,
-		}
-	};
-
 	return async_req_4_0(exch, IPC_M_HOUND_STREAM_ENTER, cap_handle_raw(id),
-	    flags, c.arg, bsize);
+	    flags, format_to_arg(&format), bsize);
 }
 
 /**
@@ -555,11 +626,47 @@ void hound_connection_handler(ipc_call_t *icall, void *arg)
 				ret = async_data_write_accept(&sink,
 				    true, 0, 0, 0, 0);
 			if (ret == EOK)
-				ret = server_iface->connect(
+				ret = server_iface->disconnect(
 				    server_iface->server, source, sink);
 			free(source);
 			free(sink);
 			async_answer_0(&call, ret);
+			break;
+		case IPC_M_HOUND_GET_VOLUME:
+		case IPC_M_HOUND_SET_VOLUME:
+			/* check interface functions */
+			if (!server_iface || !server_iface->get_volume ||
+			    !server_iface->set_volume) {
+				async_answer_0(&call, ENOTSUP);
+				break;
+			}
+
+			void *what = NULL;
+			unsigned percent = ipc_get_arg2(&call);
+			unsigned peak = 0;
+			bool mute = ipc_get_arg3(&call) != 0;
+
+			ret = EOK;
+			if (ipc_get_arg1(&call) != 0)
+				ret = async_data_write_accept(&what, true, 0,
+				    0, 0, 0);
+			if (ret != EOK) {
+				async_answer_0(&call, ret);
+				break;
+			}
+			if (ipc_get_imethod(&call) == IPC_M_HOUND_SET_VOLUME) {
+				ret = server_iface->set_volume(
+				    server_iface->server, what == NULL ? "" :
+				    what, percent, mute);
+				async_answer_0(&call, ret);
+			} else {
+				ret = server_iface->get_volume(
+				    server_iface->server, what == NULL ? "" :
+				    what, &percent, &mute, &peak);
+				async_answer_3(&call, ret, percent, mute,
+				    peak);
+			}
+			free(what);
 			break;
 		case IPC_M_HOUND_STREAM_ENTER:
 			/* check interface functions */
@@ -573,12 +680,12 @@ void hound_connection_handler(ipc_call_t *icall, void *arg)
 			/* get parameters */
 			context = (hound_context_id_t) ipc_get_arg1(&call);
 			flags = ipc_get_arg2(&call);
-			const format_convert_t c = { .arg = ipc_get_arg3(&call) };
-			const pcm_format_t f = {
-				.sampling_rate = c.f.rate * 100,
-				.channels = c.f.channels,
-				.sample_format = c.f.format,
-			};
+			const pcm_format_t f =
+			    format_from_arg(ipc_get_arg3(&call));
+			if (f.channels == 0 || f.sampling_rate == 0) {
+				async_answer_0(&call, EINVAL);
+				break;
+			}
 			size_t bsize = ipc_get_arg4(&call);
 
 			void *stream;

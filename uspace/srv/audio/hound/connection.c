@@ -34,6 +34,7 @@
  */
 
 #include <errno.h>
+#include <macros.h>
 #include <stdlib.h>
 
 #include "log.h"
@@ -63,7 +64,9 @@ connection_t *connection_create(audio_source_t *source, audio_sink_t *sink)
 		fibril_mutex_lock(&sink->lock);
 		list_append(&conn->sink_link, &sink->connections);
 		fibril_mutex_unlock(&sink->lock);
-		audio_sink_set_format(sink, audio_source_format(source));
+		/* Devices always play at the same rate, others are converted */
+		audio_sink_set_format(sink, sink->check_format != NULL ?
+		    &AUDIO_FORMAT_ANY : audio_source_format(source));
 		if (source->connection_change)
 			source->connection_change(source, true);
 		if (sink->connection_change)
@@ -110,17 +113,24 @@ errno_t connection_add_source_data(connection_t *connection, void *data,
 	assert(connection);
 	if (!data)
 		return EBADMEM;
-	const size_t needed_frames = pcm_format_size_to_frames(size, &format);
-	if (needed_frames > audio_pipe_frames(&connection->fifo) &&
-	    connection->source->update_available_data) {
+	const pcm_format_t *from = audio_source_format(connection->source);
+	const size_t missing = audio_pipe_missing(&connection->fifo,
+	    pcm_format_size_to_frames(size, &format), &format, from);
+	if (missing > 0 && connection->source->update_available_data) {
 		log_debug("Asking source to provide more data");
 		connection->source->update_available_data(
-		    connection->source, size);
+		    connection->source, missing * pcm_format_frame_size(from));
 	}
 	log_verbose("Data available after update: %zu",
 	    audio_pipe_bytes(&connection->fifo));
+	audio_volume_t *own = &connection->source->volume;
+	audio_volume_t *all = &connection->sink->volume;
+	float peak;
 	size_t ret =
-	    audio_pipe_mix_data(&connection->fifo, data, size, &format);
+	    audio_pipe_mix_data(&connection->fifo, data, size, &format,
+	    audio_volume_gain(own) * audio_volume_gain(all), &peak);
+	own->peak = max(own->peak, peak);
+	all->peak = max(all->peak, peak);
 	if (ret != size)
 		log_warning("Connection failed to provide enough data %zd/%zu",
 		    ret, size);
