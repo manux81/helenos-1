@@ -66,8 +66,8 @@ struct qjs_module {
 	size_t size;
 };
 
-/** Stack for scripts, there have to be some left of the 1 MB of a fibril */
-#define STACK_SIZE (600 * 1024)
+/** Stack for scripts, the rest of the stack is for the layout */
+#define STACK_SIZE (4 * 1024 * 1024)
 
 /** What a site has stored, until this program ends */
 struct qjs_item {
