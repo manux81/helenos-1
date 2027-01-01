@@ -69,6 +69,12 @@ static void *alias_key(odlink_t *odlink)
 	return (void *)odict_get_instance(odlink, alias_t, odict)->name;
 }
 
+alias_t *alias_lookup(const char *name)
+{
+	odlink_t *link = odict_find_eq(&alias_dict, (void *)name, NULL);
+	return link ? odict_get_instance(link, alias_t, odict) : NULL;
+}
+
 /* These are not exposed, even to builtins */
 static int cli_init(cliuser_t *);
 static void cli_finit(cliuser_t *);

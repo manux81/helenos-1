@@ -39,7 +39,6 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <tinput.h>
-#include <adt/odict.h>
 
 #include "config.h"
 #include "compl.h"
@@ -74,19 +73,18 @@ static errno_t execute(const char *, cliuser_t *, iostate_t *, const alias_chain
 static errno_t run_command(char **argv, cliuser_t *usr, iostate_t *io,
     const alias_chain_t *chain)
 {
-	odlink_t *link = odict_find_eq(&alias_dict, argv[0], NULL);
+	alias_t *alias = alias_lookup(argv[0]);
 	size_t depth = 0;
 	for (const alias_chain_t *p = chain; p; p = p->parent) {
 		if (!str_cmp(p->name, argv[0]))
-			link = NULL;
+			alias = NULL;
 		depth++;
 	}
-	if (link) {
+	if (alias) {
 		if (depth >= HUBS_MAX) {
 			cli_error(CL_EFAIL, "Too many nested aliases");
 			return ELIMIT;
 		}
-		alias_t *alias = odict_get_instance(link, alias_t, odict);
 		size_t len = str_size(alias->value) + 1;
 		for (size_t i = 1; argv[i]; i++)
 			len += 2 * str_size(argv[i]) + 3;

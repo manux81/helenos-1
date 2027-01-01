@@ -63,4 +63,6 @@ typedef struct {
 	char *value;
 } alias_t;
 
+extern alias_t *alias_lookup(const char *);
+
 #endif

@@ -173,4 +173,6 @@ PCUT_TEST(invalid_syntax)
 	}
 }
 
+PCUT_IMPORT(commands);
+
 PCUT_MAIN();
