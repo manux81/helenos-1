@@ -88,6 +88,8 @@ errno_t audio_device_init(audio_device_t *dev, service_id_t id, const char *name
 	audio_source_init(&dev->source, name, dev,
 	    device_source_connection_callback, NULL, &AUDIO_FORMAT_ANY);
 
+	dev->playing = false;
+
 	/* Init buffer members */
 	dev->buffer.base = NULL;
 	dev->buffer.position = NULL;
@@ -144,6 +146,48 @@ audio_sink_t *audio_device_get_sink(audio_device_t *dev)
 }
 
 /**
+ * Start playback of what is connected.
+ * @param dev Audio device, it does not play.
+ * @return Error code.
+ */
+static errno_t start_playback(audio_device_t *dev)
+{
+	errno_t ret = get_buffer(dev);
+	if (ret != EOK) {
+		log_error("Failed to get device buffer: %s", str_error(ret));
+		return ret;
+	}
+	dev->playing = true;
+	audio_pcm_register_event_callback(dev->sess, device_event_callback,
+	    dev);
+
+	/*
+	 * Fill the buffer first. Fill the first two fragments,
+	 * so that we stay one fragment ahead
+	 */
+	pcm_format_silence(dev->buffer.base, dev->buffer.size,
+	    &dev->sink.format);
+	//TODO add underrun detection.
+	const size_t size = dev->buffer.fragment_size * 2;
+	/* We never cross the end of the buffer here */
+	audio_sink_mix_inputs(&dev->sink, dev->buffer.position, size);
+	advance_buffer(dev, size);
+
+	const unsigned frames = dev->buffer.fragment_size /
+	    pcm_format_frame_size(&dev->sink.format);
+	log_verbose("Fragment frame count %u", frames);
+	ret = audio_pcm_start_playback_fragment(dev->sess, frames,
+	    dev->sink.format.channels, dev->sink.format.sampling_rate,
+	    dev->sink.format.sample_format);
+	if (ret != EOK) {
+		log_error("Failed to start playback: %s", str_error(ret));
+		dev->playing = false;
+		release_buffer(dev);
+	}
+	return ret;
+}
+
+/**
  * Handle connection addition and removal.
  * @param sink audio sink that is connected or disconnected.
  * @param new True of a connection was added, false otherwise.
@@ -158,45 +202,21 @@ static errno_t device_sink_connection_callback(audio_sink_t *sink, bool new)
 	audio_device_t *dev = sink->private_data;
 	if (new && list_count(&sink->connections) == 1) {
 		log_verbose("First connection on device sink '%s'", sink->name);
-
-		errno_t ret = get_buffer(dev);
-		if (ret != EOK) {
-			log_error("Failed to get device buffer: %s",
-			    str_error(ret));
-			return ret;
-		}
-		audio_pcm_register_event_callback(dev->sess,
-		    device_event_callback, dev);
-
 		/*
-		 * Fill the buffer first. Fill the first two fragments,
-		 * so that we stay one fragment ahead
+		 * The last playback may still be ending, the new one starts
+		 * after that
 		 */
-		pcm_format_silence(dev->buffer.base, dev->buffer.size,
-		    &dev->sink.format);
-		//TODO add underrun detection.
-		const size_t size = dev->buffer.fragment_size * 2;
-		/* We never cross the end of the buffer here */
-		audio_sink_mix_inputs(&dev->sink, dev->buffer.position, size);
-		advance_buffer(dev, size);
-
-		const unsigned frames = dev->buffer.fragment_size /
-		    pcm_format_frame_size(&dev->sink.format);
-		log_verbose("Fragment frame count %u", frames);
-		ret = audio_pcm_start_playback_fragment(dev->sess, frames,
-		    dev->sink.format.channels, dev->sink.format.sampling_rate,
-		    dev->sink.format.sample_format);
-		if (ret != EOK) {
-			log_error("Failed to start playback: %s",
-			    str_error(ret));
-			release_buffer(dev);
-			return ret;
-		}
+		if (is_running(dev))
+			return EOK;
+		return start_playback(dev);
 	}
 	if (list_count(&sink->connections) == 0) {
 		assert(!new);
 		log_verbose("Removed last connection on device sink '%s'",
 		    sink->name);
+		if (!dev->playing)
+			return EOK;
+		dev->playing = false;
 		errno_t ret = audio_pcm_stop_playback(dev->sess);
 		if (ret != EOK) {
 			log_error("Failed to stop playback: %s",
@@ -299,13 +319,17 @@ static void device_event_callback(ipc_call_t *icall, void *arg)
 			break;
 		case PCM_EVENT_PLAYBACK_TERMINATED:
 			log_verbose("Playback Terminated");
-			dev->sink.format = AUDIO_FORMAT_ANY;
 			ret = release_buffer(dev);
 			if (ret != EOK) {
 				log_error("Failed to release buffer: %s",
 				    str_error(ret));
 			}
 			audio_pcm_unregister_event_callback(dev->sess);
+			/* Somebody has come while it was ending */
+			if (ret == EOK && !list_empty(&dev->sink.connections))
+				(void) start_playback(dev);
+			else
+				dev->sink.format = AUDIO_FORMAT_ANY;
 			break;
 		case PCM_EVENT_FRAMES_CAPTURED:
 			ret = audio_source_push_data(&dev->source,

@@ -33,6 +33,7 @@
 /** @file
  * Common USB functions.
  */
+#include <stdatomic.h>
 #include <adt/list.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -92,7 +93,7 @@ struct hound_context {
 
 /**
  * Alloc and initialize context structure.
- * @param name Base for the real context name, will add task id.
+ * @param name Base for the real context name, will add task id and a number.
  * @param record True if the new context should capture audio data.
  * @param format PCM format of the main pipe.
  * @param bsize Server size buffer size of the main stream.
@@ -101,11 +102,13 @@ struct hound_context {
 static hound_context_t *hound_context_create(const char *name, bool record,
     pcm_format_t format, size_t bsize)
 {
+	/* A program can use one name again before the old context has ended */
+	static atomic_uint last_number;
 	hound_context_t *new_context = malloc(sizeof(hound_context_t));
 	if (new_context) {
 		char *cont_name;
-		int ret = asprintf(&cont_name, "%" PRIu64 ":%s",
-		    task_get_id(), name);
+		int ret = asprintf(&cont_name, "%" PRIu64 ".%u:%s",
+		    task_get_id(), atomic_fetch_add(&last_number, 1), name);
 		if (ret < 0) {
 			free(new_context);
 			return NULL;

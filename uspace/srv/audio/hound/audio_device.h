@@ -40,6 +40,7 @@
 #include <async.h>
 #include <fibril_synch.h>
 #include <errno.h>
+#include <stdbool.h>
 #include <ipc/loc.h>
 #include <audio_pcm_iface.h>
 
@@ -63,6 +64,8 @@ typedef struct {
 		void *position;
 		size_t fragment_size;
 	} buffer;
+	/** Playback was started and not stopped, the buffer can stay longer */
+	bool playing;
 	/** Capture device abstraction. */
 	audio_source_t source;
 	/** Playback device abstraction. */
