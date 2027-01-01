@@ -4,7 +4,7 @@ local ui = require "ui"
 local settings = require "helenos.settings"
 local try = require("settings.view").try
 
-local MUSIC = "/usr/share/music/demo.xm"
+local MUSIC = "/usr/share/music/demo2.xm"
 
 return { name = "Sound", icon = "sound",
 	keywords = "volume audio loudness speakers mixer",

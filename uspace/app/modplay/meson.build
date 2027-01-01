@@ -31,4 +31,6 @@ src = files('modplay.c')
 
 if install_nonessential_data
 	installed_data += { 'name': 'demo.xm', 'dir': '/usr/share/music' }
+	# It is made by compose.py
+	installed_data += { 'name': 'demo2.xm', 'dir': '/usr/share/music' }
 endif
