@@ -151,6 +151,8 @@ static errno_t fat_node_sync(fat_node_t *node)
 
 	b->dirty = true;		/* need to sync block */
 	rc = block_put(b);
+	if (rc == EOK)
+		node->dirty = false;
 	return rc;
 }
 
@@ -948,6 +950,29 @@ errno_t fat_free_block_count(service_id_t service_id, uint64_t *count)
 	return EOK;
 }
 
+/** Write everything about a new name to the device. */
+static errno_t fat_link_sync(fs_node_t *pfn, fs_node_t *cfn, const char *name)
+{
+	fat_node_t *childp = FAT_NODE(cfn);
+	errno_t rc = fat_link(pfn, cfn, name);
+
+	if (rc != EOK)
+		return rc;
+	(void) fat_node_sync(childp);
+	(void) block_cache_sync(childp->idx->service_id);
+	return EOK;
+}
+
+/** Write to the device that a name was removed. */
+static errno_t fat_unlink_sync(fs_node_t *pfn, fs_node_t *cfn, const char *name)
+{
+	errno_t rc = fat_unlink(pfn, cfn, name);
+
+	if (rc == EOK)
+		(void) block_cache_sync(FAT_NODE(cfn)->idx->service_id);
+	return rc;
+}
+
 /** libfs operations */
 libfs_ops_t fat_libfs_ops = {
 	.root_get = fat_root_get,
@@ -957,8 +982,8 @@ libfs_ops_t fat_libfs_ops = {
 	.node_put = fat_node_put,
 	.create = fat_create_node,
 	.destroy = fat_destroy_node,
-	.link = fat_link,
-	.unlink = fat_unlink,
+	.link = fat_link_sync,
+	.unlink = fat_unlink_sync,
 	.has_children = fat_has_children,
 	.index_get = fat_index_get,
 	.size_get = fat_size_get,
@@ -1715,7 +1740,24 @@ out:
 
 static errno_t fat_close(service_id_t service_id, fs_index_t index)
 {
-	return EOK;
+	fs_node_t *fn;
+	fat_node_t *nodep;
+	bool changed;
+	errno_t rc;
+
+	rc = fat_node_get(&fn, service_id, index);
+	if (rc != EOK || fn == NULL)
+		return EOK;
+
+	/* Do not lose the file if the computer stops now */
+	nodep = FAT_NODE(fn);
+	changed = nodep->dirty && nodep->lnkcnt > 0;
+	if (changed)
+		rc = fat_node_sync(nodep);
+	(void) fat_node_put(fn);
+	if (changed && rc == EOK)
+		rc = block_cache_sync(service_id);
+	return rc;
 }
 
 static errno_t fat_destroy(service_id_t service_id, fs_index_t index)
@@ -1738,6 +1780,7 @@ static errno_t fat_destroy(service_id_t service_id, fs_index_t index)
 	assert(nodep->refcnt == 2);
 
 	rc = fat_destroy_node(fn);
+	(void) block_cache_sync(service_id);
 	return rc;
 }
 
