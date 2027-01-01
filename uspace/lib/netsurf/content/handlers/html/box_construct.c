@@ -259,6 +259,7 @@ box_get_style(html_content *c,
 	css_stylesheet *inline_style = NULL;
 	css_select_results *styles;
 	nscss_select_ctx ctx;
+	css_unit_ctx units = c->unit_len_ctx;
 
 	/* Firstly, construct inline stylesheet, if any */
 	if (nsoption_bool(author_level_css)) {
@@ -295,8 +296,8 @@ box_get_style(html_content *c,
 	nscss_forget_node(n);
 
 	/* Select style for element */
-	styles = nscss_get_style(&ctx, n, &c->media, &c->unit_len_ctx,
-			inline_style);
+	units.root_style = root_style;
+	styles = nscss_get_style(&ctx, n, &c->media, &units, inline_style);
 
 	/* No longer need inline style */
 	if (inline_style != NULL)
