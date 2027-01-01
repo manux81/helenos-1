@@ -30,6 +30,5 @@ deps = [ 'trackmod', 'hound', 'pcm', 'console' ]
 src = files('modplay.c')
 
 if install_nonessential_data
-	# TODO: install this file somewhere sane
-	installed_data += { 'name': 'demo.xm', 'dir': '/' }
+	installed_data += { 'name': 'demo.xm', 'dir': '/usr/share/music' }
 endif

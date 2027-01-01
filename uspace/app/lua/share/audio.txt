@@ -1,0 +1,30 @@
+SOUND IN PROGRAMS
+=================
+
+Files with sound (WAV without compression, 8 to 32 bits, any rate) and tracker
+modules (XM and MOD) can be played:
+
+    local audio = require "helenos.audio"
+    local player, message = audio.open("/usr/share/music/demo.xm")
+    player:play()
+
+audio.open returns nil and a message if the file cannot be played. Everything
+else works in the background, so these functions return at once:
+
+player:play()           start, or continue after a pause
+player:pause()
+player:seek(seconds)    modules can only go to zero
+player:close()          stop and forget the file
+player:state()          { playing, ended, error, position, length, done, rate,
+                        channels, module }, position and length are in seconds,
+                        done is from 0 to 1, length is nil for modules
+player:spectrum(count)  how loud tones are now, from low to high, from 0 to 1,
+                        count is from 2 to 64
+player:peaks()          table with the highest samples of the whole file, from
+                        0 to 1, and how many there will be. Zero for modules.
+
+Keep the player in a variable while it plays, it stops when it is not used.
+Call state() and spectrum() from ui.timer(0.05, func) to show them.
+
+The user sets volume of each program in the panel. More programs can play at
+the same time, sounds with other rates are converted.
