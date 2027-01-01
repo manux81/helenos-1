@@ -1206,7 +1206,6 @@ errno_t ext4_read_file(ipc_call_t *call, aoff64_t pos, size_t size,
 		return EOK;
 	}
 
-	/* For now, we only read data from one block at a time */
 	uint32_t block_size = ext4_superblock_get_block_size(sb);
 	aoff64_t file_block = pos / block_size;
 	uint32_t offset_in_block = pos % block_size;
@@ -1246,6 +1245,42 @@ errno_t ext4_read_file(ipc_call_t *call, aoff64_t pos, size_t size,
 
 		free(buffer);
 		return rc;
+	}
+
+	/* Blocks which follow each other are read at once */
+	uint32_t count = 1;
+	if (offset_in_block == 0) {
+		aoff64_t left = min(min(file_size - pos, size),
+		    DATA_XFER_LIMIT) / block_size;
+
+		while (count < left) {
+			uint32_t next;
+
+			rc = ext4_filesystem_get_inode_data_block_index(
+			    inode_ref, file_block + count, &next);
+			if (rc != EOK || next != fs_block + count)
+				break;
+			count++;
+		}
+	}
+	if (count > 1) {
+		bytes = count * block_size;
+		buffer = malloc(bytes);
+		if (buffer != NULL) {
+			rc = block_read_run(inst->service_id, fs_block, count,
+			    buffer);
+			if (rc == EOK) {
+				rc = async_data_read_finalize(call, buffer,
+				    bytes);
+				*rbytes = bytes;
+			} else {
+				async_answer_0(call, rc);
+			}
+			free(buffer);
+			return rc;
+		}
+		/* There is enough memory for one block */
+		bytes = block_size;
 	}
 
 	/* Usual case - we need to read a block from device */
