@@ -1433,7 +1433,9 @@ function WebView:draw(g, w, h)
 		self.picture = self.view.handle:picture() or self.picture
 		self.stale = false
 	end
-	if self.picture then
+	-- Nothing but white is there before the page has a size
+	if self.picture and (self.shown or (self.state.page_height or 0) > 0) then
+		self.shown = true
 		g:image(self.picture, 0, 0)
 	else
 		g:rect(0, 0, w, h, colors.face)
