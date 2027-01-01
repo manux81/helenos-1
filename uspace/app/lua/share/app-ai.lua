@@ -238,17 +238,9 @@ local function duplicate(item)
 end
 
 local function export(item)
-	local path = ui.prompt("Export " .. item.title, "File for the program:",
-		(ui.documents_dir() or library.disk) .. "/" .. item.name .. ".lua")
-	if not path or path == "" then return end
-	local file = io.open(path)
-	if file then
-		file:close()
-		if not ui.ask("Export", path .. " exists. Replace it?", "Replace",
-		    "Cancel") then
-			return
-		end
-	end
+	local path = ui.save_file("Export " .. item.title,
+		(ui.documents_dir() or library.disk) .. "/" .. item.name .. ".lua", { "lua" })
+	if not path then return end
 	local ok, message = library.export(item, path)
 	if not ok then return failed("It was not exported.", message) end
 	ui.message("Export", item.title .. " is in " .. path)

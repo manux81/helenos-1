@@ -120,22 +120,6 @@ static ask_t end_ask(app_t *app, document_t **document)
 	return ask;
 }
 
-/** Start dialogs in the directory of the current document. */
-static void set_directory(app_t *app)
-{
-	char path[path_size];
-	char *slash;
-
-	if (app->current == NULL)
-		return;
-	str_cpy(path, sizeof(path), app->current->path);
-	slash = str_rchr(path, '/');
-	if (slash == NULL)
-		return;
-	slash[slash == path ? 1 : 0] = '\0';
-	(void) vfs_cwd_set(path);
-}
-
 /** Ask the user.
  *
  * @param text Initial text or a message
@@ -158,11 +142,13 @@ void ask_for(app_t *app, ask_t ask, document_t *document, const char *text)
 	case ask_save:
 	case ask_export:
 	case ask_extract_file:
-		set_directory(app);
 		ui_file_dialog_params_init(&file);
 		file.caption = ask == ask_open ? "Open" : ask == ask_export ?
 		    "Export (.pdf .png .jpg .bmp .tif)" : "Save As";
 		file.ifname = text;
+		file.mode = ask == ask_open ? ui_fd_open : ui_fd_save;
+		/* Check the final name after choosing the output format. */
+		file.confirm_overwrite = false;
 		rc = ui_file_dialog_create(app->ui, &file, &app->file_dialog);
 		if (rc == EOK)
 			ui_file_dialog_set_cb(app->file_dialog, &file_cb, app);

@@ -37,6 +37,7 @@
 #define _UI_TYPES_FILEDIALOG_H
 
 #include <errno.h>
+#include <stdbool.h>
 #include <io/kbd_event.h>
 #include <io/pos_event.h>
 #include <types/ui/wdecor.h>
@@ -44,17 +45,34 @@
 struct ui_file_dialog;
 typedef struct ui_file_dialog ui_file_dialog_t;
 
+typedef enum {
+	/** Choose an existing file. */
+	ui_fd_open,
+	/** Choose a destination without creating or changing any file. */
+	ui_fd_save
+} ui_file_dialog_mode_t;
+
 /** File dialog parameters */
 typedef struct {
 	/** Window caption */
 	const char *caption;
-	/** Initial file name */
+	/** Initial file name, path or directory */
 	const char *ifname;
+	/** Initial directory for relative names. Defaults to the current directory. */
+	const char *directory;
+	/** Open by default */
+	ui_file_dialog_mode_t mode;
+	/** Optional comma-separated extensions, e.g. "png,jpg". */
+	const char *extensions;
+	/** Append this extension (without a dot) to extensionless save names. */
+	const char *default_extension;
+	/** Set to false if the application checks its final destination itself. */
+	bool confirm_overwrite;
 } ui_file_dialog_params_t;
 
 /** File dialog callback */
 typedef struct ui_file_dialog_cb {
-	/** OK button was pressed */
+	/** Absolute path, valid until the callback returns, even if it destroys the dialog. */
 	void (*bok)(ui_file_dialog_t *, void *, const char *);
 	/** Cancel button was pressed */
 	void (*bcancel)(ui_file_dialog_t *, void *);

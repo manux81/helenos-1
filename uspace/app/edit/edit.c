@@ -1128,6 +1128,7 @@ static void file_save_as(void)
 
 	ui_file_dialog_params_init(&fdparams);
 	fdparams.caption = "Save As";
+	fdparams.mode = ui_fd_save;
 	fdparams.ifname = old_fname;
 
 	rc = ui_file_dialog_create(edit.ui, &fdparams, &dialog);

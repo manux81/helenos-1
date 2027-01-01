@@ -428,6 +428,9 @@ static void ask_file(print_dialog_t *dialog)
 
 	ui_file_dialog_params_init(&params);
 	params.caption = "Save as PDF";
+	params.mode = ui_fd_save;
+	params.extensions = "pdf";
+	params.default_extension = "pdf";
 	params.ifname = path;
 	if (ui_file_dialog_create(dialog->ui, &params, &dialog->file_dialog) ==
 	    EOK)

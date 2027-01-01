@@ -1,6 +1,6 @@
 # Lua interpreter with windows
 
-deps = [ 'webview', 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
+deps = [ 'ui', 'webview', 'imagefx', 'port', 'clipboard', 'clui', 'lua', 'toaru', 'vgfx', 'doc', 'print',
     'pdf', 'preview',
     'deskcfg', 'inet', 'settings', 'ssh', 'wndmgt' ]
 c_args = [ '-D_REALLY_WANT_STRING_H', '-fplan9-extensions', '-Wno-write-strings' ]

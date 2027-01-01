@@ -232,8 +232,8 @@ end
 
 local function save_dialog(name)
 	local safe = name:gsub("[/\\:*?\"<>|%c]", "_"):sub(1, 60)
-	return ui.prompt("Save as PDF", "File:", ui.documents_dir() .. "/" ..
-		(safe ~= "" and safe or "page") .. ".pdf")
+	return ui.save_file("Save as PDF", (ui.documents_dir() or "/tmp") .. "/" ..
+		(safe ~= "" and safe or "page") .. ".pdf", { "pdf" })
 end
 
 function Tab:menu(x, y)

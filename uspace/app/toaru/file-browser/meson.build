@@ -1,6 +1,6 @@
 # Ported from ToaruOS, see lib/toaru/LICENSE.toaru
 
-deps = [ 'toaru', 'math', 'clipboard', 'futil' ]
+deps = [ 'ui', 'toaru', 'math', 'clipboard', 'futil' ]
 c_args = [
 	'-D_REALLY_WANT_STRING_H',
 	'-fplan9-extensions',

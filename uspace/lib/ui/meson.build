@@ -36,6 +36,8 @@ src = files(
 	'src/dummygc.c',
 	'src/entry.c',
 	'src/filedialog.c',
+	'src/fileview.c',
+	'src/fileview_draw.c',
 	'src/filelist.c',
 	'src/fixed.c',
 	'src/image.c',

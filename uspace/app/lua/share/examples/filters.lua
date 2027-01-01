@@ -61,8 +61,8 @@ win:button { x = 14, y = -44, w = 100, text = "Open...", icon = "open",
 win:button { x = -114, y = -44, w = -14, text = "Save...", icon = "save",
 	primary = true, on_click = function()
 		if not photo then return end
-		local path = ui.prompt("Save", "PNG, JPEG, BMP or TIFF:",
-			(ui.pictures_dir() or "/tmp") .. "/filtered.png")
+		local path = ui.save_file("Save (PNG, JPEG, BMP or TIFF)",
+			(ui.pictures_dir() or "/tmp") .. "/filtered.png", image.save_types)
 		if not path then return end
 		local ok, problem = result():save(path)
 		if not ok then ui.message("Save", problem) end

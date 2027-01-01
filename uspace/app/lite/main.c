@@ -255,34 +255,12 @@ static void file_ok(ui_file_dialog_t *dialog, void *arg, const char *name)
 {
 	editor_t *ed = arg;
 	bool writing = ed->ask == ask_save;
-	char *path = vfs_absolutize(name, NULL);
-	const char *base;
 
 	file_cancel(dialog, arg);
-	if (*name == '\0' || path == NULL) {
-		free(path);
-		editor_error(ed, EINVAL);
-		return;
-	}
-
-	base = str_rchr(path, '/');
-	if (writing && ed->view.settings.extension &&
-	    str_chr(base != NULL ? base + 1 : path, '.') == NULL) {
-		char *extended;
-
-		if (asprintf(&extended, "%s.txt", path) < 0) {
-			free(path);
-			editor_error(ed, ENOMEM);
-			return;
-		}
-		free(path);
-		path = extended;
-	}
 	if (writing)
-		save(ed, path, false);
+		save(ed, name, false);
 	else
-		editor_open(ed, path);
-	free(path);
+		editor_open(ed, name);
 	window_update(ed, true);
 }
 
@@ -299,28 +277,26 @@ static void file_dialog(editor_t *ed, bool writing)
 	document_t *doc = ed->view.doc;
 	ui_file_dialog_params_t params;
 	ui_file_dialog_t *dialog;
+	char *dir = NULL;
 	errno_t rc;
 
-	if (doc->path != NULL) {
-		char *dir = parent_dir(doc->path);
-
-		if (dir != NULL)
-			(void) vfs_cwd_set(dir);
-		free(dir);
-	} else if (ed->view.project.root != NULL) {
-		(void) vfs_cwd_set(ed->view.project.root);
-	} else {
-		char *dir = deskcfg_documents();
-
-		if (dir != NULL)
-			(void) vfs_cwd_set(dir);
-		free(dir);
-	}
 	ui_file_dialog_params_init(&params);
 	params.caption = writing ? "Save As" : "Open";
-	if (writing && doc->path != NULL)
-		params.ifname = document_name(doc);
+	params.mode = writing ? ui_fd_save : ui_fd_open;
+	/* document_save first tries exclusive creation, then asks to replace. */
+	params.confirm_overwrite = false;
+	if (writing && ed->view.settings.extension)
+		params.default_extension = "txt";
+	if (doc->path != NULL) {
+		dir = parent_dir(doc->path);
+		if (writing)
+			params.ifname = document_name(doc);
+	} else if (ed->view.project.root == NULL) {
+		dir = deskcfg_documents();
+	}
+	params.directory = dir ? dir : ed->view.project.root;
 	rc = ui_file_dialog_create(ed->ui, &params, &dialog);
+	free(dir);
 	if (rc != EOK) {
 		editor_error(ed, rc);
 		return;
