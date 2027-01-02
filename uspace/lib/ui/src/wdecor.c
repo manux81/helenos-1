@@ -1252,8 +1252,9 @@ ui_evclaim_t ui_wdecor_kbd_event(ui_wdecor_t *wdecor, kbd_event_t *event)
  *
  * @param wdecor Window decoration
  * @param pos_event Position event
+ * @return @c ui_claimed iff event was claimed
  */
-void ui_wdecor_frame_pos_event(ui_wdecor_t *wdecor, pos_event_t *event)
+ui_evclaim_t ui_wdecor_frame_pos_event(ui_wdecor_t *wdecor, pos_event_t *event)
 {
 	gfx_coord2_t pos;
 	sysarg_t pos_id;
@@ -1272,8 +1273,12 @@ void ui_wdecor_frame_pos_event(ui_wdecor_t *wdecor, pos_event_t *event)
 	ui_wdecor_set_cursor(wdecor, cursor);
 
 	/* Press on window border? */
-	if (rsztype != ui_wr_none && event->type == POS_PRESS)
+	if (rsztype != ui_wr_none && event->type == POS_PRESS) {
 		ui_wdecor_resize(wdecor, rsztype, &pos, pos_id);
+		return ui_claimed;
+	}
+
+	return ui_unclaimed;
 }
 
 /** Handle window decoration position event.
@@ -1323,7 +1328,9 @@ ui_evclaim_t ui_wdecor_pos_event(ui_wdecor_t *wdecor, pos_event_t *event)
 			return ui_claimed;
 	}
 
-	ui_wdecor_frame_pos_event(wdecor, event);
+	claim = ui_wdecor_frame_pos_event(wdecor, event);
+	if (claim == ui_claimed)
+		return ui_claimed;
 
 	if ((wdecor->style & ui_wds_titlebar) != 0 && !wdecor->maximized) {
 		if (event->type == POS_PRESS &&

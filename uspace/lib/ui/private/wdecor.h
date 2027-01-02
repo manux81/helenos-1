@@ -114,7 +114,8 @@ extern void ui_wdecor_get_geom(ui_wdecor_t *, ui_wdecor_geom_t *);
 extern errno_t ui_wdecor_sysmenu_hdl_paint_gfx(ui_wdecor_t *, gfx_rect_t *);
 extern errno_t ui_wdecor_sysmenu_hdl_paint_text(ui_wdecor_t *, gfx_rect_t *);
 extern errno_t ui_wdecor_sysmenu_hdl_paint(ui_wdecor_t *, gfx_rect_t *);
-extern void ui_wdecor_frame_pos_event(ui_wdecor_t *, pos_event_t *);
+extern ui_evclaim_t ui_wdecor_frame_pos_event(ui_wdecor_t *,
+    pos_event_t *);
 extern ui_wdecor_rsztype_t ui_wdecor_get_rsztype(ui_wdecor_t *,
     gfx_coord2_t *);
 extern ui_stock_cursor_t ui_wdecor_cursor_from_rsztype(ui_wdecor_rsztype_t);
